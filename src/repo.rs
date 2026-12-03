@@ -285,7 +285,7 @@ fn github_repos(owner: &str) -> Result<Vec<RepoSummary>> {
 }
 
 static GITHUB_REMOTE: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"(?i)github\.com[:/]([^/\s]+/[^/\s]+?)(?:\.git)?/?$").unwrap());
+    LazyLock::new(|| Regex::new(r"(?i)(?:^|[/@]|www\.)github\.com[:/]([^/\s]+/[^/\s]+?)(?:\.git)?/?$").unwrap());
 
 /// Where a project's `origin` lives.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -587,6 +587,26 @@ mod tests {
             remote_repo("git@github.com:Retaskable/retaskable-agent.git"),
             Some("Retaskable/retaskable-agent".to_string())
         );
+    }
+
+    #[test]
+    fn a_host_that_only_ends_in_github_com_is_not_github() {
+        for url in [
+            "https://notgithub.com/a/b.git",
+            "git@my-github.com:a/b.git",
+            "https://evil-github.com/a/b",
+        ] {
+            assert_eq!(remote_repo(url), None, "{url}");
+            assert_eq!(code_host(url), CodeHost::Plain, "{url}");
+        }
+        for url in [
+            "https://www.github.com/a/b",
+            "github.com/a/b",
+            "ssh://git@github.com/a/b",
+            "https://u:t@github.com/a/b",
+        ] {
+            assert_eq!(remote_repo(url), Some("a/b".to_string()), "{url}");
+        }
     }
 
     #[test]
