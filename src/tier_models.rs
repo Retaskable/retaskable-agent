@@ -86,7 +86,9 @@ pub fn set_global(engine: Engine, models: CursorModels) {
 pub fn session_model(program: EngineId, name: &str) -> Option<String> {
     let (engine, models) = CHOSEN.get()?;
     let chosen = crate::engines::program_of(*engine);
-    if chosen != program || name == "local" {
+    // With the local model as the company, the only Claude Code session not on it is kept on Anthropic (the final
+    // reviewer), and keeps its own name.
+    if chosen != program || name == "local" || *engine == Engine::Local {
         return None;
     }
     Some(model_for(*engine, models, Tier::of_name(name)))

@@ -1,16 +1,19 @@
 //! Per-model session caps (`modelConcurrency`, docs/specs/agent/07.1-model-tiers.md): only `opus` and `sonnet` can be
-//! capped; `haiku`, `local` and any other model never wait.
+//! capped; `haiku`, `local` and any other model never wait. While the local model is on, every session of every engine
+//! also takes the computer's one turn (docs/specs/agent/07.2-local-model.md, "One session at a time").
 use std::sync::{Arc, OnceLock};
 
 use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 
 use crate::config::ModelConcurrency;
 
-/// The slots for `opus` and `sonnet`; `None` is no cap.
+/// The slots for `opus` and `sonnet`; `None` is no cap. `turn` is the one turn every session waits for while the local
+/// model is on; `None` lets sessions run side by side.
 #[derive(Clone, Default)]
 pub struct ModelSlots {
     opus: Option<Arc<Semaphore>>,
     sonnet: Option<Arc<Semaphore>>,
+    turn: Option<Arc<Semaphore>>,
 }
 
 /// Holds one slot until it's dropped, however the session's task ends (a panic included).
@@ -22,6 +25,29 @@ impl ModelSlots {
         Self {
             opus: slots(caps.opus),
             sonnet: slots(caps.sonnet),
+            turn: None,
+        }
+    }
+
+    /// These slots with one turn for the whole computer when `local` is on: every session then runs alone.
+    pub fn one_at_a_time(self, local: bool) -> Self {
+        Self {
+            turn: local.then(|| Arc::new(Semaphore::new(1))),
+            ..self
+        }
+    }
+
+    /// Waits for the computer's turn, in the order sessions asked (tokio's semaphore is fair). With no turn, never waits.
+    pub async fn take_turn(&self) -> ModelSlot {
+        match &self.turn {
+            Some(turn) => {
+                if turn.available_permits() == 0 {
+                    tracing::info!("A session waits its turn: the local model runs one session at a time");
+                }
+                // The semaphore is never closed, so this can't fail.
+                ModelSlot(turn.clone().acquire_owned().await.ok())
+            }
+            None => ModelSlot(None),
         }
     }
 
@@ -155,6 +181,59 @@ mod tests {
             s.acquire("sonnet").await,
         );
         assert!(!waits(&s, "opus").await);
+    }
+
+    async fn turn_waits(s: &ModelSlots) -> bool {
+        tokio::time::timeout(Duration::from_millis(50), s.take_turn())
+            .await
+            .is_err()
+    }
+
+    #[tokio::test]
+    async fn with_local_on_every_session_waits_for_the_one_turn() {
+        let s = slots(None, None).one_at_a_time(true);
+        let first = s.take_turn().await;
+        assert!(turn_waits(&s).await);
+        drop(first);
+        assert!(!turn_waits(&s).await);
+    }
+
+    #[tokio::test]
+    async fn with_local_off_turns_never_wait() {
+        let s = slots(None, None).one_at_a_time(false);
+        let _held = (s.take_turn().await, s.take_turn().await);
+        assert!(!turn_waits(&s).await);
+    }
+
+    #[tokio::test]
+    async fn turns_go_in_the_order_sessions_asked() {
+        let s = slots(None, None).one_at_a_time(true);
+        let first = s.take_turn().await;
+        let order = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let mut tasks = Vec::new();
+        for n in 0..3 {
+            let (s, order) = (s.clone(), order.clone());
+            tasks.push(tokio::spawn(async move {
+                let _turn = s.take_turn().await;
+                order.lock().unwrap().push(n);
+            }));
+            // Each asks before the next.
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        drop(first);
+        for t in tasks {
+            t.await.unwrap();
+        }
+        assert_eq!(*order.lock().unwrap(), vec![0, 1, 2]);
+    }
+
+    #[tokio::test]
+    async fn the_turn_is_kept_across_clones_and_beside_the_model_caps() {
+        let s = slots(Some(2), None).one_at_a_time(true);
+        let _turn = s.clone().take_turn().await;
+        assert!(turn_waits(&s).await);
+        // The per-model caps are unchanged.
+        assert!(s.has_room_after("opus", 1));
     }
 
     #[tokio::test]

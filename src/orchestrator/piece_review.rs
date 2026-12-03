@@ -278,7 +278,13 @@ async fn run_session(
         quiet,
         env.tree.as_ref().map(|t| t()),
     );
-    let result = env.sessions.track(info, run).await?;
+    let tracked = env.sessions.track(info, run);
+    // The final reviewer stays on Anthropic even with the local model as the company (07.2-local-model.md).
+    let result = if role == Role::Reviewer {
+        crate::engines::all_local::on_anthropic(tracked).await
+    } else {
+        tracked.await
+    }?;
     // A session at its engine's limit sends the whole review to another engine.
     if result.limit_hit && env.context.is_some_and(|c| c.fall.is_some()) {
         let wait = crate::engines::engine::resets_in(result.usage.as_ref());
