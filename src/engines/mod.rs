@@ -5,6 +5,7 @@
 //! (`claude.rs`), Cursor (`cursor.rs`), pi (`pi.rs`) and Codex (`codex.rs`) all built, and which one a session uses
 //! looked up by `choose::engine_for` (docs/specs/engines/03-choosing-the-engine.md) — the
 //! orchestrator/pool that actually spawns sessions through this is still a later item.
+pub mod all_local;
 pub mod choose;
 pub mod claude;
 pub mod codex;

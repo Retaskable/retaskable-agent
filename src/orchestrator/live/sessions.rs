@@ -314,7 +314,9 @@ impl Sessions {
     }
 
     /// Adds a row; it goes when the returned guard drops.
-    pub fn register(&self, info: SessionInfo) -> SessionGuard {
+    pub fn register(&self, mut info: SessionInfo) -> SessionGuard {
+        // A session the runner moves onto the local model is listed on it.
+        info.model = crate::engines::all_local::label(info.engine, &info.model);
         let now = Instant::now();
         let project = info.project.clone();
         let stamp: Stamp = Arc::new(Mutex::new(now));

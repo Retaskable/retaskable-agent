@@ -378,6 +378,14 @@ async fn run_session_with(
     tree_tx: Option<tokio::sync::oneshot::Sender<Arc<ProcessTree>>>,
     steer: Option<super::steer::Steer>,
 ) -> Result<SessionResult> {
+    // With the local model as the company, a Claude session runs on it unless it's kept on Anthropic.
+    let moved = super::all_local::moved(spec);
+    let spec = moved.as_ref().unwrap_or(spec);
+    // While the local model is on, every session of every engine waits its turn first and holds it until it ends.
+    let _turn = match super::model_slots::global() {
+        Some(slots) => Some(slots.take_turn().await),
+        None => None,
+    };
     // A Claude session is held to its model's slot until it ends; Cursor, pi and Codex count toward `concurrency` only.
     let _slot = match super::model_slots::global() {
         Some(slots) if spec.engine.unwrap_or_default() == EngineId::Claude => Some(slots.acquire(&spec.model).await),

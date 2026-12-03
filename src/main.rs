@@ -259,6 +259,10 @@ async fn run() -> Result<()> {
     let machine = store::MachineStore::load(&dir)?;
     // One handle per computer: the watch writes its up flag, the jobs share its one slot.
     let local = local_model::LocalModel::new(config::local_model(&cfg, env));
+    // The local model as the company: every Claude session runs on it but the final reviewer (07.2-local-model.md).
+    if engine_choice.default == Some(config::Engine::Local) && local.enabled() {
+        retaskable_agent::engines::all_local::set_global(local.target());
+    }
     let tag_list = log_runtime_settings(&cfg, &machine, &engine_choice, lane_count, env, &local);
     // agent-settings.md section 4.4: off by default, 127.0.0.1 only; on with a password, every
     // address instead, so another computer on the local network can reach the settings page.
@@ -507,8 +511,10 @@ async fn serve(args: ServeArgs<'_>, env: &Env) -> Result<()> {
         run_starters: if mode == orchestrator::driver::OrchestratorMode::Runs {
             // One plan or look at a time on this computer: both runners hold this slot.
             let plan_or_look = orchestrator::slot::Slot::default();
+            // While the local model is on, the computer runs one session at a time (07.2-local-model.md).
             retaskable_agent::engines::model_slots::set_global(
-                retaskable_agent::engines::model_slots::ModelSlots::new(cfg.machine.model_concurrency),
+                retaskable_agent::engines::model_slots::ModelSlots::new(cfg.machine.model_concurrency)
+                    .one_at_a_time(local.enabled()),
             );
             let roster = orchestrator::plan_run::Roster {
                 data_dir: dir.to_path_buf(),
