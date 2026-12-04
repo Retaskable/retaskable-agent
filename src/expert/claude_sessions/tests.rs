@@ -253,7 +253,7 @@ fn the_projects_root_is_claudes_config_folder() {
 /// `repo` (with its origin) and a clone of it on `branch`, one commit ahead of main.
 fn clone_on(tmp: &Path, repo: &Path, branch: &str) -> PathBuf {
     let other = tmp.join("clone");
-    run(std::process::Command::new("git")
+    run(git(tmp)
         .args(["clone", "--quiet"])
         .arg(tmp.join("origin.git"))
         .arg(&other));

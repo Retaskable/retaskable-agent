@@ -1,5 +1,4 @@
 use std::path::Path;
-use std::process::Command;
 
 use serde_json::json;
 
@@ -71,12 +70,8 @@ fn every_lane_and_checkout_goes_with_the_worktrees_folder_and_the_repo_stays() {
     remove_lanes(&repo, &wt).unwrap();
     assert!(!wt.exists(), "{:?}", std::fs::read_dir(&wt).map(|d| d.count()));
     assert!(repo.join(".git").exists());
-    let listed = Command::new("git")
-        .current_dir(&repo)
-        .args(["worktree", "list"])
-        .output()
-        .unwrap();
-    assert_eq!(String::from_utf8_lossy(&listed.stdout).lines().count(), 1);
+    let listed = crate::git_bin::test_git_stdout(&repo, &["worktree", "list"]);
+    assert_eq!(listed.lines().count(), 1);
     // Nothing there to remove is fine.
     remove_lanes(&repo, &wt).unwrap();
 }

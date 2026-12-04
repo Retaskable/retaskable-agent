@@ -97,23 +97,8 @@ pub fn push_branch(git: &Path, dir: &Path, branch: &str) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::git_bin::test_git_stdout as git;
     use std::path::PathBuf;
-    use std::process::Command;
-
-    fn git(dir: &Path, args: &[&str]) -> String {
-        let out = Command::new("git")
-            .current_dir(dir)
-            .args(["-c", "user.email=t@example.com", "-c", "user.name=T"])
-            .args(args)
-            .output()
-            .unwrap();
-        assert!(
-            out.status.success(),
-            "{args:?}: {}",
-            String::from_utf8_lossy(&out.stderr)
-        );
-        String::from_utf8_lossy(&out.stdout).trim().to_string()
-    }
 
     /// Two clones of one bare origin: `a` is the lane, `b` is where the host's copy of `feat` is moved on.
     fn rig() -> (tempfile::TempDir, PathBuf, PathBuf, PathBuf) {

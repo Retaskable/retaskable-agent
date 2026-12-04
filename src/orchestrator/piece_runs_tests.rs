@@ -221,16 +221,7 @@ async fn carries_on_from_the_pushed_branch(kind: RunKind) {
         &answer("pr_opened", ""),
     );
     let repo = r.root.join("repo");
-    let git = |args: &[&str]| {
-        assert!(
-            std::process::Command::new("git")
-                .current_dir(&repo)
-                .args(args)
-                .status()
-                .unwrap()
-                .success()
-        );
-    };
+    let git = |args: &[&str]| crate::git_bin::run_test_git(&repo, args);
     git(&["checkout", "-q", "-b", "pushed-branch"]);
     std::fs::write(repo.join("pushed.rs"), "fn p() {}").unwrap();
     git(&["add", "-A"]);
@@ -245,9 +236,7 @@ async fn carries_on_from_the_pushed_branch(kind: RunKind) {
     let end = end_of(&mut s.ends).await;
     assert_eq!(end.outcome, RunOutcome::PrOpened, "{:?}", end.result);
     assert_eq!(end.result["branch"], "pushed-branch");
-    let tree = std::process::Command::new("git")
-        .arg("--git-dir")
-        .arg(r.root.join("origin.git"))
+    let tree = crate::git_bin::command(&r.root.join("origin.git"))
         .args(["ls-tree", "--name-only", "pushed-branch"])
         .output()
         .unwrap();

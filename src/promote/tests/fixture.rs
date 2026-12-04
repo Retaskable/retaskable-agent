@@ -1,6 +1,5 @@
 //! A temp checkout with a bare `origin`: `main` (c1), `production` at c1 and `staging` two commits ahead (c2, c3).
 use std::path::{Path, PathBuf};
-use std::process::Command;
 use std::sync::Arc;
 
 use crate::config::{DeployConfig, DeployTarget};
@@ -10,27 +9,7 @@ use crate::test_support::write_executable;
 /// 2023-11-14T22:13:20.000Z.
 pub const NOW: u64 = 1_700_000_000_000;
 
-pub fn git(dir: &Path, args: &[&str]) -> String {
-    let out = Command::new("git")
-        .current_dir(dir)
-        .args([
-            "-c",
-            "user.name=t",
-            "-c",
-            "user.email=t@t",
-            "-c",
-            "commit.gpgsign=false",
-        ])
-        .args(args)
-        .output()
-        .unwrap();
-    assert!(
-        out.status.success(),
-        "git {args:?}: {}",
-        String::from_utf8_lossy(&out.stderr)
-    );
-    String::from_utf8_lossy(&out.stdout).trim().to_string()
-}
+pub(crate) use crate::git_bin::test_git_stdout as git;
 
 pub fn commit(dir: &Path, file: &str) -> String {
     std::fs::write(dir.join(file), file).unwrap();

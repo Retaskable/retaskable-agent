@@ -258,7 +258,7 @@ mod tests {
     use crate::engines::engine::Engine;
 
     fn init_repo(dir: &Path) {
-        Command::new("git").arg("init").current_dir(dir).output().unwrap();
+        crate::git_bin::run_test_git(dir, &["init"]);
     }
 
     // allowlist_problem / grant_problem / outside_write
@@ -398,16 +398,8 @@ mod tests {
             )]
         );
 
-        let exclude_rel = String::from_utf8(
-            Command::new("git")
-                .args(["rev-parse", "--git-path", "info/exclude"])
-                .current_dir(dir.path())
-                .output()
-                .unwrap()
-                .stdout,
-        )
-        .unwrap();
-        let excluded = std::fs::read_to_string(dir.path().join(exclude_rel.trim())).unwrap();
+        let exclude_rel = crate::git_bin::test_git_stdout(dir.path(), &["rev-parse", "--git-path", "info/exclude"]);
+        let excluded = std::fs::read_to_string(dir.path().join(&exclude_rel)).unwrap();
         assert!(excluded.contains(".cursor/cli.json"));
         assert!(excluded.contains(".retaskable/cursor-isolate/"));
     }
@@ -421,13 +413,10 @@ mod tests {
         let own = json!({"permissions": {"allow": ["Read(**)", "Shell(git)"], "deny": DENY}});
         let cli_json = cursor_dir.join("cli.json");
         std::fs::write(&cli_json, own.to_string()).unwrap();
-        Command::new("git")
-            .args(["add", ".cursor/cli.json"])
-            .current_dir(dir.path())
-            .output()
-            .unwrap();
-        Command::new("git")
-            .args([
+        crate::git_bin::run_test_git(dir.path(), &["add", ".cursor/cli.json"]);
+        crate::git_bin::run_test_git(
+            dir.path(),
+            &[
                 "-c",
                 "user.email=t@example.com",
                 "-c",
@@ -435,10 +424,8 @@ mod tests {
                 "commit",
                 "-m",
                 "allow",
-            ])
-            .current_dir(dir.path())
-            .output()
-            .unwrap();
+            ],
+        );
 
         let spec = base_spec(dir.path());
         CursorEngine.prepare(&spec).unwrap();
@@ -467,11 +454,7 @@ mod tests {
         let cursor_dir = dir.join(".cursor");
         std::fs::create_dir_all(&cursor_dir).unwrap();
         std::fs::write(cursor_dir.join("cli.json"), own.to_string()).unwrap();
-        Command::new("git")
-            .args(["add", ".cursor/cli.json"])
-            .current_dir(dir)
-            .output()
-            .unwrap();
+        crate::git_bin::run_test_git(dir, &["add", ".cursor/cli.json"]);
     }
 
     #[test]

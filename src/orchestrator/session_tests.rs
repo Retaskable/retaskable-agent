@@ -312,13 +312,10 @@ async fn an_open_pr_for_the_branch_means_only_the_push_happens() {
 async fn a_push_failure_needs_a_person_and_opens_nothing() {
     let rig = gated_rig(&[COMMIT_SMALL]);
     let url = rig.root.join("nowhere.git");
-    let set = std::process::Command::new("git")
-        .current_dir(rig.root.join("repo"))
-        .args(["remote", "set-url", "--push", "origin"])
-        .arg(&url)
-        .status()
-        .unwrap();
-    assert!(set.success());
+    crate::git_bin::run_test_git(
+        &rig.root.join("repo"),
+        &["remote", "set-url", "--push", "origin", url.to_str().unwrap()],
+    );
     let got = gated_outcome(&rig).await;
     match got.result {
         SessionResult::NeedsHuman(why) => assert!(why.contains("couldn't be published"), "{why}"),

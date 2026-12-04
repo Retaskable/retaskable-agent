@@ -124,17 +124,8 @@ mod stubbed {
     mod rerun;
     mod store_timing;
     use super::*;
+    use crate::git_bin::run_test_git as run;
     use std::path::Path;
-    use std::process::Command;
-
-    fn run(dir: &Path, args: &[&str]) {
-        let out = Command::new("git").args(args).current_dir(dir).output().unwrap();
-        assert!(
-            out.status.success(),
-            "{args:?}: {}",
-            String::from_utf8_lossy(&out.stderr)
-        );
-    }
 
     fn script(dir: &Path, name: &str, body: &str) -> std::path::PathBuf {
         let path = dir.join(name);
@@ -917,12 +908,7 @@ echo '[]'",
     #[tokio::test]
     async fn a_new_main_sha_gets_one_push_run_with_statuses_on_main_and_no_comment() {
         let mut r = push_rig("exit 0");
-        let main = Command::new("git")
-            .args(["rev-parse", "origin/main"])
-            .current_dir(r._dir.path().join("work"))
-            .output()
-            .unwrap();
-        let main = String::from_utf8(main.stdout).unwrap().trim().to_string();
+        let main = crate::git_bin::test_git_stdout(&r._dir.path().join("work"), &["rev-parse", "origin/main"]);
         for t in poll_and_start(&mut r).await {
             t.await.unwrap();
         }

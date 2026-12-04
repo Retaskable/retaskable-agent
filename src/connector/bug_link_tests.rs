@@ -89,19 +89,7 @@ fn bug_version_in_a_checkout_adds_the_short_commit_or_falls_back_to_the_version(
     assert_eq!(bug_version(None, "0.9", dir.path()), "0.9");
     assert_eq!(bug_version(None, "0.9", &dir.path().join("missing")), "0.9");
 
-    let git = |args: &[&str]| {
-        let out = std::process::Command::new("git")
-            .args(args)
-            .current_dir(dir.path())
-            .output()
-            .unwrap();
-        assert!(
-            out.status.success(),
-            "git {args:?}: {}",
-            String::from_utf8_lossy(&out.stderr)
-        );
-        String::from_utf8_lossy(&out.stdout).trim().to_string()
-    };
+    let git = |args: &[&str]| crate::git_bin::test_git_stdout(dir.path(), args);
     git(&["init", "-q"]);
     git(&[
         "-c",

@@ -15,9 +15,7 @@ fn push_earlier_run(r: &Rig) {
 }
 
 fn pushed_tree(r: &Rig) -> String {
-    let out = std::process::Command::new("git")
-        .arg("--git-dir")
-        .arg(r.root.join("origin.git"))
+    let out = crate::git_bin::command(&r.root.join("origin.git"))
         .args(["ls-tree", "--name-only", BRANCH])
         .output()
         .unwrap();
