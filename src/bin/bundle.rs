@@ -190,9 +190,8 @@ fn buildable_here(host: &str, requested: &str) -> bool {
 }
 
 fn git_short_head(dir: &std::path::Path) -> Result<String, String> {
-    let output = Command::new("git")
+    let output = retaskable_agent::git_bin::command(dir)
         .args(["rev-parse", "--short", "HEAD"])
-        .current_dir(dir)
         .output()
         .map_err(|e| format!("running git rev-parse --short HEAD: {e}"))?;
     if !output.status.success() {

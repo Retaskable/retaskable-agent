@@ -3,7 +3,6 @@
 use super::*;
 use crate::test_support::{git, item_lifecycle_cfg, repo_with_origin, run, write_executable};
 use std::path::Path;
-use std::process::Command;
 
 /// A `gh` that lists no open change and prints the address of the one `pr create` makes.
 fn fake_gh(dir: &Path) -> PathBuf {
@@ -62,12 +61,7 @@ async fn shipping_commits_the_lanes_work_pushes_it_as_the_items_branch_and_opens
     );
     let origin = root.path().join("origin.git");
     let shown = |what: &str| {
-        let out = Command::new("git")
-            .arg("--git-dir")
-            .arg(&origin)
-            .args(["show", what])
-            .output()
-            .unwrap();
+        let out = crate::git_bin::command(&origin).args(["show", what]).output().unwrap();
         (out.status.success(), String::from_utf8_lossy(&out.stdout).into_owned())
     };
     assert_eq!(

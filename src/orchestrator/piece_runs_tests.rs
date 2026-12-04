@@ -109,13 +109,7 @@ async fn end_of(rx: &mut UnboundedReceiver<RunEnd>) -> RunEnd {
 }
 
 fn origin_has(rig: &Rig, branch: &str) -> bool {
-    let out = std::process::Command::new("git")
-        .arg("--git-dir")
-        .arg(rig.root.join("origin.git"))
-        .args(["branch", "--list", branch])
-        .output()
-        .unwrap();
-    !out.stdout.is_empty()
+    !crate::git_bin::test_git_stdout(&rig.root.join("origin.git"), &["branch", "--list", branch]).is_empty()
 }
 
 const BRANCH: &str = "retaskable/pc1-show-the-thing-s0";
@@ -194,11 +188,10 @@ async fn a_build_run_detects_an_agent_ci_base_and_labels_with_no_ci_when_ready_s
     std::fs::write(repo.join(".agent-ci/ci.yml"), "x: 1\n").unwrap();
     for args in [
         &["add", "-A"][..],
-        &["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "agent-ci"],
+        &["commit", "-qm", "agent-ci"],
         &["push", "-q", "origin", "main"],
     ] {
-        let ok = std::process::Command::new("git").args(args).current_dir(&repo).status();
-        assert!(ok.unwrap().success());
+        crate::git_bin::run_test_git(&repo, args);
     }
     for p in &mut Arc::get_mut(&mut r.starter).unwrap().projects {
         p.require_ci = true;
@@ -228,16 +221,7 @@ async fn carries_on_from_the_pushed_branch(kind: RunKind) {
         &answer("pr_opened", ""),
     );
     let repo = r.root.join("repo");
-    let git = |args: &[&str]| {
-        assert!(
-            std::process::Command::new("git")
-                .current_dir(&repo)
-                .args(args)
-                .status()
-                .unwrap()
-                .success()
-        );
-    };
+    let git = |args: &[&str]| crate::git_bin::run_test_git(&repo, args);
     git(&["checkout", "-q", "-b", "pushed-branch"]);
     std::fs::write(repo.join("pushed.rs"), "fn p() {}").unwrap();
     git(&["add", "-A"]);
@@ -252,9 +236,7 @@ async fn carries_on_from_the_pushed_branch(kind: RunKind) {
     let end = end_of(&mut s.ends).await;
     assert_eq!(end.outcome, RunOutcome::PrOpened, "{:?}", end.result);
     assert_eq!(end.result["branch"], "pushed-branch");
-    let tree = std::process::Command::new("git")
-        .arg("--git-dir")
-        .arg(r.root.join("origin.git"))
+    let tree = crate::git_bin::command(&r.root.join("origin.git"))
         .args(["ls-tree", "--name-only", "pushed-branch"])
         .output()
         .unwrap();

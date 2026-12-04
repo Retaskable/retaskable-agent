@@ -280,9 +280,7 @@ pub(crate) fn grandchild_tick_shell_command(dir: &Path) -> (String, PathBuf) {
 }
 
 pub(crate) fn git(dir: &Path) -> Command {
-    let mut cmd = Command::new("git");
-    cmd.current_dir(dir);
-    cmd
+    crate::git_bin::command(dir)
 }
 
 pub(crate) fn run(cmd: &mut Command) {
@@ -306,7 +304,7 @@ pub(crate) fn repo_with_origin(root: &Path) -> PathBuf {
     std::fs::create_dir_all(&repo).unwrap();
     init_repo(&repo, "main");
     let origin = root.join("origin.git");
-    run(Command::new("git")
+    run(crate::git_bin::command(root)
         .args(["clone", "--bare", "--quiet"])
         .arg(&repo)
         .arg(&origin));

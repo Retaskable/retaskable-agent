@@ -5,22 +5,17 @@ use super::*;
 /// Pushes `BRANCH` to the rig's origin with `pushed.rs` on it, as an earlier run left it.
 fn push_earlier_run(r: &Rig) {
     let repo = r.root.join("repo");
-    let git = |args: &[&str]| {
-        let ok = std::process::Command::new("git").current_dir(&repo).args(args).status();
-        assert!(ok.unwrap().success());
-    };
+    let git = |args: &[&str]| crate::git_bin::run_test_git(&repo, args);
     git(&["checkout", "-q", "-b", BRANCH]);
     std::fs::write(repo.join("pushed.rs"), "fn p() {}").unwrap();
     git(&["add", "-A"]);
-    git(&["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "pushed"]);
+    git(&["commit", "-qm", "pushed"]);
     git(&["push", "-q", "origin", BRANCH]);
     git(&["checkout", "-q", "main"]);
 }
 
 fn pushed_tree(r: &Rig) -> String {
-    let out = std::process::Command::new("git")
-        .arg("--git-dir")
-        .arg(r.root.join("origin.git"))
+    let out = crate::git_bin::command(&r.root.join("origin.git"))
         .args(["ls-tree", "--name-only", BRANCH])
         .output()
         .unwrap();

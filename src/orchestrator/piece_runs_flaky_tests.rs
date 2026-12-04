@@ -5,16 +5,7 @@ use super::*;
 /// A piece with a pushed branch, as a fix run gets one.
 fn pushed_piece(r: &Rig) -> Value {
     let repo = r.root.join("repo");
-    let git = |args: &[&str]| {
-        assert!(
-            std::process::Command::new("git")
-                .current_dir(&repo)
-                .args(args)
-                .status()
-                .unwrap()
-                .success()
-        );
-    };
+    let git = |args: &[&str]| crate::git_bin::run_test_git(&repo, args);
     git(&["checkout", "-q", "-b", "pushed-branch"]);
     std::fs::write(repo.join("pushed.rs"), "fn p() {}").unwrap();
     git(&["add", "-A"]);

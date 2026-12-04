@@ -19,9 +19,7 @@ fn host_commit(branch: &str, file: &str) -> String {
 }
 
 fn host_log(rig: &super::tests::Rig, branch: &str) -> String {
-    let out = std::process::Command::new("git")
-        .arg("--git-dir")
-        .arg(rig.root.join("origin.git"))
+    let out = crate::git_bin::command(&rig.root.join("origin.git"))
         .args(["log", "--format=%s", branch])
         .output()
         .unwrap();

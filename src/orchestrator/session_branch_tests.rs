@@ -41,8 +41,9 @@ fn a_piece_branch_passes_git_check_ref_format_whatever_the_store_sent() {
         for title in hostile {
             for item_title in [None, Some(title)] {
                 let name = piece_branch_name(&run_piece(id, item_title, title));
-                let ok = std::process::Command::new("git")
-                    .args(["check-ref-format", "--branch", &name])
+                let ok = crate::git_bin::command(std::path::Path::new("."))
+                    .args(["check-ref-format", "--branch"])
+                    .arg(&name)
                     .output()
                     .unwrap();
                 assert!(ok.status.success(), "{name:?} from id {id:?}, title {title:?}");

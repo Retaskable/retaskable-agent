@@ -103,9 +103,9 @@ async fn a_rebase_that_leaves_the_approved_changes_intact_needs_no_review() {
     let r = rig(vec![]);
     let approved = r.head();
     // The head moves with a commit that adds nothing to the slice's own changes (an empty one).
-    let out = std::process::Command::new("git")
-        .current_dir(&r.lane)
-        .args([
+    crate::git_bin::run_test_git(
+        &r.lane,
+        &[
             "-c",
             "user.name=t",
             "-c",
@@ -115,10 +115,8 @@ async fn a_rebase_that_leaves_the_approved_changes_intact_needs_no_review() {
             "--allow-empty",
             "-m",
             "merge",
-        ])
-        .output()
-        .unwrap();
-    assert!(out.status.success());
+        ],
+    );
     let flow = FlowRecord {
         approved_sha: Some(approved),
         ..Default::default()

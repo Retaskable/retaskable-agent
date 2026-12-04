@@ -664,11 +664,7 @@ mod tests {
         std::fs::create_dir_all(&repo).unwrap();
         init_repo(&repo);
         let origin = root.join("origin.git");
-        run(Command::new("git")
-            .args(["clone", "--bare", "--quiet"])
-            .arg(&repo)
-            .arg(&origin))
-        .unwrap();
+        run(git(root).args(["clone", "--bare", "--quiet"]).arg(&repo).arg(&origin)).unwrap();
         run(git(&repo).args(["remote", "add", "origin"]).arg(&origin)).unwrap();
         run(git(&repo).args(["push", "-u", "--quiet", "origin", "main"])).unwrap();
         repo

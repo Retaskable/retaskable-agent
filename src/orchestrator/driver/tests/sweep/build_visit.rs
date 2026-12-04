@@ -1,6 +1,5 @@
 //! **Play this build** of a slice another computer holds (`visit`), and **Restart** by item (`driver/build_play.rs`).
 use std::path::{Path, PathBuf};
-use std::process::Command;
 
 use super::build_play::{answered, git, nack, play, rig_on, rig_with_item, stop};
 use super::*;
@@ -37,15 +36,6 @@ fn row(item: &str, on_branch: Option<(&str, &str)>) -> Value {
     })
 }
 
-fn head(repo: &Path) -> String {
-    let out = Command::new("git")
-        .current_dir(repo)
-        .args(["rev-parse", "HEAD"])
-        .output()
-        .unwrap();
-    String::from_utf8(out.stdout).unwrap().trim().to_string()
-}
-
 /// A repo whose origin has branch `feature`, two commits long: `first.txt`, then `second.txt`. The first commit's sha.
 fn repo_with_feature(tmp: &Path) -> (PathBuf, String) {
     let repo = crate::test_support::repo_with_origin(tmp);
@@ -53,7 +43,7 @@ fn repo_with_feature(tmp: &Path) -> (PathBuf, String) {
     std::fs::write(repo.join("first.txt"), "1").unwrap();
     git(&repo, &["add", "."]);
     git(&repo, &["commit", "-q", "-m", "first"]);
-    let first = head(&repo);
+    let first = crate::git_bin::test_git_stdout(&repo, &["rev-parse", "HEAD"]);
     std::fs::write(repo.join("second.txt"), "2").unwrap();
     git(&repo, &["add", "."]);
     git(&repo, &["commit", "-q", "-m", "second"]);

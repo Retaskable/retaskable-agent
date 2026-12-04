@@ -2,7 +2,6 @@ use super::*;
 use serde_json::json;
 use std::io::{Read, Write};
 use std::net::TcpListener;
-use std::process::Command;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
@@ -101,7 +100,7 @@ fn clone_from_origin(repo: &Path, dest: &Path) {
         .trim()
         .to_string();
     run_git(
-        Command::new("git")
+        crate::git_bin::command(repo)
             .args(["clone", "--quiet"])
             .arg(&origin_url)
             .arg(dest),
@@ -166,7 +165,7 @@ fn init_repo_with_origin(root: &Path) -> std::path::PathBuf {
     run_git(git(&repo).args(["commit", "--quiet", "-m", "initial"]));
     let origin = root.join("origin.git");
     run_git(
-        Command::new("git")
+        crate::git_bin::command(&repo)
             .args(["clone", "--bare", "--quiet"])
             .arg(&repo)
             .arg(&origin),

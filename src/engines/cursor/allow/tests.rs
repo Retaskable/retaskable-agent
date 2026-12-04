@@ -95,16 +95,9 @@ fn quoted_runs_stay_one_word() {
 // with_project: the session's options from the project's config, as the lane's written .cursor/cli.json shows them
 
 fn project(repo: &std::path::Path, remote: Option<&str>, engines: serde_json::Value) -> ProjectConfig {
-    let git = |args: &[&str]| {
-        std::process::Command::new("git")
-            .args(args)
-            .current_dir(repo)
-            .output()
-            .unwrap();
-    };
-    git(&["init"]);
+    crate::git_bin::run_test_git(repo, &["init"]);
     if let Some(url) = remote {
-        git(&["remote", "add", "origin", url]);
+        crate::git_bin::run_test_git(repo, &["remote", "add", "origin", url]);
     }
     serde_json::from_value(serde_json::json!({
         "repoPath": repo,
@@ -118,11 +111,7 @@ fn project(repo: &std::path::Path, remote: Option<&str>, engines: serde_json::Va
 fn written(project: &ProjectConfig, readonly: bool) -> Vec<String> {
     use crate::engines::engine::Engine;
     let lane = tempfile::tempdir().unwrap();
-    std::process::Command::new("git")
-        .arg("init")
-        .current_dir(lane.path())
-        .output()
-        .unwrap();
+    crate::git_bin::run_test_git(lane.path(), &["init"]);
     let mut spec = super::super::base_spec(lane.path());
     spec.readonly = readonly;
     spec.cursor = Some(with_project(project, CursorOptions::default()));

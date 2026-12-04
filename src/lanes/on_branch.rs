@@ -90,22 +90,7 @@ fn start_point(repo_path: &Path, branch: &str, base_branch: &str, keep_local: bo
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::process::Command;
-
-    fn run_git(dir: &Path, args: &[&str]) -> String {
-        let out = Command::new("git")
-            .current_dir(dir)
-            .args(["-c", "user.email=t@example.com", "-c", "user.name=T"])
-            .args(args)
-            .output()
-            .unwrap();
-        assert!(
-            out.status.success(),
-            "{args:?}: {}",
-            String::from_utf8_lossy(&out.stderr)
-        );
-        String::from_utf8_lossy(&out.stdout).trim().to_string()
-    }
+    use crate::git_bin::test_git_stdout as run_git;
 
     /// A repo with `main` pushed to an `origin`, and a worktrees folder with one lane.
     fn rig() -> (tempfile::TempDir, PathBuf, PathBuf) {

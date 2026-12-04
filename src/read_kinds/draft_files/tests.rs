@@ -40,7 +40,7 @@ fn rig() -> (tempfile::TempDir, std::path::PathBuf, std::path::PathBuf) {
     let repo = repo_with_origin(tmp.path());
     let worktrees = tmp.path().join("worktrees");
     let other = tmp.path().join("other");
-    run(std::process::Command::new("git")
+    run(git(tmp.path())
         .args(["clone", "--quiet"])
         .arg(tmp.path().join("origin.git"))
         .arg(&other));
