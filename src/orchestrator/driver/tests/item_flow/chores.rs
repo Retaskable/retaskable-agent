@@ -321,6 +321,47 @@ async fn a_stop_for_a_task_that_is_not_parked_leaves_it_running() {
 }
 
 #[tokio::test]
+async fn on_stop_a_chore_still_queued_is_let_go_with_nothing_closed_freed_or_ended() {
+    let (mut rig, _fake, asked, plan) = live("chore:tidy").await;
+    rig.machine.pass().await;
+    settle().await;
+    assert_eq!(rig.lp(0).runs["task-c"].state, ItemState::Implementing);
+    // A restart with every lane taken: the chore comes back queued, waiting for a lane, and nothing starts for it.
+    plan.lock().unwrap().tasks.clear();
+    drop(asked);
+    let (base, asked) = store(plan.clone()).await;
+    let mut rig = super::super::restart::restarted(rig, &base);
+    for k in 1..=3 {
+        let other = crate::lane_pool::Holder::Item {
+            project: "other".into(),
+            item: format!("x-{k}"),
+        };
+        rig.machine.pool.take(k, other);
+    }
+    let fake = rig.go_live();
+    rig.machine.pass().await;
+    assert_eq!(rig.lp(0).runs["task-c"].state, ItemState::Queued);
+    assert_eq!(sent(&asked, "health")[0]["running"], json!([{ "id": "task-c" }]));
+    // The store freed it while the agent was away, so it answers `stop` for it.
+    plan.lock().unwrap().stop = vec!["task-c".into()];
+    rig.machine.pass().await;
+    assert!(rig.lp(0).chores.is_empty() && rig.lp(0).runs.is_empty(), "let go");
+    assert!(fake.started.lock().unwrap().is_empty(), "nothing started for it");
+    assert!(fake.abandoned.lock().unwrap().is_empty(), "it has no change to close");
+    assert!(sent(&asked, "chore_nofix").is_empty());
+    rig.machine.pass().await;
+    assert!(
+        sent(&asked, "task_end").is_empty(),
+        "the store already let go of its task"
+    );
+    assert_eq!(
+        sent(&asked, "health").last().unwrap()["running"],
+        json!([]),
+        "no longer reported running, so the store stops saying stop"
+    );
+}
+
+#[tokio::test]
 async fn a_chore_comes_back_after_a_restart_in_its_state_and_its_task_is_not_started_twice() {
     let (mut rig, fake, asked, plan) = live("chore:bugs").await;
     fake.script
