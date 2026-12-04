@@ -24,8 +24,14 @@ impl ProjectLoop {
         )
     }
 
+    /// Whether `id` is a chore item still waiting for a lane: no session, lane or change of its own yet.
+    fn queued_chore(&self, id: &str) -> bool {
+        self.chores.contains_key(id) && self.runs.get(id).is_some_and(|run| run.state == ItemState::Queued)
+    }
+
     /// The store answered `stop` for these task ids. Each that is a parked chore is closed, its lane freed and its task
-    /// ended not ok. Any other id is only logged: its session is the store's to cut through the lease, as before.
+    /// ended not ok. A chore still queued has nothing to close or end: it is let go. Any other id is only logged: its
+    /// session is the store's to cut through the lease, as before.
     pub(super) async fn stop_parked_chores(
         &mut self,
         ids: &[String],
@@ -37,6 +43,16 @@ impl ProjectLoop {
             let Some(task) = self.pool.runs.running().get(id).cloned() else {
                 continue;
             };
+            if self.queued_chore(&task.item) {
+                tracing::info!(
+                    "{}: the store let go of task {id}, chore {} had not started: dropping it",
+                    self.id,
+                    task.item
+                );
+                self.forget_chore(&task.item);
+                self.pool.runs.stopped(id);
+                continue;
+            }
             let Some(why) = self.parked_chore(&task.item) else {
                 tracing::warn!("{}: the store let go of task {id}, which still runs here", self.id);
                 continue;
