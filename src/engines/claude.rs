@@ -97,6 +97,12 @@ fn build_args(spec: &SessionSpec) -> Vec<String> {
         "--json-schema".to_string(),
         spec.schema.to_string(),
     ];
+    // section 7.2: Claude Code's default effort (`high`) isn't a level every local chat template
+    // offers, and one that lacks it refuses the session with a 400.
+    if local.is_some() {
+        args.push("--effort".to_string());
+        args.push("medium".to_string());
+    }
     // section 7.2: "no dollar caps" — a local session's tokens are free, so the budget cap never
     // applies to it.
     if spec.budget_usd > 0.0 && local.is_none() {
