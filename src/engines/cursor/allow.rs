@@ -108,13 +108,10 @@ pub(super) fn allow_entry_problem(entry: &str) -> Option<String> {
 
 /// The code host's CLI for a remote URL: `gh` on GitHub, `glab` on GitLab, none for anything else.
 fn host_cli_of(url: &str) -> Option<&'static str> {
-    let url = url.to_lowercase();
-    if url.contains("github.com") {
-        Some("gh")
-    } else if url.contains("gitlab") {
-        Some("glab")
-    } else {
-        None
+    match crate::repo::code_host(url) {
+        crate::repo::CodeHost::Github => Some("gh"),
+        crate::repo::CodeHost::Gitlab => Some("glab"),
+        crate::repo::CodeHost::Plain => None,
     }
 }
 

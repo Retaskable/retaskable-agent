@@ -171,3 +171,13 @@ fn a_config_change_between_sessions_shows_in_the_second() {
     p.engines = Some(serde_json::json!({"allow": ["Shell(make)"]}));
     assert!(written(&p, false).iter().any(|e| e == "Shell(make)"));
 }
+
+#[test]
+fn a_host_that_only_ends_in_github_com_gets_no_cli() {
+    assert_eq!(host_cli_of("https://notgithub.com/a/b.git"), None);
+    assert_eq!(host_cli_of("git@my-github.com:a/b.git"), None);
+    assert_eq!(host_cli_of("https://github.com/a/b.git"), Some("gh"));
+    assert_eq!(host_cli_of("git@GitHub.com:a/b.git"), Some("gh"));
+    assert_eq!(host_cli_of("https://gitlab.example.org/a/b"), Some("glab"));
+    assert_eq!(host_cli_of("/local/path/repo.git"), None);
+}
