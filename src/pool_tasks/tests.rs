@@ -187,3 +187,86 @@ fn an_owed_end_goes_stale_after_a_day() {
     let back: OwedTaskEnd = serde_json::from_str(&serde_json::to_string(&owed).unwrap()).unwrap();
     assert_eq!(back, owed);
 }
+
+#[test]
+fn only_the_smoke_job_is_the_smoke_whether_or_not_it_has_a_run() {
+    let job = |kind: &str| JobSpec {
+        kind: kind.into(),
+        day: String::new(),
+        args: None,
+    };
+    let mut smoke = run_task("job", "x");
+    smoke.job = Some(job("smoke"));
+    assert!(is_smoke(&smoke));
+    let mut older = task("t", "x");
+    older.job = Some(job("smoke"));
+    assert!(is_smoke(&older), "an older store sends the job with no run");
+    let mut other = run_task("job", "x");
+    other.job = Some(job("lighthouse"));
+    assert!(!is_smoke(&other));
+    assert!(!is_smoke(&run_task("item", "smoke")), "an item named smoke is no job");
+}
+
+#[test]
+fn a_chores_task_stays_open_until_its_change_merges() {
+    use ItemState::*;
+    for open in [AwaitingCi, Merging, AwaitingMerge] {
+        assert_eq!(chore_task_state(open), TaskState::Open);
+    }
+    // Every other state reads as it does for any item.
+    for other in [
+        Queued,
+        Implementing,
+        Checking,
+        Reviewing,
+        AwaitingPlaytest,
+        Merged,
+        Done,
+        NeedsClarification,
+        NeedsHuman,
+    ] {
+        assert_eq!(chore_task_state(other), task_state(other));
+    }
+}
+
+#[test]
+fn jobs_are_reported_running_until_they_end_and_are_never_ended_as_items() {
+    let mut runs = TaskRuns::default();
+    runs.start("t1", "a-1", Tier::Smart);
+    runs.start_job("j1", "smoke");
+    assert_eq!(runs.running_ids(), ["t1", "j1"]);
+    assert_eq!(runs.running().len(), 1, "a job is not an item task");
+    assert!(runs.ended(|_| None).iter().all(|e| e.id != "j1"));
+    assert_eq!(runs.running_ids(), ["j1"]);
+    runs.end_job("j1");
+    assert!(runs.running_ids().is_empty());
+}
+
+#[test]
+fn a_stopped_task_stays_seen_so_the_store_sending_it_again_does_not_restart_it() {
+    let mut runs = TaskRuns::default();
+    let tasks = [task("t1", "a-1")];
+    runs.fresh(&tasks);
+    runs.start("t1", "a-1", Tier::Fast);
+    let stopped = runs.stopped("t1").unwrap();
+    assert_eq!(stopped.item, "a-1");
+    assert_eq!(stopped.tier, Tier::Fast.item_tier());
+    assert!(runs.running().is_empty());
+    assert!(runs.stopped("t1").is_none());
+    assert!(runs.fresh(&tasks).is_empty());
+}
+
+#[test]
+fn a_running_task_kept_without_a_tier_comes_back_smart() {
+    let task: PoolTask = serde_json::from_str(r#"{"item":"a-1"}"#).unwrap();
+    assert_eq!(task.tier, Tier::Smart.item_tier());
+}
+
+#[test]
+fn a_forgotten_task_stops_running_and_the_store_refusals_are_the_three_it_names() {
+    let mut runs = TaskRuns::default();
+    runs.start("t1", "a-1", Tier::Smart);
+    runs.forget("t1");
+    assert!(runs.running().is_empty());
+    assert_eq!(REFUSED, ["conflict", "not_found", "held_by_owner"]);
+}
