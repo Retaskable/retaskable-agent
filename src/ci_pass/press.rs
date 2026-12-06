@@ -13,10 +13,11 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 use tokio::task::JoinHandle;
 
-use super::{FixHold, Fixer, Fixing, Judge, Pass, checks_of, now_ms};
+use super::{FixHold, Fixer, Fixing, Judge, Pass, checks_of};
 use crate::backlog::Client;
 use crate::backlog::ci_result::{CiAnswer, CiFacts, CiState};
 use crate::ci_pulls::LoginCache;
+use crate::program_status::now_ms;
 
 /// Why a press didn't start a fix: the computer said no in plain words, or something broke.
 #[derive(Debug, Clone, PartialEq, Eq)]
