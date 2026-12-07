@@ -13,7 +13,6 @@ use std::time::Duration;
 use anyhow::{Context, Result};
 use serde_json::json;
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
-use tokio::process::Command;
 
 use super::claude::ClaudeEngine;
 use super::codex::CodexEngine;
@@ -194,7 +193,7 @@ async fn spawn_and_read(
     mut reader: Box<dyn super::engine::EngineReader>,
     mut sink: Option<std::fs::File>,
 ) -> Result<SessionResult> {
-    let mut command = Command::new(spec.bin);
+    let mut command = crate::spawn::tokio_command(spec.bin);
     command
         .args(spec.args)
         .current_dir(spec.cwd)
