@@ -47,8 +47,6 @@ mod tests {
         ("package.rs", "a build tool run from a terminal"),
         ("release_check.rs", "a build tool run from a terminal"),
         ("test_support.rs", "test helpers"),
-        // Held back while its own change merges; one line to move onto the helper.
-        ("engines/runner.rs", "TODO: claude, cursor-agent, pi, codex"),
     ];
 
     fn rs_files(dir: &std::path::Path, out: &mut Vec<std::path::PathBuf>) {
