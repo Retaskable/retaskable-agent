@@ -3,7 +3,7 @@
 //! left the agent stops asking for what it already has (a cached answer is reused for a minute) and its polls slow;
 //! below 5% it holds until the window resets, so the account never reaches 0 and blinds the other programs on it.
 use std::sync::{Mutex, OnceLock};
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::Duration;
 
 use serde_json::{Value, json};
 
@@ -35,7 +35,7 @@ pub struct Budget {
 }
 
 fn epoch_s() -> u64 {
-    SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs())
+    crate::telemetry::now_secs().max(0) as u64
 }
 
 /// The process's budget: what every `gh api` answer has said of the account.

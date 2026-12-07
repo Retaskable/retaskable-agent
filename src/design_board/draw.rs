@@ -96,9 +96,7 @@ where
     F: FnOnce(Drawn) -> Fut,
     Fut: std::future::Future<Output = ()>,
 {
-    let now = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0, |t| t.as_millis() as u64);
+    let now = crate::telemetry::now_ms().max(0) as u64;
     let opened = async {
         let ticket = d.client.board_ticket(d.repo, Some(d.token)).await?;
         let url = d.client.board_socket_url(d.repo, &ticket, &idea_board_id(draft_id));
