@@ -51,12 +51,7 @@ fn view_in(gh: &Path, dir: &Path, pr: u64) -> anyhow::Result<PrView> {
     Ok(serde_json::from_str(&out)?)
 }
 
-/// Epoch milliseconds now.
-pub(super) fn now_ms() -> i64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0, |d| d.as_millis() as i64)
-}
+pub(super) use crate::telemetry::now_ms;
 
 impl Ctx {
     /// The project's checkout, where `gh` runs.

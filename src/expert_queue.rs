@@ -15,6 +15,7 @@ use std::sync::Mutex;
 
 use crate::backlog::expert::{ExpertFrom, ExpertRow, QueueList};
 use crate::backlog::{BacklogError, Client};
+use crate::program_status::now_ms;
 
 /// How often a computer holding rows tells the store it is alive (the store lets a claim go after 10 minutes
 /// without).
@@ -150,10 +151,6 @@ pub struct ExpertQueue<S: QueueOps> {
     machine: String,
     state: Mutex<State>,
     local_seq: Mutex<u64>,
-}
-
-fn now_ms() -> u64 {
-    crate::program_status::now_ms()
 }
 
 impl<S: QueueOps> ExpertQueue<S> {
