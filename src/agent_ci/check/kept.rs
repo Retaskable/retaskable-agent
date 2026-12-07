@@ -99,3 +99,102 @@ impl Kept {
         found
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    fn args(pr: u64) -> Value {
+        json!({ "sha": "abc123", "context": "ci/test", "event": "pull_request", "pr": pr })
+    }
+
+    fn name(kept: &Kept) -> String {
+        kept.0.file_name().unwrap().to_string_lossy().into_owned()
+    }
+
+    #[test]
+    fn the_file_name_holds_the_repo_commit_context_event_and_pull_request_with_odd_characters_made_safe() {
+        let dir = tempfile::tempdir().unwrap();
+        let kept = Kept::of(dir.path(), "o/p", &args(7));
+        assert_eq!(name(&kept), "o_p.abc123.ci_test.pull_request.7.json");
+        assert_eq!(kept.0.parent().unwrap(), dir.path().join(DIR));
+    }
+
+    #[test]
+    fn a_missing_part_is_empty_in_the_name_and_a_non_string_part_is_written_out() {
+        let dir = tempfile::tempdir().unwrap();
+        let kept = Kept::of(dir.path(), "o/p", &json!({ "sha": "abc", "pr": 1.5 }));
+        assert_eq!(name(&kept), "o_p.abc...1_5.json");
+    }
+
+    #[test]
+    fn the_same_record_is_one_file_and_another_pull_request_or_repo_is_another() {
+        let dir = tempfile::tempdir().unwrap();
+        let a = Kept::of(dir.path(), "o/p", &args(7));
+        assert_eq!(a.0, Kept::of(dir.path(), "o/p", &args(7)).0);
+        assert_ne!(a.0, Kept::of(dir.path(), "o/p", &args(8)).0);
+        assert_ne!(a.0, Kept::of(dir.path(), "o/q", &args(7)).0);
+    }
+
+    #[test]
+    fn saving_again_keeps_the_time_it_was_first_owed_and_the_new_arguments() {
+        let dir = tempfile::tempdir().unwrap();
+        let kept = Kept::of(dir.path(), "o/p", &args(7));
+        std::fs::create_dir_all(kept.0.parent().unwrap()).unwrap();
+        let old = Record {
+            repo: "o/p".into(),
+            args: args(7),
+            since: 1_000,
+        };
+        std::fs::write(&kept.0, serde_json::to_string(&old).unwrap()).unwrap();
+        let mut again = args(7);
+        again["state"] = json!("failure");
+        let saved = kept.save("o/p", &again);
+        assert_eq!(saved.since, 1_000);
+        assert_eq!(saved.args, again);
+        assert_eq!(kept.read(), Some(saved));
+    }
+
+    #[test]
+    fn a_first_save_is_stamped_now_and_remove_forgets_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let kept = Kept::of(dir.path(), "o/p", &args(7));
+        let saved = kept.save("o/p", &args(7));
+        assert!(saved.since > 0);
+        assert_eq!(saved.age().as_secs(), 0);
+        kept.remove();
+        assert!(kept.read().is_none());
+        kept.remove(); // removing what isn't there is fine
+    }
+
+    #[test]
+    fn a_record_is_older_the_longer_ago_it_was_first_kept_and_never_negative() {
+        let now = crate::owed_file::now_secs();
+        let owed = |since| Record {
+            repo: "o/p".into(),
+            args: Value::Null,
+            since,
+        };
+        assert!(owed(now - 3_600).age() >= Duration::from_secs(3_600));
+        assert_eq!(owed(now + 3_600).age(), Duration::ZERO);
+    }
+
+    #[test]
+    fn all_lists_the_records_skips_other_files_and_removes_an_unreadable_one() {
+        let dir = tempfile::tempdir().unwrap();
+        assert!(Kept::all(dir.path()).is_empty()); // no folder yet
+        let good = Kept::of(dir.path(), "o/p", &args(7));
+        good.save("o/p", &args(7));
+        let folder = dir.path().join(DIR);
+        std::fs::write(folder.join("notes.txt"), "keep me").unwrap();
+        let broken = folder.join("o_p.bad.json");
+        std::fs::write(&broken, "{ not json").unwrap();
+
+        let found = Kept::all(dir.path());
+        assert_eq!(found.len(), 1);
+        assert_eq!(found[0].1.args, args(7));
+        assert!(!broken.exists());
+        assert!(folder.join("notes.txt").exists());
+    }
+}
