@@ -160,9 +160,10 @@ mod tests {
     fn a_first_save_is_stamped_now_and_remove_forgets_it() {
         let dir = tempfile::tempdir().unwrap();
         let kept = Kept::of(dir.path(), "o/p", &args(7));
+        let before = crate::owed_file::now_secs();
         let saved = kept.save("o/p", &args(7));
-        assert!(saved.since > 0);
-        assert_eq!(saved.age().as_secs(), 0);
+        assert!(saved.since >= before);
+        assert!(saved.age() <= Duration::from_secs(1));
         kept.remove();
         assert!(kept.read().is_none());
         kept.remove(); // removing what isn't there is fine
