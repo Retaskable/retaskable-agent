@@ -83,4 +83,45 @@ mod tests {
         assert!(text.contains("Already decided by a person"));
         assert!(text.contains("Q: Squash or merge?\n  A: Squash"));
     }
+
+    #[test]
+    fn a_question_asked_again_matches_ignoring_case_and_whitespace() {
+        let decisions = [decided("Squash or merge?", "Squash")];
+        let (answered, open) = split_asked(&[q("  squash   OR\nmerge? ")], &decisions);
+        assert_eq!(answered.len(), 1);
+        assert_eq!(answered[0].answer, "Squash");
+        assert!(open.is_empty());
+    }
+
+    #[test]
+    fn a_differently_worded_question_stays_open() {
+        let decisions = [decided("Squash or merge?", "Squash")];
+        let (answered, open) = split_asked(&[q("Squash or rebase?")], &decisions);
+        assert!(answered.is_empty());
+        assert_eq!(open, vec!["Squash or rebase?"]);
+    }
+
+    #[test]
+    fn the_first_matching_decision_answers_and_order_is_kept() {
+        let decisions = [decided("A?", "first"), decided("a?", "second"), decided("B?", "b")];
+        let (answered, open) = split_asked(&[q("B?"), q("C?"), q("A?")], &decisions);
+        assert_eq!(
+            answered.iter().map(|d| d.answer.as_str()).collect::<Vec<_>>(),
+            vec!["b", "first"]
+        );
+        assert_eq!(open, vec!["C?"]);
+    }
+
+    #[test]
+    fn nothing_decided_leaves_every_question_open() {
+        let (answered, open) = split_asked(&[q("A?"), q("B?")], &[]);
+        assert!(answered.is_empty());
+        assert_eq!(open, vec!["A?", "B?"]);
+    }
+
+    #[test]
+    fn every_decision_is_listed_in_order() {
+        let text = decisions_text(&[decided("A?", "1"), decided("B?", "2")]);
+        assert!(text.find("Q: A?\n  A: 1").unwrap() < text.find("Q: B?\n  A: 2").unwrap());
+    }
 }
