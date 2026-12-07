@@ -164,3 +164,53 @@ pub async fn auto_link_backlog(
         Err(e) => tracing::warn!("Couldn't link to the shared backlog: {e:#}"),
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    async fn exit_code(args: &[&str], build: Option<&release::Build>) -> i32 {
+        let args: Vec<String> = args.iter().map(|a| a.to_string()).collect();
+        let dir = tempfile::tempdir().unwrap();
+        link_command(
+            &args,
+            &config::ConfigFile::default(),
+            dir.path(),
+            &Env::empty(),
+            "0.0.0",
+            build,
+        )
+        .await
+    }
+
+    fn build(environment: release::Environment) -> release::Build {
+        release::Build {
+            os: "linux".into(),
+            environment,
+            version: "1.0.0".into(),
+            commit: "abc".into(),
+        }
+    }
+
+    // None of these reach the network: a usage error exits 2 before any link starts.
+    #[tokio::test]
+    async fn an_unknown_environment_name_is_a_usage_error() {
+        assert_eq!(exit_code(&["nowhere"], None).await, 2);
+    }
+
+    #[tokio::test]
+    async fn more_than_one_argument_is_a_usage_error() {
+        assert_eq!(exit_code(&["staging", "production"], None).await, 2);
+        assert_eq!(exit_code(&["backlog", "staging"], None).await, 2);
+    }
+
+    #[tokio::test]
+    async fn a_release_build_refuses_to_link_to_another_environment() {
+        let staging = build(release::Environment::Staging);
+        assert_eq!(exit_code(&["production"], Some(&staging)).await, 2);
+        let production = build(release::Environment::Production);
+        assert_eq!(exit_code(&["staging"], Some(&production)).await, 2);
+        // Even a name that isn't an environment at all is refused the same way.
+        assert_eq!(exit_code(&["local"], Some(&production)).await, 2);
+    }
+}
