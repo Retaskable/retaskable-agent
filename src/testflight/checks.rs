@@ -2,7 +2,7 @@
 //! 3.1): nothing is run before they pass, and the first failing one refuses. Anything that can't be read refuses.
 use super::{Tools, setup, version_url_of};
 use crate::config::ProjectConfig;
-use crate::promote::{Stop, merges_to_production};
+use crate::promote::{Stop, merges_to_production, short};
 
 /// How many times the served commit is read: while a rollout serves two versions the answers alternate.
 const SERVED_READS: usize = 5;
@@ -37,10 +37,6 @@ impl Environment {
             Self::Production => "Production",
         }
     }
-}
-
-fn short(sha: &str) -> String {
-    sha.chars().take(7).collect()
 }
 
 /// What the environment serves: the first read starting with `sha`; else the commit answered most (the last on a tie),

@@ -10,6 +10,7 @@ use serde_json::{Value, json};
 
 use crate::ci_checks::{CommitChecks, CommitState, FailedCheck, ci_logs, commit_checks};
 use crate::ci_watch::Reg;
+use crate::promote::short;
 use crate::text::tail;
 
 /// The most failed checks the `main_ci` fact keeps (the store refuses more), and the longest name and link.
@@ -159,10 +160,6 @@ pub fn brief(sha: &str, failed: &[FailedCheck], logs: &[Option<String>]) -> Stri
         short(sha),
         each.join("\n\n")
     )
-}
-
-fn short(sha: &str) -> String {
-    sha.chars().take(7).collect()
 }
 
 /// Whether the host can be asked at all: GitHub, with a repo to name.
