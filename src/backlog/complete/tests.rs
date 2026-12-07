@@ -224,3 +224,23 @@ async fn details_report_leaves_out_an_unset_token_and_note() {
     let args = seen.lock().unwrap()[0]["args"].clone();
     assert_eq!(args, json!({ "id": "a", "baseVersion": 2, "patch": {} }));
 }
+
+#[test]
+fn a_tryout_is_cut_to_the_stores_limits_in_utf16_units() {
+    let owed = OwedTryout {
+        merged_at: "t".into(),
+        title: "😀".repeat(300),
+        what: "😀".repeat(2000),
+        steps: vec!["😀".repeat(1000)],
+        pr_url: None,
+        sha: None,
+        served_at: None,
+        machine: "m".into(),
+        session_id: None,
+        lane: None,
+    };
+    let add = owed.add("a");
+    assert_eq!(add.title.encode_utf16().count(), 300);
+    assert_eq!(add.what.encode_utf16().count(), 2000);
+    assert_eq!(add.steps[0].encode_utf16().count(), 1000);
+}

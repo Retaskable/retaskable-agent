@@ -21,6 +21,18 @@ pub fn truncate(s: &str, max: usize) -> String {
     s.chars().take(max).collect()
 }
 
+/// The first characters of `s` that fit in `max` UTF-16 units, as the store counts a text (JavaScript's `length`): an
+/// emoji is two units, and one the limit falls inside is dropped.
+pub fn truncate_utf16(s: &str, max: usize) -> String {
+    let mut used = 0;
+    s.chars()
+        .take_while(|c| {
+            used += c.len_utf16();
+            used <= max
+        })
+        .collect()
+}
+
 /// The last (up to) `max_chars` characters of `s`, on a char boundary (`tail`).
 pub fn tail(s: &str, max_chars: usize) -> String {
     let chars: Vec<char> = s.chars().collect();
@@ -101,6 +113,13 @@ pub fn iso8601_in(after: std::time::Duration) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn truncate_utf16_counts_an_emoji_as_two_units_and_drops_one_the_limit_splits() {
+        assert_eq!(truncate_utf16("hello", 10), "hello");
+        assert_eq!(truncate_utf16("a😀b", 3), "a😀");
+        assert_eq!(truncate_utf16("a😀b", 2), "a");
+    }
 
     #[test]
     fn trim_url_drops_whitespace_and_trailing_slashes() {
