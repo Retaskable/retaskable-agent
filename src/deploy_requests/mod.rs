@@ -24,7 +24,8 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 
 use crate::backlog::deploy::{DeployRequest, DeployStatus, Finish, checked_result};
-use crate::owed_file::{KEPT_SECS, OwedFile, now_secs};
+use crate::owed_file::{KEPT_SECS, OwedFile};
+use crate::telemetry::now_secs;
 pub use deps::{Deps, Outcome, RunError};
 pub use live::{Live, PORTED, SpawnArgs, spawn_all, waits_while_paused};
 

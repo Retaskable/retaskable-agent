@@ -129,7 +129,7 @@ fn owed(merged: bool) -> PlanItems {
         ],
         requested_by: None,
         merged,
-        since: crate::owed_file::now_secs(),
+        since: crate::telemetry::now_secs(),
     }
 }
 

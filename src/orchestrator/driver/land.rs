@@ -433,7 +433,7 @@ async fn merged(ctx: &Ctx, id: String, taken: &TakenDraft) -> Landed {
         remaining: remaining.to_string(),
         title: draft.titles.first().cloned().unwrap_or_default(),
         by: text(taken, "requestedBy").map(String::from),
-        since: crate::owed_file::now_secs(),
+        since: crate::telemetry::now_secs(),
     });
     // The plan's own items are owed to the store from here on, listed before the report is sent (`plan_items.rs`).
     super::plan_items::merged(&ctx.items, &id, text(taken, "requestedBy"));
