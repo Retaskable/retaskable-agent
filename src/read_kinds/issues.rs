@@ -63,11 +63,6 @@ fn filter_of(args: &Value, key: &str) -> Result<Option<String>, ReadError> {
     }
 }
 
-/// `gh`'s first line of words, as `GithubIssues.gh` reports a failure.
-fn first_line(words: &str) -> String {
-    words.trim().lines().next().unwrap_or("").to_string()
-}
-
 /// Where `gh` runs, and which repo's issues it reads.
 pub(crate) struct Repo<'a> {
     pub program: &'a std::path::Path,
@@ -133,9 +128,12 @@ pub async fn issues_preview(cx: &Reading, args: &Value) -> Result<Value, ReadErr
         dir: std::path::Path::new(&cx.project.repo_path),
         repo: &cx.project.github_repo,
     };
-    let found = list(&at, label.as_deref(), milestone.as_deref())
-        .await
-        .map_err(|e| ReadError::Failed(format!("Couldn't read GitHub issues: {}", first_line(&e))))?;
+    let found = list(&at, label.as_deref(), milestone.as_deref()).await.map_err(|e| {
+        ReadError::Failed(format!(
+            "Couldn't read GitHub issues: {}",
+            crate::issues::first_line(&e)
+        ))
+    })?;
     // The issues any draft names (discarded ones too), and the plan requests waiting (`known`).
     let (named, waiting) = import::known(&drafts);
     let Some(found) = found else {
