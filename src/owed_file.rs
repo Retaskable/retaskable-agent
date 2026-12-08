@@ -14,9 +14,7 @@ pub const KEPT_SECS: i64 = 24 * 60 * 60;
 
 /// Epoch seconds.
 pub fn now_secs() -> i64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0, |d| d.as_secs() as i64)
+    crate::telemetry::now_secs()
 }
 
 /// The entries owed and the file that holds them. Clones share them.
