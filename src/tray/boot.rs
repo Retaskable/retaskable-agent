@@ -72,6 +72,17 @@ fn icons(build: Option<&Build>, exe: &Path, os: OsKind) -> Icons {
     .map(|s| encode_icon(&load_tray_icon(s, build, exe, os)))
 }
 
+/// `retaskable-window` beside the executable (or in a `.app`'s `Contents/MacOS`), in a release build.
+fn window_beside(build: Option<&Build>, exe: Option<&Path>) -> Option<Arc<dyn super::agent::AppWindow>> {
+    let name = if cfg!(windows) {
+        "retaskable-window.exe"
+    } else {
+        "retaskable-window"
+    };
+    let program = exe?.parent()?.join(name);
+    (build.is_some() && program.is_file()).then(|| Arc::new(super::agent::WindowProcess::new(program)) as _)
+}
+
 type LoginParts = (Option<Arc<dyn super::agent::Login>>, Option<std::path::PathBuf>);
 
 /// Start at login and Open the log are a Linux release build's (macOS and Windows have the installer's and the
@@ -94,7 +105,18 @@ fn login(build: Option<&Build>, exe: Option<&Path>, env: &Env) -> LoginParts {
     (Some(Arc::new(StartAtLogin::new(file, text))), Some(log))
 }
 
-#[cfg(not(target_os = "linux"))]
+#[cfg(target_os = "macos")]
+fn login(build: Option<&Build>, exe: Option<&Path>, env: &Env) -> LoginParts {
+    use crate::start_at_login::{StartAtLogin, mac_login_entry};
+    let (Some(build), Some(exe)) = (build, exe) else {
+        return (None, None);
+    };
+    let (file, text) = mac_login_entry(build, &env.get("HOME").unwrap_or_default(), &exe.to_string_lossy());
+    let log = crate::release::logs_dir(build, env).join("retaskable.log");
+    (Some(Arc::new(StartAtLogin::new(file, text))), Some(log))
+}
+
+#[cfg(not(any(target_os = "linux", target_os = "macos")))]
 fn login(_: Option<&Build>, _: Option<&Path>, _: &Env) -> LoginParts {
     (None, None)
 }
@@ -187,6 +209,7 @@ pub async fn boot(b: Boot<'_>) -> Option<Shutdown> {
         settings: b.settings,
         login,
         keep_awake: b.keep_awake,
+        window: window_beside(b.build, b.exe),
         log_file,
         windows: cfg!(windows),
         link_backlog: b.link_backlog,

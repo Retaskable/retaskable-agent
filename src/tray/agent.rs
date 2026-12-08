@@ -150,6 +150,44 @@ impl Login for StartAtLogin {
     }
 }
 
+/// Opens the install's window (one-install.md section 4a). Opening while it is already open does nothing.
+pub trait AppWindow: Send + Sync {
+    fn open(&self) -> Result<()>;
+}
+
+/// `retaskable-window` as a second process: started on a click, never twice at once, and never ended by the agent.
+pub struct WindowProcess {
+    program: PathBuf,
+    child: Mutex<Option<std::process::Child>>,
+}
+
+impl WindowProcess {
+    pub fn new(program: PathBuf) -> Self {
+        Self {
+            program,
+            child: Mutex::new(None),
+        }
+    }
+}
+
+impl AppWindow for WindowProcess {
+    fn open(&self) -> Result<()> {
+        let mut child = self.child.lock().unwrap_or_else(|e| e.into_inner());
+        if child.as_mut().is_some_and(|c| matches!(c.try_wait(), Ok(None))) {
+            return Ok(());
+        }
+        *child = Some(
+            crate::spawn::command(&self.program)
+                .stdin(std::process::Stdio::null())
+                .stdout(std::process::Stdio::null())
+                .stderr(std::process::Stdio::null())
+                .spawn()
+                .with_context(|| format!("opening {}", self.program.display()))?,
+        );
+        Ok(())
+    }
+}
+
 /// The computer's own settings page link, a new one-time token each call.
 pub trait SettingsLink: Send + Sync {
     fn settings_link(&self) -> String;
@@ -185,6 +223,8 @@ pub struct TrayDeps {
     /// Keep this computer awake, where the OS has a way to hold it.
     pub keep_awake: Option<Arc<KeepAwake>>,
     pub log_file: Option<PathBuf>,
+    /// The install's own window, when `retaskable-window` is beside the executable.
+    pub window: Option<Arc<dyn AppWindow>>,
     pub windows: bool,
     /// Link the shared backlog's store again.
     pub link_backlog: Arc<dyn Fn() + Send + Sync>,
@@ -267,6 +307,7 @@ impl TrayAgent {
                 link_page: Some(b.page_url),
             }),
             is_release: self.deps.login.is_some(),
+            has_window: self.deps.window.is_some(),
             start_at_login: self.deps.login.as_ref().is_some_and(|l| l.is_on()),
             keep_awake: self.deps.keep_awake.as_ref().map(|k| {
                 k.tick();
@@ -401,6 +442,11 @@ impl TrayAgent {
             }
             Action::LinkBacklog => (self.deps.link_backlog)(),
             Action::OpenUrl(url) => self.open(url)?,
+            Action::OpenWindow => {
+                if let Some(w) = &self.deps.window {
+                    w.open()?;
+                }
+            }
             Action::Pause | Action::Resume => {
                 let reason = (*action == Action::Pause).then(|| PAUSE_REASON.to_string());
                 for p in &self.deps.view.projects {

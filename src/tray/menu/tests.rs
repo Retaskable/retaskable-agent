@@ -301,3 +301,16 @@ fn keep_awake_is_shown_ticked_only_where_the_computer_can_be_held() {
     i.keep_awake = Some(true);
     assert!(get(&tray_menu(&i), "keep_awake").checked);
 }
+
+#[test]
+fn open_retaskable_opens_the_installs_window_even_when_nobody_is_signed_in() {
+    let mut i = input(vec![]);
+    i.is_release = true;
+    i.has_window = true;
+    let m = tray_menu(&i);
+    let open = get(&m, "open_app");
+    assert!(open.enabled && !open.hidden);
+    assert_eq!(open.action, Some(Action::OpenWindow));
+    i.has_window = false;
+    assert!(get(&tray_menu(&i), "open_app").hidden, "no window and no cloud: nothing to open");
+}

@@ -19,6 +19,7 @@ pub(crate) fn input(clouds: Vec<CloudInput>) -> TrayInput {
         exit: Exit::None,
         backlog: None,
         is_release: false,
+        has_window: false,
         start_at_login: false,
         keep_awake: None,
         windows: false,

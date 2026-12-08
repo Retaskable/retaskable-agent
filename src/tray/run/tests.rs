@@ -89,6 +89,7 @@ async fn up(on_stopped: impl FnOnce(String) + Send + 'static) -> Up {
         settings: Arc::new(Nothing),
         login: None,
         keep_awake: None,
+        window: None,
         log_file: None,
         windows: false,
         link_backlog: Arc::new(|| {}),

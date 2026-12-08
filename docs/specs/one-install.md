@@ -39,6 +39,15 @@ One install gives a person the agent (always running, in the menu bar or tray) a
 - The loopback address is a listener the window opens on `127.0.0.1` at a port it picks, for as long as the window is open. It answers only `GET /auth?code=<letters, digits, - and _, at most 100>` (and a plain 404 to anything else), reads one short request line at a time, never logs the code, and hands it to the page. The code is useless to anything else on the computer without the PKCE verifier the app holds (cloud/04-authentication.md section 4.1, the desktop app).
 - Its files are served from one folder and nothing outside it (`asset_for`); a path that is not a plain name answers nothing.
 
+## 4a. The Mac install
+
+**[Decided]** (the human, 2026-12-08: the Mac app is the agent, with its icon in the menu bar, and the way to reach the app's screens; and, asked, a Developer ID app outside TestFlight, TestFlight staying for the iPhone) A Mac app distributed through TestFlight or the Mac App Store must run in Apple's App Sandbox, which cannot run the person's own `git`, `gh` or `claude` on their folders (installers/06-macos-and-linux.md section 6.3), so the Mac install is **`Retaskable.app`, signed with a Developer ID and notarized, outside the stores**. The iPhone app stays on TestFlight.
+
+- **[Proposal]** `Retaskable.app` holds `Contents/MacOS/retaskable` (the agent, the app's main executable), `Contents/MacOS/retaskable-window`, `Contents/Resources/` (`build.json`, `icons/`, the tray helper, and the app's web export in `app/`), and an `Info.plist` with `LSUIElement` so it has no Dock icon: the menu-bar icon is its presence.
+- **[Proposal]** The menu's **Open Retaskable** opens the window when the install has one, whether or not anyone is signed in (the window then shows the sign-in screen); with no window beside the executable it opens the website as before.
+- **[Proposal]** A Mac release build adds itself to the login items on its first run (`~/Library/LaunchAgents/com.retaskable.agent.plist`, `RunAtLogin`), with the menu's **Start at login** tick undoing it; a later untick stays off.
+- **[Proposal]** Until a Developer ID certificate exists the app is signed ad hoc: it runs on the Mac it was built on and is not for other people.
+
 ## 5. What has to change elsewhere
 
 **[Proposal]** These are not in the agent and are the bulk of the work:

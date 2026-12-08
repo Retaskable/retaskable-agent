@@ -1,0 +1,64 @@
+#!/usr/bin/env bash
+# Builds Retaskable.app for this Mac (docs/specs/one-install.md section 4a): the agent, the window, the tray helper
+# and the app's web export in one bundle that lives in the menu bar.
+#   scripts/mac-app.sh --app <the app's web export, app/dist> [--out <folder>] [--environment production|staging]
+# Signed with CODESIGN_IDENTITY (a Developer ID Application identity to ship it); ad hoc ("-") when unset, which only
+# runs on the Mac it was built on.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+
+app="" out="dist/mac-app" environment="production"
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --app) app="$2"; shift 2 ;;
+    --out) out="$2"; shift 2 ;;
+    --environment) environment="$2"; shift 2 ;;
+    *) echo "unknown argument: $1" >&2; exit 2 ;;
+  esac
+done
+[ -f "$app/index.html" ] || { echo "--app must be the app's web export (a folder with index.html), not '$app'" >&2; exit 2; }
+
+target=mac-arm64; [ "$(uname -m)" = "x86_64" ] && target=mac-x64
+work="$(mktemp -d)"
+trap 'rm -rf "$work"' EXIT
+
+cargo run --release --bin bundle -- --target "$target" --environment "$environment" --out "$work/bundle"
+cargo build --release --features window --bin retaskable-window
+
+name="Retaskable"; [ "$environment" = "staging" ] && name="Retaskable Staging"
+bundle_id="com.retaskable.agent"; [ "$environment" = "staging" ] && bundle_id="com.retaskable.agent.staging"
+dest="$out/$name.app"
+rm -rf "$dest"
+mkdir -p "$dest/Contents/MacOS" "$dest/Contents/Resources"
+cp "$work/bundle/retaskable" "$dest/Contents/MacOS/retaskable"
+cp target/release/retaskable-window "$dest/Contents/MacOS/retaskable-window"
+cp "$work/bundle/build.json" "$work/bundle/tray_darwin_release" "$dest/Contents/Resources/"
+cp -R "$work/bundle/icons" "$dest/Contents/Resources/icons"
+cp -R "$app" "$dest/Contents/Resources/app"
+version="$(python3 -I -c "import json,sys; print(json.load(open(sys.argv[1]))['version'])" "$dest/Contents/Resources/build.json")"
+
+cat > "$dest/Contents/Info.plist" <<PLIST
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>CFBundleName</key><string>$name</string>
+  <key>CFBundleDisplayName</key><string>$name</string>
+  <key>CFBundleIdentifier</key><string>$bundle_id</string>
+  <key>CFBundleExecutable</key><string>retaskable</string>
+  <key>CFBundlePackageType</key><string>APPL</string>
+  <key>CFBundleShortVersionString</key><string>$version</string>
+  <key>CFBundleVersion</key><string>$version</string>
+  <key>LSMinimumSystemVersion</key><string>12.0</string>
+  <key>LSUIElement</key><true/>
+</dict>
+</plist>
+PLIST
+
+identity="${CODESIGN_IDENTITY:--}"
+for f in "$dest/Contents/Resources/tray_darwin_release" "$dest/Contents/MacOS/retaskable-window" "$dest/Contents/MacOS/retaskable"; do
+  codesign --force --sign "$identity" "$f"
+done
+codesign --force --sign "$identity" "$dest"
+codesign --verify --deep --strict "$dest"
+echo "Built $dest ($version, signed with ${CODESIGN_IDENTITY:-an ad hoc signature})"
