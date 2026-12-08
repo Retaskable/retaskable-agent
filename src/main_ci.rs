@@ -109,8 +109,8 @@ impl MainCi {
                 .take(FAILED_MAX)
                 .map(|f| {
                     let mut check = json!({
-                        "name": f.name.chars().take(NAME_MAX).collect::<String>(),
-                        "link": f.link.chars().take(LINK_MAX).collect::<String>(),
+                        "name": crate::text::truncate_utf16(&f.name, NAME_MAX),
+                        "link": crate::text::truncate_utf16(&f.link, LINK_MAX),
                     });
                     if let Some(at) = &f.completed_at {
                         check["completedAt"] = json!(at);
