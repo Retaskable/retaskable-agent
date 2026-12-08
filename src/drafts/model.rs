@@ -74,6 +74,15 @@ pub struct DrafterResult {
     /// As the drafter wrote it; [`checked_breakdown`] decides what's kept.
     #[serde(default)]
     pub breakdown: Option<Value>,
+    /// The ids of built backlog items the plan changes or reverses (plan-time-impact.md section 3.1). As the drafter wrote it; [`plan_touches`] keeps the well-formed ones and the store drops unknown ids.
+    #[serde(default)]
+    pub touches: Vec<String>,
+    /// A requirement the plan tightens or reverses: its id, and its area when the drafter names one.
+    #[serde(default)]
+    pub requirement: Option<PlanRequirement>,
+    /// The plan reverses a decision that is locked in.
+    #[serde(default, rename = "reversesLockedIn")]
+    pub reverses_locked_in: bool,
     /// The user measures the plan promises to watch once it is live (the store's `PlanMetric`, growth.md section 4). As the drafter wrote it; the store checks it.
     #[serde(default)]
     pub metrics: Option<Value>,
@@ -171,6 +180,9 @@ pub fn drafter_result_schema() -> Value {
             },
             "summary": { "type": "string" },
             "risk": { "type": "string" },
+            "touches": { "type": "array", "items": { "type": "string" } },
+            "requirement": { "type": "object", "properties": { "id": { "type": "string" }, "area": { "type": "string" } }, "required": ["id"] },
+            "reversesLockedIn": { "type": "boolean" },
             "questions": crate::implementer::picks_schema()
         },
         "required": ["status", "summary"]
@@ -367,5 +379,41 @@ mod tests {
         assert!(checked_breakdown(Some(&none), &ids(&["a"])).is_none());
         assert!(checked_breakdown(None, &ids(&["a"])).is_none());
         assert!(checked_breakdown(Some(&json!({ "people": [] })), &ids(&["a"])).is_none());
+    }
+}
+
+/// A requirement a plan tightens or reverses (the store's `PlanFacts.requirement`).
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, serde::Serialize)]
+pub struct PlanRequirement {
+    pub id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub area: Option<String>,
+}
+
+/// The item ids a drafter listed, kept when they look like ids: trimmed, not empty, at most 200 characters, no repeats, at most 500 of them.
+pub fn plan_touches(listed: &[String]) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    for id in listed.iter().map(|s| s.trim()) {
+        if !id.is_empty() && id.len() <= 200 && !out.iter().any(|o| o == id) && out.len() < 500 {
+            out.push(id.to_string());
+        }
+    }
+    out
+}
+
+#[cfg(test)]
+mod plan_touches_tests {
+    use super::plan_touches;
+
+    #[test]
+    fn keeps_well_formed_ids_once_and_drops_the_rest() {
+        let listed = [
+            "a".to_string(),
+            " b ".to_string(),
+            "a".to_string(),
+            "".to_string(),
+            "x".repeat(201),
+        ];
+        assert_eq!(plan_touches(&listed), vec!["a".to_string(), "b".to_string()]);
     }
 }

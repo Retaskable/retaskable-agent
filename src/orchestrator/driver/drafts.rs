@@ -836,6 +836,9 @@ async fn open_pr(
         item_kinds: seen.item_kinds,
         preview: seen.preview,
         first: draft.pr_url.is_none(),
+        touches: crate::drafts::model::plan_touches(&r.touches),
+        requirement: r.requirement.clone(),
+        reverses_locked_in: r.reverses_locked_in,
     });
     // Listed before the report, so a restart after it can still let go, and its items before it too (`plan_items.rs`).
     ctx.held.keep(id, &ctx.lease);
