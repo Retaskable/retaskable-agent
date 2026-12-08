@@ -168,4 +168,5 @@ pub mod triage;
 pub mod unlink;
 pub mod usage_check;
 pub mod view;
+pub mod window_app;
 pub mod work_signal;

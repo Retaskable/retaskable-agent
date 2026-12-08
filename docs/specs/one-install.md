@@ -1,0 +1,72 @@
+# One install: the agent and the app are the same thing — Spec
+
+Status: v0.1, draft (2026-12-08). Backlog: `one-install`. Reverses the 2026-11-19 retirement of the desktop app in the way [tray/04-the-tray-agent.md](tray/04-the-tray-agent.md) section 4 first described (2026-10-20: the desktop app's window is the app), without Electron. Builds on [tray.md](tray.md), [installers.md](installers.md), [agent-settings.md](agent-settings.md) and [restart-and-self-update.md](restart-and-self-update.md).
+
+Theme: Product direction
+
+Kind: change
+
+## 1. What it is
+
+**[Decided]** (the human, 2026-12-08: "I want it to be one install ... the agent and the desktop app are the same thing, you install the agent and it runs in the status or top bar for mac and you can access the full app through that menu like it was Slack or another app that runs in the background on a pc or mac or linux machine", then "I don't want the app to open the website, I want the agent and the app to be aligned in the application, and if they're not logged in just show the login. Treat this like an app like Slack in terms of account and experience.")
+
+One install gives a person the agent (always running, in the menu bar or tray) and the app (a window the menu opens). They are one product with **one account**: sign in once, and both are signed in; sign out, and both are.
+
+## 2. Decisions
+
+- **[Decided]** The window shows **the app that ships with the install**, from its own local origin. It never loads retaskable.com as a web page.
+- **[Decided]** Nobody signed in sees the app's sign-in screen and nothing else. Signed in, the window and the agent are the same account.
+- **[Decided]** It behaves like Slack: it starts at login into the menu bar or tray, closing the window leaves the agent running, and only **Quit** in the menu stops it.
+- **[Proposal]** **One binary, two processes.** The window is `retaskable-window`, a second process of the same install that the agent starts, so a crash or a heavy page never takes down the agent that runs unattended work, and the window's memory is freed when it closes. Built from `wry` and `tao` (the system webview: WKWebView, WebView2, WebKitGTK), not Electron.
+- **[Proposal]** The window is an opt-in build (`--features window`): the Docker image and the CI runner carry no webview. A desktop installer builds it in.
+
+## 3. One account
+
+**[Proposal]** The app already has a native mode (`app/src/cloud/client.ts`): it signs in through the **system browser**, redeems a session token, keeps it, and sends it as `Authorization: Bearer`. The window runs the app in that mode.
+
+- **Sign-in** opens the person's browser, as Slack does, and returns to the window by a `retaskable://` link, so no sign-in page is ever shown inside the window.
+- **The agent links with the same sign-in.** A computer with no link shows the app's sign-in; once the person is signed in, the app asks the site to link this computer (the device flow of `retaskable link`, approved by the session), and the agent starts. Nobody approves a code by hand.
+- **Sign out** in the app forgets the session and this computer's link. Unlinking the computer from the site signs the window out.
+- The session token and the link credential live in the OS credential store the agent already uses (`keyring`), each under its own name. The app's session is never the link credential: it is a person's, the link is a computer's.
+
+## 4. What the window may do
+
+**[Decided]** The agent's port still serves only health and the settings page, never a command, and its link to the cloud is outbound only ([agent.md](agent.md) section 8). The window changes none of this.
+
+- It shows only pages of its own origin (`nav_allowed`); any other link opens in the person's browser.
+- It has **no bridge** to the agent: no injected script, no message channel, no local command endpoint. What the app does, it does through the site, as the phone app does.
+- Its files are served from one folder and nothing outside it (`asset_for`); a path that is not a plain name answers nothing.
+
+## 5. What has to change elsewhere
+
+**[Proposal]** These are not in the agent and are the bulk of the work:
+
+1. **The app** gains a desktop-shell mode of the native one: Bearer sign-in and a cloud origin that is not its own, and the `retaskable://` return in place of the phone's deep link.
+2. **The Worker** answers the app's origin: CORS for the Bearer requests and sockets the window makes from `app://localhost` (`http://app.localhost` on Windows), as the phone app's never needed.
+3. **The installer** bundles the app's web export beside the executable (`app/`, or a `.app`'s `Resources/app`) and a login item on each OS ([installers.md](installers.md)).
+4. **This computer's settings** (today the loopback page the tray opens) become a screen of the app. The window and the agent are one user on one computer, so the screen reads and writes the agent's own config file; no port and no command is added. Until then, the tray's **Settings…** stays.
+
+## 6. Build order
+
+1. This spec, reviewed with the human.
+2. The window: the app's origin and files, the navigation rule, outside links in the browser (`window_app`, `retaskable-window`).
+3. The tray opens the window (and falls back to today's browser link when there is no window build).
+4. The app's desktop-shell mode and the Worker's CORS, then sign-in through the system browser and the `retaskable://` return.
+5. Linking this computer from the app's sign-in, and sign-out of both.
+6. The installer bundles the app and the window, with a login item per OS.
+7. The tray's icon in-process (replacing the `systray2` helper with `tray-icon`) and native notifications.
+8. This computer's settings as a screen of the app.
+
+## 7. Tests and acceptance
+
+- The window shows its own origin and refuses every other address, including look-alike hosts, a port, `@`, a backslash and `javascript:`; a link elsewhere opens outside.
+- A file is served from the app folder with its type; a screen of the app gets the index; `..`, an encoded dot, a drive and a backslash name nothing.
+- With no app folder the window says the files are missing and shows nothing else.
+- Signed out, the app shows only its sign-in; signed in, the agent is linked without a code being approved; signing out of either signs out both.
+
+## 8. Risks
+
+- The macOS menu bar's event loop must run on the main thread, which the agent's `main` owns today: step 7 needs a prototype before it is promised.
+- The app is tested in Chromium; WKWebView and WebKitGTK differ, so the browser journeys need a WebKit run.
+- Windows needs the WebView2 runtime (the installer bundles its bootstrapper); Linux needs WebKitGTK, and a tray needs AppIndicator (GNOME needs an extension), so Linux keeps its headless mode and `retaskable-window`.
+- A self-updating agent restarts onto every merge to `main`: the window stays behind its feature until it can be tried on all three systems.
