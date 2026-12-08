@@ -31,7 +31,7 @@ async fn the_trimmed_page_links_the_runner_to_the_store_and_writes_its_own_token
         ("RETASKABLE_BACKLOG_URL", store.base()),
         ("RETASKABLE_CI_CREDENTIALS_FILE", file.to_string_lossy().to_string()),
     ]);
-    let host = host(&env, root.path(), 4702, || crate::program_status::now_ms() / 1000).unwrap();
+    let host = host(&env, root.path(), 4702, || crate::telemetry::now_secs() as u64).unwrap();
     host.set_version("1.2.3");
     host.program_links.set_second(Duration::from_millis(1));
     let app = router(host.clone(), "1.2.3").layer(MockConnectInfo(SocketAddr::from((Ipv4Addr::LOCALHOST, 54321))));

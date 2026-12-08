@@ -20,7 +20,7 @@ use super::cursor::CursorEngine;
 use super::engine::{Engine, EngineId, SessionResult, SessionSpec};
 use super::pi::PiEngine;
 use crate::process_tree::{KILL_LIMIT, ProcessTree};
-use crate::telemetry::events::now_ms;
+use crate::telemetry::events::{now_ms, now_secs};
 
 /// How long an `ends_on_result` engine's process has to exit on its own after its result.
 const END_AFTER_RESULT: Duration = Duration::from_secs(5);
@@ -391,7 +391,7 @@ async fn run_session_with(
         _ => None,
     };
     // On a Claude subscription the usage window is the limit, so no session carries a dollar cap.
-    let uncapped = uncapped_on(spec, crate::tiers::signal_on(now_ms() / 1000));
+    let uncapped = uncapped_on(spec, crate::tiers::signal_on(now_secs()));
     let spec = uncapped.as_ref().unwrap_or(spec);
     engine.prepare(spec)?;
     let file = sink.map(|sink| open_sink(sink, spec)).transpose()?;

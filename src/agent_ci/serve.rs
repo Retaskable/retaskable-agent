@@ -102,7 +102,7 @@ pub fn bind_addr(network_on: bool, env: &Env, port: u16) -> SocketAddr {
 /// for five minutes and taken only from this computer.
 pub async fn serve(env: &Env, port: u16, version: &str, say: impl Fn(&str)) -> Result<()> {
     let root = data_root(env);
-    let host = host(env, &root, port, || crate::program_status::now_ms() / 1000)?;
+    let host = host(env, &root, port, || crate::telemetry::now_secs() as u64)?;
     host.set_version(version);
     // The data key of a saved token lives in the OS credential store, as for the code agent's page.
     host.set_program_keys(crate::link::os_store(crate::secrets::KEY_SERVICE));

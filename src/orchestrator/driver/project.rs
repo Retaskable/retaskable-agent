@@ -399,7 +399,7 @@ impl ProjectLoop {
             main_look: Default::default(),
             agent_ci: false,
             unreleased: store.unreleased(),
-            unreleased_since: store.unreleased_since(crate::telemetry::now_ms() / 1000),
+            unreleased_since: store.unreleased_since(crate::telemetry::now_secs()),
             #[cfg(test)]
             clock: None,
             unskipped: Default::default(),

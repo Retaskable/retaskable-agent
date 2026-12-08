@@ -88,7 +88,7 @@ impl Rig {
             4700,
             false,
             env.clone(),
-            || program_status::now_ms() / 1000,
+            || crate::telemetry::now_secs() as u64,
             |_: i32| {},
             test_keychain(root),
         ));
