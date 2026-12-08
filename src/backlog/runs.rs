@@ -243,7 +243,7 @@ pub const WHY_MAX: usize = 300;
 pub fn run_done_args(run_token: &str, outcome: &RunOutcome, result: Value) -> Value {
     let mut result = result;
     let extra = match outcome {
-        RunOutcome::Failed(why) => Some(json!({ "why": why.chars().take(WHY_MAX).collect::<String>() })),
+        RunOutcome::Failed(why) => Some(json!({ "why": crate::text::truncate_utf16(why, WHY_MAX) })),
         RunOutcome::Limited { engine, until } => {
             let mut o = json!({ "engine": engine });
             if let Some(until) = until {

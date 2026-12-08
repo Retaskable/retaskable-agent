@@ -422,3 +422,12 @@ async fn run_take_names_a_piece_by_its_record_id_since_the_store_sends_no_piece_
     assert_eq!(run.piece.other["itemTitle"], "Intent rows: take rows");
     assert_eq!(run.piece.title, "Take draft_wanted rows");
 }
+
+#[test]
+fn a_failed_runs_why_is_cut_to_the_stores_limit_in_utf16_units() {
+    let why = "😀".repeat(WHY_MAX);
+    let args = run_done_args("tok", &RunOutcome::Failed(why), json!({}));
+    let cut = args["result"]["why"].as_str().unwrap();
+    assert_eq!(cut.encode_utf16().count(), WHY_MAX);
+    assert_eq!(cut.chars().count(), WHY_MAX / 2);
+}
