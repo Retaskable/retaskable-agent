@@ -75,6 +75,50 @@ fn content_type(ext: &str) -> &'static str {
     }
 }
 
+/// The one-time sign-in code in a request to this computer's loopback listener, or none: only `GET /auth?code=<code> HTTP/1.x`,
+/// with a code of letters, digits, `-` and `_` (the site's own alphabet) and nothing else in the query. Anything else is no sign-in.
+pub fn sign_in_code(request_line: &str) -> Option<String> {
+    let mut parts = request_line.trim_end().split(' ');
+    let (method, target, version) = (parts.next()?, parts.next()?, parts.next()?);
+    if method != "GET" || !version.starts_with("HTTP/1.") || parts.next().is_some() {
+        return None;
+    }
+    let code = target.strip_prefix("/auth?code=")?;
+    let ok = !code.is_empty()
+        && code.len() <= 100
+        && code
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_');
+    ok.then(|| code.to_string())
+}
+
+/// What the page is told before its own scripts run (`readDesktopShell` in the app checks it): where the system browser sends the
+/// sign-in code, and the cloud when it is an https address. Nothing else, and nothing the page can call.
+pub fn init_script(port: u16, cloud_origin: Option<&str>) -> String {
+    let cloud = cloud_origin
+        .filter(|o| {
+            o.strip_prefix("https://").is_some_and(|h| {
+                !h.is_empty()
+                    && h.bytes()
+                        .all(|b| b.is_ascii_alphanumeric() || b == b'.' || b == b'-' || b == b':')
+            })
+        })
+        .map(|o| format!(",cloudOrigin:\"{o}\""))
+        .unwrap_or_default();
+    format!("window.__retaskableDesktop=Object.freeze({{signInReturn:\"http://127.0.0.1:{port}/auth\"{cloud}}});")
+}
+
+/// The script that hands the page a sign-in code: an event, which the app listens for (`SIGN_IN_EVENT`). The code is already checked
+/// by [`sign_in_code`], so it is only ever letters, digits, `-` and `_`.
+pub fn sign_in_event_script(code: &str) -> Option<String> {
+    let safe = !code.is_empty()
+        && code.len() <= 100
+        && code
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_');
+    safe.then(|| format!("window.dispatchEvent(new CustomEvent('retaskable-sign-in',{{detail:{{code:'{code}'}}}}));"))
+}
+
 #[cfg(test)]
 mod tests {
     use super::{asset_for, nav_allowed};
@@ -159,5 +203,63 @@ mod tests {
         assert!(asset_for(root, "/../secret.txt").is_none());
         assert!(asset_for(root, "/%2e%2e/x.js").is_none());
         assert!(asset_for(root, "/C:/x.js").is_none());
+    }
+
+    #[test]
+    fn only_a_get_of_auth_with_a_plain_code_is_a_sign_in() {
+        use super::sign_in_code;
+        assert_eq!(
+            sign_in_code("GET /auth?code=abc_123-XYZ HTTP/1.1\r\n").as_deref(),
+            Some("abc_123-XYZ")
+        );
+        assert_eq!(sign_in_code("GET /auth?code=a HTTP/1.0").as_deref(), Some("a"));
+        for bad in [
+            "POST /auth?code=abc HTTP/1.1",
+            "GET /auth HTTP/1.1",
+            "GET /auth?code= HTTP/1.1",
+            "GET /auth?code=abc&x=1 HTTP/1.1",
+            "GET /auth?x=1&code=abc HTTP/1.1",
+            "GET /other?code=abc HTTP/1.1",
+            "GET /auth/?code=abc HTTP/1.1",
+            "GET /auth?code=a%20b HTTP/1.1",
+            "GET /auth?code=';alert(1)// HTTP/1.1",
+            "GET /auth?code=abc HTTP/2",
+            "GET /auth?code=abc HTTP/1.1 extra",
+            "GET",
+            "",
+        ] {
+            assert_eq!(sign_in_code(bad), None, "{bad}");
+        }
+        assert_eq!(
+            sign_in_code(&format!("GET /auth?code={} HTTP/1.1", "a".repeat(101))),
+            None
+        );
+    }
+
+    #[test]
+    fn the_page_is_told_only_its_return_and_an_https_cloud() {
+        use super::{init_script, sign_in_event_script};
+        assert_eq!(
+            init_script(54321, None),
+            "window.__retaskableDesktop=Object.freeze({signInReturn:\"http://127.0.0.1:54321/auth\"});"
+        );
+        assert!(
+            init_script(54321, Some("https://staging.retaskable.com"))
+                .contains(",cloudOrigin:\"https://staging.retaskable.com\"")
+        );
+        for bad in [
+            "http://retaskable.com",
+            "https://",
+            "https://a\"b",
+            "https://x.com/\"+alert(1)+\"",
+        ] {
+            assert!(!init_script(54321, Some(bad)).contains("cloudOrigin"), "{bad}");
+        }
+        assert_eq!(
+            sign_in_event_script("abc-1_Z").unwrap(),
+            "window.dispatchEvent(new CustomEvent('retaskable-sign-in',{detail:{code:'abc-1_Z'}}));"
+        );
+        assert_eq!(sign_in_event_script("a'b"), None);
+        assert_eq!(sign_in_event_script(""), None);
     }
 }

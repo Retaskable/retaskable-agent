@@ -34,7 +34,9 @@ One install gives a person the agent (always running, in the menu bar or tray) a
 **[Decided]** The agent's port still serves only health and the settings page, never a command, and its link to the cloud is outbound only ([agent.md](agent.md) section 8). The window changes none of this.
 
 - It shows only pages of its own origin (`nav_allowed`); any other link opens in the person's browser.
-- It has **no bridge** to the agent: no injected script, no message channel, no local command endpoint. What the app does, it does through the site, as the phone app does.
+- It has **no way for the page to call the agent**: no message channel from the page, no local command endpoint. What the app does, it does through the site, as the phone app does.
+- The window tells the page two things, one way: before its scripts run, `window.__retaskableDesktop` (the loopback address the system browser returns the sign-in code to, and the cloud when it is https), and, when the browser brings a code back, a `retaskable-sign-in` event with the code. Nothing else goes in.
+- The loopback address is a listener the window opens on `127.0.0.1` at a port it picks, for as long as the window is open. It answers only `GET /auth?code=<letters, digits, - and _, at most 100>` (and a plain 404 to anything else), reads one short request line at a time, never logs the code, and hands it to the page. The code is useless to anything else on the computer without the PKCE verifier the app holds (cloud/04-authentication.md section 4.1, the desktop app).
 - Its files are served from one folder and nothing outside it (`asset_for`); a path that is not a plain name answers nothing.
 
 ## 5. What has to change elsewhere
