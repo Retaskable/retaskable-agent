@@ -12,11 +12,6 @@ use serde::de::DeserializeOwned;
 /// How long a result is kept and sent again before it is given up on: by then the store has long since moved on.
 pub const KEPT_SECS: i64 = 24 * 60 * 60;
 
-/// Epoch seconds.
-pub fn now_secs() -> i64 {
-    crate::telemetry::now_secs()
-}
-
 /// The entries owed and the file that holds them. Clones share them.
 pub struct OwedFile<T> {
     file: Arc<PathBuf>,
@@ -136,7 +131,7 @@ mod tests {
 
     #[test]
     fn now_secs_is_after_2020_and_kept_for_a_day() {
-        assert!(now_secs() > 1_577_836_800);
+        assert!(crate::telemetry::now_secs() > 1_577_836_800);
         assert_eq!(KEPT_SECS, 86_400);
     }
 }

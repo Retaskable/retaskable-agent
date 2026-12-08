@@ -14,9 +14,10 @@ use super::project::ProjectLoop;
 use crate::backlog::BacklogError;
 use crate::backlog::ci_result::CiVerdict;
 use crate::ci_fix::{FixContext, FixOutcome, FixTask};
-use crate::ci_pass::{CiHost, Fixer, Fixing, Judge, Pass, now_ms};
+use crate::ci_pass::{CiHost, Fixer, Fixing, Judge, Pass};
 use crate::ci_pulls::LoginCache;
 use crate::config::ProjectConfig;
+use crate::program_status::now_ms;
 
 /// The wait between two `ci_result` calls of one pass.
 const PACE: Duration = Duration::from_millis(300);

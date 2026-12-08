@@ -23,7 +23,8 @@ use super::project::ProjectLoop;
 use crate::backlog::drafts::DraftReport;
 use crate::backlog::failures::Failures;
 use crate::backlog::{BacklogError, Client};
-use crate::owed_file::{KEPT_SECS, OwedFile, now_secs};
+use crate::owed_file::{KEPT_SECS, OwedFile};
+use crate::telemetry::now_secs;
 
 /// The file in the project's folder.
 pub(super) const FILE: &str = "draft_report.pending.json";

@@ -16,7 +16,8 @@ use crate::drafts::failure::{NO_REASON, error_reason, reason_or};
 use crate::drafts::session::{Outcome, sort_fixes};
 use crate::drafts::{DrafterResult, DrafterStatus};
 use crate::implementer::Interrupted;
-use crate::owed_file::{KEPT_SECS, OwedFile, now_secs};
+use crate::owed_file::{KEPT_SECS, OwedFile};
+use crate::telemetry::now_secs;
 
 /// The file in the project's folder.
 pub(super) const FILE: &str = "draft_questions.json";
