@@ -10,6 +10,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use super::{BacklogError, ClaimNextAgent, Client, Item};
+use crate::text::truncate_utf16;
 
 /// What a task asks of the model, as the store names it (`Tier`, shared/pools.ts). Missing or unknown reads as `Smart`
 /// (the TypeScript agent's `t.tier ?? "smart"`).
@@ -166,7 +167,7 @@ impl RunningTask {
     pub fn stopped(id: String, why: String) -> Self {
         Self {
             state: Some("needs_human"),
-            why: Some(utf16_cut(&why, STOPPED_WHY_MAX)),
+            why: Some(truncate_utf16(why.trim(), STOPPED_WHY_MAX)),
             ..Self::running(id)
         }
     }
@@ -176,18 +177,6 @@ impl RunningTask {
 pub const STOPPED_WHY_MAX: usize = 1000;
 /// The most an `ownFailure`'s `why` may be (`optStr(f, "why", 300)`).
 pub const OWN_FAILURE_WHY_MAX: usize = 300;
-
-/// `s` trimmed and cut to `max` UTF-16 units (as JS counts the store's limits), at a character's edge. One over the
-/// limit and the store refuses the whole `health`, which then carries nothing else either.
-pub fn utf16_cut(s: &str, max: usize) -> String {
-    let mut units = 0;
-    (s.trim().chars())
-        .take_while(|c| {
-            units += c.len_utf16();
-            units <= max
-        })
-        .collect()
-}
 
 /// Claude's 5-hour and weekly use as `health` sends it (`PoolUsage`, shared/pools.ts): shares from 0 to 1, resets in epoch
 /// seconds. Only a reading that is current is sent.
