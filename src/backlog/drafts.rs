@@ -191,6 +191,15 @@ pub struct PlanFacts {
     pub preview: bool,
     /// This is the first time it is written: a plan already written and sent back is not moved to a design review again.
     pub first: bool,
+    /// Built items the plan changes or reverses (plan-time-impact.md section 3.1): the store works the rework out from them.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub touches: Vec<String>,
+    /// A requirement the plan tightens or reverses.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub requirement: Option<crate::drafts::model::PlanRequirement>,
+    /// The plan reverses a decision that is locked in.
+    #[serde(rename = "reversesLockedIn", skip_serializing_if = "std::ops::Not::not")]
+    pub reverses_locked_in: bool,
 }
 
 /// A people step of a breakdown, as the tier rule reads it.
@@ -515,5 +524,53 @@ mod plan_decision_tests {
             );
         }
         assert_eq!(PlanDecision::of(None), None);
+    }
+}
+
+#[cfg(test)]
+mod plan_impact_facts_tests {
+    use super::*;
+    use crate::drafts::model::PlanRequirement;
+
+    fn facts() -> PlanFacts {
+        PlanFacts {
+            risk: false,
+            pieces: vec![],
+            people: vec![],
+            paths: vec![],
+            build: 1,
+            title: "A plan".into(),
+            item_kinds: vec![],
+            preview: false,
+            first: true,
+            touches: vec![],
+            requirement: None,
+            reverses_locked_in: false,
+        }
+    }
+
+    #[test]
+    fn the_facts_leave_out_what_the_plan_does_not_touch() {
+        let v = serde_json::to_value(facts()).unwrap();
+        for k in ["touches", "requirement", "reversesLockedIn"] {
+            assert!(v.get(k).is_none(), "{k} is left out when empty");
+        }
+    }
+
+    #[test]
+    fn the_facts_carry_what_the_plan_touches() {
+        let v = serde_json::to_value(PlanFacts {
+            touches: vec!["store".into()],
+            requirement: Some(PlanRequirement {
+                id: "rel-offline".into(),
+                area: Some("Reliability".into()),
+            }),
+            reverses_locked_in: true,
+            ..facts()
+        })
+        .unwrap();
+        assert_eq!(v["touches"], json!(["store"]));
+        assert_eq!(v["requirement"], json!({ "id": "rel-offline", "area": "Reliability" }));
+        assert_eq!(v["reversesLockedIn"], json!(true));
     }
 }

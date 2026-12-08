@@ -33,6 +33,7 @@ Only the specs whose subject is the computer itself:
 - [ci-watch-through-store.md](ci-watch-through-store.md): the CI watcher sends facts to the store and runs what it answers; gentler on GitHub; Run now through the store.
 - [no-agent-flags.md](no-agent-flags.md): the agent reads no release flag, and a check keeps it so.
 - [plans-say-why.md](plans-say-why.md): failed, dropped and already-under-way plans.
+- [plan-impact-facts.md](plan-impact-facts.md): the plan says which built items, requirement and locked-in decision it touches.
 - [questions-and-triage.md](questions-and-triage.md): options for a question, triage tasks, the classifier, bugs typed as ideas.
 - [idea-sort.md](idea-sort.md): sorting what the plus box sent (idea, bug or unsure, visible, split), and designs only when visible.
 - [project-kits.md](project-kits.md): the project's UI kit (discovery, the `project_kit` fact) and designs made from its pieces, drafter `design` included.
