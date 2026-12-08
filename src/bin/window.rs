@@ -8,10 +8,16 @@
 use std::borrow::Cow;
 use std::path::{Path, PathBuf};
 
-use retaskable_agent::window_app::{APP_ORIGIN, asset_for, nav_allowed};
+use std::io::{BufRead, BufReader, Read, Write};
+use std::net::{TcpListener, TcpStream};
+use std::time::Duration;
+
+use retaskable_agent::window_app::{
+    APP_ORIGIN, asset_for, init_script, nav_allowed, sign_in_code, sign_in_event_script,
+};
 use tao::dpi::LogicalSize;
 use tao::event::{Event, WindowEvent};
-use tao::event_loop::{ControlFlow, EventLoop};
+use tao::event_loop::{ControlFlow, EventLoopBuilder, EventLoopProxy};
 use tao::window::WindowBuilder;
 use wry::WebViewBuilder;
 use wry::http::{Response, StatusCode, header::CONTENT_TYPE};
@@ -70,18 +76,61 @@ fn answer(root: &Option<PathBuf>, path: &str) -> Response<Cow<'static, [u8]>> {
     }
 }
 
+/// The page the person's browser shows once the code is taken.
+const SIGNED_IN: &str = "<!doctype html><meta charset=utf-8><title>Retaskable</title><body style=\"font:16px system-ui;margin:3rem\"><h1>You're signed in</h1><p>You can close this tab and go back to Retaskable.</p>";
+
+/// Takes the sign-in code the system browser brings back to this computer's loopback address (spec section 3) and hands it to the
+/// page as an event. One request at a time, read with a short timeout and only its first line; whatever is not `GET /auth?code=` gets
+/// a plain 404 and goes nowhere. The code is never logged. Ends when the window does.
+fn listen(listener: TcpListener, proxy: EventLoopProxy<String>) {
+    for stream in listener.incoming().flatten() {
+        let _ = stream.set_read_timeout(Some(Duration::from_secs(5)));
+        if let Some(code) = first_line(&stream).as_deref().and_then(sign_in_code) {
+            let _ = reply(stream, 200, SIGNED_IN);
+            if proxy.send_event(code).is_err() {
+                return;
+            }
+        } else {
+            let _ = reply(stream, 404, "Not found");
+        }
+    }
+}
+
+fn first_line(stream: &TcpStream) -> Option<String> {
+    let mut line = String::new();
+    // A request line is short; one that is not is not ours.
+    BufReader::new(stream.take(2048)).read_line(&mut line).ok()?;
+    Some(line)
+}
+
+fn reply(mut stream: TcpStream, status: u16, body: &str) -> std::io::Result<()> {
+    let reason = if status == 200 { "OK" } else { "Not Found" };
+    write!(
+        stream,
+        "HTTP/1.1 {status} {reason}\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: {}\r\nCache-Control: no-store\r\nReferrer-Policy: no-referrer\r\nConnection: close\r\n\r\n{body}",
+        body.len()
+    )
+}
+
 fn read(file: &Path) -> Option<Vec<u8>> {
     std::fs::read(file).ok()
 }
 
 fn main() -> anyhow::Result<()> {
     let root = app_dir();
-    let event_loop = EventLoop::new();
+    // The sign-in code comes back to this computer's loopback address, at a port picked now (RFC 8252 section 7.3).
+    let listener = TcpListener::bind(("127.0.0.1", 0))?;
+    let port = listener.local_addr()?.port();
+    let cloud = std::env::var("RETASKABLE_CLOUD_ORIGIN").ok();
+    let event_loop = EventLoopBuilder::<String>::with_user_event().build();
+    let proxy = event_loop.create_proxy();
+    std::thread::spawn(move || listen(listener, proxy));
     let window = WindowBuilder::new()
         .with_title("Retaskable")
         .with_inner_size(LogicalSize::new(1200.0, 800.0))
         .build(&event_loop)?;
     let builder = WebViewBuilder::new()
+        .with_initialization_script(init_script(port, cloud.as_deref()))
         .with_custom_protocol("app".into(), move |_, request| answer(&root, request.uri().path()))
         .with_url(format!(
             "{}/",
@@ -104,9 +153,9 @@ fn main() -> anyhow::Result<()> {
             wry::NewWindowResponse::Deny
         });
     #[cfg(not(all(unix, not(target_os = "macos"))))]
-    let _webview = builder.build(&window)?;
+    let webview = builder.build(&window)?;
     #[cfg(all(unix, not(target_os = "macos")))]
-    let _webview = {
+    let webview = {
         use tao::platform::unix::WindowExtUnix;
         use wry::WebViewBuilderExtUnix;
         builder.build_gtk(
@@ -117,12 +166,19 @@ fn main() -> anyhow::Result<()> {
     };
     event_loop.run(move |event, _, flow| {
         *flow = ControlFlow::Wait;
-        if let Event::WindowEvent {
-            event: WindowEvent::CloseRequested,
-            ..
-        } = event
-        {
-            *flow = ControlFlow::Exit;
+        match event {
+            Event::WindowEvent {
+                event: WindowEvent::CloseRequested,
+                ..
+            } => *flow = ControlFlow::Exit,
+            // The system browser brought the sign-in code back: hand it to the page and bring the window forward.
+            Event::UserEvent(code) => {
+                if let Some(script) = sign_in_event_script(&code) {
+                    let _ = webview.evaluate_script(&script);
+                    window.set_focus();
+                }
+            }
+            _ => {}
         }
     });
 }
