@@ -94,3 +94,13 @@ fn a_long_log_keeps_its_last_3000_characters() {
     assert!(text.contains("END\n```"));
     assert!(!text.contains(&"a".repeat(3000)), "cut to 3000 including the end");
 }
+
+#[test]
+fn a_long_check_name_is_cut_to_the_stores_limit_in_utf16_units() {
+    let mut check = failed("x", false);
+    check.name = "😀".repeat(200);
+    let fact = MainCi::of("abc", checks(CommitState::Fail, vec![check])).to_fact();
+    let name = fact["failed"][0]["name"].as_str().unwrap();
+    assert!(name.encode_utf16().count() <= NAME_MAX);
+    assert_eq!(name.chars().count(), NAME_MAX / 2);
+}
