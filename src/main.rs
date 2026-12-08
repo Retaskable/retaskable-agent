@@ -466,7 +466,7 @@ async fn serve(args: ServeArgs<'_>, env: &Env) -> Result<()> {
     ));
     view.item_commands.store.set_primary(store_tokens.clone());
     let access: Arc<dyn backlog::access::AccessTokens> = store_tokens.clone();
-    let mode = orchestrator::driver::OrchestratorMode::read_and_log(env);
+    let mode = orchestrator::driver::OrchestratorMode::read_and_log(env, is_release);
     let mode = orchestrator::driver::effective_mode(mode, &guard).await;
     let live = view.live.clone().with_mode(mode).with_machine_dir(dir.to_path_buf());
     let tray_sessions = live.sessions().clone();

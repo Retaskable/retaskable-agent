@@ -37,6 +37,38 @@ fn the_mode_defaults_to_off_and_reads_the_three_names() {
 }
 
 #[test]
+fn a_release_build_runs_unless_the_variable_says_otherwise_and_a_build_from_source_stays_off() {
+    let mode = |v: Option<&str>, release: bool| match v {
+        Some(v) => OrchestratorMode::from_env_for(&Env::from_pairs([(MODE_VAR, v)]), release),
+        None => OrchestratorMode::from_env_for(&Env::empty(), release),
+    };
+    assert_eq!(
+        mode(None, true),
+        (OrchestratorMode::Runs, None),
+        "installed: it takes work once linked"
+    );
+    assert_eq!(
+        mode(None, false),
+        (OrchestratorMode::Off, None),
+        "built from source: it never starts by surprise"
+    );
+    assert_eq!(
+        mode(Some("off"), true),
+        (OrchestratorMode::Off, None),
+        "the variable still turns a release build off"
+    );
+    assert_eq!(mode(Some("dry"), true), (OrchestratorMode::Dry, None));
+    assert_eq!(mode(Some("runs"), false), (OrchestratorMode::Runs, None));
+    let (bad, warning) = mode(Some("yes"), true);
+    assert_eq!(
+        bad,
+        OrchestratorMode::Off,
+        "a value that is none of them is off even in a release build"
+    );
+    assert!(warning.is_some());
+}
+
+#[test]
 fn an_unrecognised_mode_is_off_with_a_warning() {
     let (mode, warning) = OrchestratorMode::from_env(&Env::from_pairs([(MODE_VAR, "yes")]));
     assert_eq!(mode, OrchestratorMode::Off);
