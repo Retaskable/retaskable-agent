@@ -65,6 +65,26 @@ pub fn login_entry(
     (config.join("autostart").join(file_name), text)
 }
 
+/// A Mac build's login item: a launchd agent that runs the app's executable at login (one-install.md section 4a).
+pub fn mac_login_entry(build: &Build, home: &str, exec_path: &str) -> (PathBuf, String) {
+    let label = if build.environment == Environment::Staging {
+        "com.retaskable.agent.staging"
+    } else {
+        "com.retaskable.agent"
+    };
+    let esc = |s: &str| s.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;");
+    let text = format!(
+        "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">\n<plist version=\"1.0\">\n<dict>\n  <key>Label</key><string>{label}</string>\n  <key>ProgramArguments</key><array><string>{}</string></array>\n  <key>RunAtLoad</key><true/>\n  <key>ProcessType</key><string>Interactive</string>\n</dict>\n</plist>\n",
+        esc(exec_path)
+    );
+    (
+        Path::new(home)
+            .join("Library/LaunchAgents")
+            .join(format!("{label}.plist")),
+        text,
+    )
+}
+
 /// Adds or removes this build's autostart entry, and the "at start" logic that turns it on by
 /// default on the first run only (installers/03-the-bundle-agent-bundle.md section 3.14).
 pub struct StartAtLogin {

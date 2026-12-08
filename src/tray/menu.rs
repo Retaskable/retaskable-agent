@@ -23,6 +23,8 @@ pub enum Action {
     /// Link the shared backlog's store again.
     LinkBacklog,
     OpenUrl(String),
+    /// The install's own window (one-install.md section 4a).
+    OpenWindow,
     Pause,
     Resume,
     Settings,
@@ -136,9 +138,11 @@ pub fn tray_menu(input: &TrayInput) -> Menu {
     ];
 
     let mut open_app = Item::new("open_app", "Open Retaskable")
-        .enabled_if(own.is_some())
-        .hidden_if(own.is_none());
-    if let Some(c) = own {
+        .enabled_if(own.is_some() || input.has_window)
+        .hidden_if(own.is_none() && !input.has_window);
+    if input.has_window {
+        open_app = open_app.does(Action::OpenWindow);
+    } else if let Some(c) = own {
         open_app = open_app.does(open_app_action(c, input.has_project));
     }
     items.push(open_app);
@@ -156,8 +160,8 @@ pub fn tray_menu(input: &TrayInput) -> Menu {
             None => "Open on retaskable.com (link first)".into(),
         },
     )
-    .enabled_if(one.is_some() && own.is_none())
-    .hidden_if(own.is_some() || linked.len() > 1);
+    .enabled_if(one.is_some() && own.is_none() && !input.has_window)
+    .hidden_if(own.is_some() || input.has_window || linked.len() > 1);
     if let Some(c) = one {
         open = open.does(Action::OpenUrl(format!("{}/", c.url)));
     }

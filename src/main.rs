@@ -657,7 +657,7 @@ async fn serve(args: ServeArgs<'_>, env: &Env) -> Result<()> {
             &updater_slot,
         );
     }
-    #[cfg(target_os = "linux")]
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
     if let (Some(b), Some(exe)) = (build, exe_path.as_deref()) {
         runtime::register_desktop_entries(b, exe, dir, env);
     }

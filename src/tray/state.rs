@@ -75,6 +75,8 @@ pub struct TrayInput {
     pub backlog: Option<BacklogWait>,
     /// A release build: Open Retaskable, Start at login and Open the log.
     pub is_release: bool,
+    /// The install has a window to open (`retaskable-window` beside the executable): Open Retaskable opens it.
+    pub has_window: bool,
     /// Start at login is on (release build only).
     pub start_at_login: bool,
     /// Keep this computer awake: on or off, `None` when there is no way to hold it.
