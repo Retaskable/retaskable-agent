@@ -193,7 +193,7 @@ async fn ask(
     };
     let placed = match place(chosen, Role::Assistant, &env, &cursor_models) {
         Ok(placed) => placed,
-        Err(why) => return Ok(Outcome::Failed(crate::text::clip(&why.to_string(), 280))),
+        Err(why) => return Ok(Outcome::Failed(crate::text::clip(&why, 280))),
     };
     let repo_path = PathBuf::from(&project.repo_path);
     let up = local.ladder_for(chosen == Engine::Claude);

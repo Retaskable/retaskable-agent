@@ -174,7 +174,7 @@ impl ClaudeCiWatch {
         let session = FixSession {
             project,
             cwd: dir,
-            model: claude_model_for(placed.engine, tier).to_string(),
+            model: claude_model_for(placed.engine, tier),
             max_turns: self.max_turns,
             engine: Some(placed.engine),
             cursor: placed.cursor.clone().map(|c| with_project(project, c)),

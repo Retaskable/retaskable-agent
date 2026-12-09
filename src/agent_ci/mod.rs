@@ -473,7 +473,7 @@ impl CiLoop {
                     self.metas
                         .lock()
                         .unwrap()
-                        .get(&(id.clone(), key.pr))
+                        .get(&(id, key.pr))
                         .cloned()
                         .unwrap_or_default()
                 };
