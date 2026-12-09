@@ -50,6 +50,7 @@ pub fn menu_entry(
     let appimage = appimage?;
     let id = app_id(build);
     let data = data_home
+        .filter(|v| !v.is_empty())
         .map(PathBuf::from)
         .unwrap_or_else(|| Path::new(home).join(".local").join("share"));
     let icon_dir = appdir

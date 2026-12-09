@@ -123,7 +123,10 @@ fn home(env: &Env) -> PathBuf {
 }
 
 fn xdg(env: &Env, var: &str, fallback: &str) -> PathBuf {
+    // The XDG spec: a variable that is empty is as good as unset (a relative path would put the data
+    // folder wherever the agent happens to be started).
     env.get(var)
+        .filter(|v| !v.is_empty())
         .map(PathBuf::from)
         .unwrap_or_else(|| home(env).join(fallback))
 }
