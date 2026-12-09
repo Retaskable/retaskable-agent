@@ -671,3 +671,14 @@ fn the_report_summary_does_not_panic_on_a_production_that_is_not_ascii() {
         "reported production abcdefgh\u{e9}, 0 waiting, 0 served, 0 items"
     );
 }
+
+#[tokio::test(start_paused = true)]
+async fn an_order_with_a_sha_that_is_not_ascii_is_refused_not_a_panic() {
+    let f = Fake::default();
+    let mut r = rollout(&f);
+    tell(&f, order("a", "traffic", "abcdefgh\u{e9}\u{e9}zz", Some(25)));
+    r.step().await;
+    assert_eq!(r.kept.as_ref().unwrap().1["why"], "that isn't a commit");
+    assert!(f.0.lock().unwrap().ran.is_empty());
+    assert!(f.0.lock().unwrap().log.contains("traffic abcdefgh\u{e9}: failed"));
+}

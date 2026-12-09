@@ -280,7 +280,8 @@ impl<D: Deps> Rollout<D> {
             return after(&answer);
         }
         let sha = instruction.sha.as_str().unwrap_or_default();
-        let sha9 = &sha[..sha.len().min(9)];
+        // Characters, not bytes: the server sends the sha and a byte slice would panic mid-character.
+        let sha9: String = sha.chars().take(9).collect();
         let told = match instruction
             .percent
             .as_ref()
@@ -377,7 +378,7 @@ impl<D: Deps> Rollout<D> {
     /// Keeps and logs a result; the next poll goes out at once.
     fn finish(&mut self, i: &Instruction, r: Value) -> Duration {
         let sha = i.sha.as_str().unwrap_or_default();
-        let what = format!("{} {}", i.command, &sha[..sha.len().min(9)]);
+        let what = format!("{} {}", i.command, sha.chars().take(9).collect::<String>());
         let line = match (r["ok"] == true, r["why"].as_str()) {
             (true, _) => format!("{what}: ok"),
             (false, why) => format!("{what}: failed, {}", why.unwrap_or_default()),
