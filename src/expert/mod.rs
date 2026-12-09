@@ -77,7 +77,7 @@ pub fn title(request: &str) -> String {
     if line.chars().count() <= 80 {
         return line.to_string();
     }
-    let cut: String = line.chars().take(80).collect();
+    let cut = crate::text::truncate(line, 80);
     let at = match cut.rfind(' ') {
         Some(i) if cut[..i].chars().count() > 40 => i,
         _ => cut.len(),
