@@ -1,8 +1,9 @@
 //! The refusals before a build, in order (`checkRefusals` in `agent/src/testflight.ts`, testflight-release.md section
 //! 3.1): nothing is run before they pass, and the first failing one refuses. Anything that can't be read refuses.
 use super::{Tools, setup, version_url_of};
+use crate::backlog::runs::short_sha;
 use crate::config::ProjectConfig;
-use crate::promote::{Stop, merges_to_production, short};
+use crate::promote::{Stop, merges_to_production};
 
 /// How many times the served commit is read: while a rollout serves two versions the answers alternate.
 const SERVED_READS: usize = 5;
@@ -118,8 +119,8 @@ pub async fn check<T: Tools>(
     if !serving.to_lowercase().starts_with(&sha.to_lowercase()) {
         return Err(Stop::refused(format!(
             "{name} serves {}, not {}: build that one.",
-            short(&serving),
-            short(sha)
+            short_sha(&serving),
+            short_sha(sha)
         )));
     }
     let version = super::Step::new("xcodebuild", &["-version"], std::path::Path::new(&project.repo_path));
