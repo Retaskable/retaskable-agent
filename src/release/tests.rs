@@ -202,3 +202,23 @@ fn production_is_called_retaskable_and_staging_retaskable_staging() {
     assert_eq!(release_name(Environment::Production), "Retaskable");
     assert_eq!(release_name(Environment::Staging), "Retaskable Staging");
 }
+
+#[test]
+fn inside_an_app_the_build_json_is_read_from_resources() {
+    let dir = tempfile::tempdir().unwrap();
+    let contents = dir.path().join("Retaskable.app").join("Contents");
+    std::fs::create_dir_all(contents.join("MacOS")).unwrap();
+    std::fs::create_dir_all(contents.join("Resources")).unwrap();
+    std::fs::write(
+        contents.join("Resources").join("build.json"),
+        r#"{"os": "mac-arm64", "environment": "production", "version": "0.1.0", "commit": "abc1234"}"#,
+    )
+    .unwrap();
+    let build = load_build(&contents.join("MacOS").join("retaskable")).unwrap().unwrap();
+    assert_eq!(build.os, "mac-arm64");
+    assert_eq!(
+        load_build(&dir.path().join("retaskable")),
+        Ok(None),
+        "beside a plain executable it is not looked for in Resources"
+    );
+}
