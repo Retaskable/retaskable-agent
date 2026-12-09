@@ -50,6 +50,7 @@ pub fn login_entry(
     let staging = build.environment == Environment::Staging;
     let exe = start_path(appimage, exec_path);
     let config = config_home
+        .filter(|v| !v.is_empty())
         .map(PathBuf::from)
         .unwrap_or_else(|| Path::new(home).join(".config"));
     let text = format!(

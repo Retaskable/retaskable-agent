@@ -222,3 +222,16 @@ fn inside_an_app_the_build_json_is_read_from_resources() {
         "beside a plain executable it is not looked for in Resources"
     );
 }
+
+#[test]
+fn an_empty_xdg_variable_counts_as_unset() {
+    let env = Env::from_pairs([("HOME", "/home/j"), ("XDG_DATA_HOME", ""), ("XDG_STATE_HOME", "/s")]);
+    assert_eq!(
+        super::xdg(&env, "XDG_DATA_HOME", ".local/share"),
+        std::path::PathBuf::from("/home/j/.local/share")
+    );
+    assert_eq!(
+        super::xdg(&env, "XDG_STATE_HOME", ".local/state"),
+        std::path::PathBuf::from("/s")
+    );
+}
