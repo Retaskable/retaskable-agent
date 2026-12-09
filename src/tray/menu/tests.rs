@@ -312,5 +312,8 @@ fn open_retaskable_opens_the_installs_window_even_when_nobody_is_signed_in() {
     assert!(open.enabled && !open.hidden);
     assert_eq!(open.action, Some(Action::OpenWindow));
     i.has_window = false;
-    assert!(get(&tray_menu(&i), "open_app").hidden, "no window and no cloud: nothing to open");
+    assert!(
+        get(&tray_menu(&i), "open_app").hidden,
+        "no window and no cloud: nothing to open"
+    );
 }

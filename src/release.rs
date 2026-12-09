@@ -42,12 +42,12 @@ pub struct Build {
     pub commit: String,
 }
 
-/// `loadBuild` (release.ts): `build.json` beside `exe_path`, or `Ok(None)` in a checkout, which
+/// `loadBuild` (release.ts): `build.json` beside `exe_path` (a `.app`'s `Contents/Resources/`, where its other
+/// companions are, when the executable is in `Contents/MacOS/`), or `Ok(None)` in a checkout, which
 /// has none. `Err` is `BUILD_PROBLEM` (section 3.8): the file is there but couldn't be read or
 /// parsed, so the caller refuses to start rather than guess at a release build's identity.
 pub fn load_build(exe_path: &Path) -> Result<Option<Build>, String> {
-    let dir = exe_path.parent().unwrap_or(Path::new("."));
-    let text = match std::fs::read_to_string(dir.join("build.json")) {
+    let text = match std::fs::read_to_string(bundle_dir(exe_path).join("build.json")) {
         Ok(text) => text,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
         Err(e) => return Err(problem(exe_path, &e)),
