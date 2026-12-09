@@ -5,7 +5,7 @@
 use std::sync::{Mutex, OnceLock};
 use std::time::Duration;
 
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 
 /// Below this share of the limit the budget is low.
 const LOW_PERCENT: u64 = 20;
