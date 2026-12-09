@@ -41,7 +41,13 @@ impl Rig {
         let root = tempfile::tempdir().unwrap();
         let clock = Arc::new(AtomicU64::new(NOW_MS / 1000));
         let c = clock.clone();
-        let mut host = host(&Env::empty(), root.path(), 4702, move || c.load(Ordering::SeqCst)).unwrap();
+        let mut host = host(
+            &crate::settings_server::test_support::file_credentials(root.path()),
+            root.path(),
+            4702,
+            move || c.load(Ordering::SeqCst),
+        )
+        .unwrap();
         host.set_program_keys(Some(Arc::new(MemStore::default())));
         tweak(Arc::get_mut(&mut host).unwrap());
         Self { root, host, clock }
