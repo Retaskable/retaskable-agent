@@ -362,3 +362,53 @@ fn a_list_longer_than_the_page_is_read_in_full() {
     let calls = std::fs::read_to_string(dir.path().join("calls.log")).unwrap();
     assert!(calls.lines().any(|l| l.contains("--paginate")), "{calls}");
 }
+
+fn long_log(lines: usize, failing: Option<usize>) -> String {
+    (0..lines)
+        .map(|i| {
+            if Some(i) == failing {
+                "error TS2322: the one real failure".to_string()
+            } else {
+                format!("line {i:04} of ordinary output")
+            }
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+#[test]
+fn keep_failures_leaves_a_log_that_already_fits_untouched() {
+    let log = long_log(300, Some(10));
+    let max = log.chars().count();
+    assert_eq!(keep_failures(&log, max), log);
+    assert_eq!(keep_failures("", 0), "");
+}
+
+#[test]
+fn keep_failures_keeps_the_failure_line_and_the_end_within_the_budget() {
+    let log = long_log(3000, Some(1500));
+    let out = keep_failures(&log, 8000);
+    assert!(out.chars().count() <= 8000, "{}", out.chars().count());
+    assert!(out.contains("error TS2322: the one real failure"));
+    assert!(out.contains("line 2999 of ordinary output"), "the end is kept");
+    assert!(out.contains("lines left out"));
+}
+
+#[test]
+fn keep_failures_falls_back_to_the_end_when_nothing_fits_as_an_excerpt() {
+    // Too small for an excerpt (a 60-line tail alone is bigger): only the end of the log, marked.
+    let log = long_log(3000, Some(5));
+    let out = keep_failures(&log, 500);
+    assert!(out.chars().count() <= 500);
+    assert!(out.starts_with("... ("), "{out}");
+    assert!(out.ends_with("line 2999 of ordinary output"));
+    assert!(!out.contains("the one real failure"));
+}
+
+#[test]
+fn keep_failures_with_no_failure_line_keeps_the_end() {
+    let log = long_log(1000, None);
+    let out = keep_failures(&log, 3000);
+    assert!(out.chars().count() <= 3000);
+    assert!(out.contains("line 0999 of ordinary output"));
+}
