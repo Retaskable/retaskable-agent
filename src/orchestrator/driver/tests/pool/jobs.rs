@@ -114,8 +114,10 @@ pub(super) fn job_task(id: &str, kind: &str, args: Value) -> Value {
 }
 
 /// Passes until the store has heard `n` task ends (jobs run in their own task), without a fixed wait.
+/// A job may do real git or file work on a blocking thread, so each round gives it a moment of real time
+/// (a paused clock won't) rather than only yielding, which a loaded machine can burn through.
 pub(super) async fn until_ended(rig: &mut Rig, asked: &Asked, n: usize) -> Vec<Value> {
-    for _ in 0..200 {
+    for _ in 0..2000 {
         rig.lp(0).pool.every = Some(Duration::ZERO);
         rig.machine.pass().await;
         let ends = sent(asked, "task_end");
@@ -123,6 +125,7 @@ pub(super) async fn until_ended(rig: &mut Rig, asked: &Asked, n: usize) -> Vec<V
             return ends;
         }
         tokio::task::yield_now().await;
+        std::thread::sleep(Duration::from_millis(2));
     }
     panic!("the jobs didn't end: {:?}", sent(asked, "task_end"));
 }
