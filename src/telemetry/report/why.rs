@@ -92,7 +92,7 @@ pub fn why_text(events: &[Entry], item: &str) -> String {
         }
         let d = at[0..10].to_string();
         if d != last_day {
-            last_day = d.clone();
+            last_day = d;
             lines.push(last_day.clone());
         }
         lines.push(format!("  {}  {:<13} {}", &at[11..19], e.kind(), describe(e)));

@@ -299,7 +299,7 @@ impl ProjectLoop {
                 piece: Some(seen.piece.clone()),
                 outcome: Some(name.into()),
                 ms: Some((now_ms() - seen.at).max(0) as f64),
-                why: why.clone().filter(|w| !w.is_empty()),
+                why: why.filter(|w| !w.is_empty()),
                 pr: change.pr,
                 url: change.url,
                 ..Default::default()
