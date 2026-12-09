@@ -230,5 +230,8 @@ fn an_empty_xdg_variable_counts_as_unset() {
         super::xdg(&env, "XDG_DATA_HOME", ".local/share"),
         std::path::PathBuf::from("/home/j/.local/share")
     );
-    assert_eq!(super::xdg(&env, "XDG_STATE_HOME", ".local/state"), std::path::PathBuf::from("/s"));
+    assert_eq!(
+        super::xdg(&env, "XDG_STATE_HOME", ".local/state"),
+        std::path::PathBuf::from("/s")
+    );
 }
