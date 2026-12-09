@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Builds Retaskable.app for this Mac (docs/specs/one-install.md section 4a): the agent, the window, the tray helper
+# Builds Retaskable.app for this Mac (docs/specs/one-install.md section 4a): the agent, the window, the Chat Agent, the tray helper
 # and the app's web export in one bundle that lives in the menu bar.
 #   scripts/mac-app.sh --app <the app's web export, app/dist> [--out <folder>] [--environment production|staging]
 # Signed with CODESIGN_IDENTITY (a Developer ID Application identity to ship it); ad hoc ("-") when unset, which only
@@ -23,7 +23,7 @@ work="$(mktemp -d)"
 trap 'rm -rf "$work"' EXIT
 
 cargo run --release --bin bundle -- --target "$target" --environment "$environment" --out "$work/bundle"
-cargo build --release --features window --bin retaskable-window
+cargo build --release --features window --bin retaskable-window --bin retaskable-chat-agent
 
 name="Retaskable"; [ "$environment" = "staging" ] && name="Retaskable Staging"
 bundle_id="com.retaskable.agent"; [ "$environment" = "staging" ] && bundle_id="com.retaskable.agent.staging"
@@ -31,7 +31,7 @@ dest="$out/$name.app"
 rm -rf "$dest"
 mkdir -p "$dest/Contents/MacOS" "$dest/Contents/Resources"
 cp "$work/bundle/retaskable" "$dest/Contents/MacOS/retaskable"
-cp target/release/retaskable-window "$dest/Contents/MacOS/retaskable-window"
+cp target/release/retaskable-window target/release/retaskable-chat-agent "$dest/Contents/MacOS/"
 cp "$work/bundle/build.json" "$work/bundle/tray_darwin_release" "$dest/Contents/Resources/"
 cp -R "$work/bundle/icons" "$dest/Contents/Resources/icons"
 cp -R "$app" "$dest/Contents/Resources/app"
@@ -56,7 +56,7 @@ cat > "$dest/Contents/Info.plist" <<PLIST
 PLIST
 
 identity="${CODESIGN_IDENTITY:--}"
-for f in "$dest/Contents/Resources/tray_darwin_release" "$dest/Contents/MacOS/retaskable-window" "$dest/Contents/MacOS/retaskable"; do
+for f in "$dest/Contents/Resources/tray_darwin_release" "$dest/Contents/MacOS/retaskable-window" "$dest/Contents/MacOS/retaskable-chat-agent" "$dest/Contents/MacOS/retaskable"; do
   codesign --force --sign "$identity" "$f"
 done
 codesign --force --sign "$identity" "$dest"
