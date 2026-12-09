@@ -34,10 +34,6 @@ pub struct Budget {
     seen: Mutex<Option<Seen>>,
 }
 
-fn epoch_s() -> u64 {
-    crate::telemetry::now_secs().max(0) as u64
-}
-
 /// The process's budget: what every `gh api` answer has said of the account.
 pub fn global() -> &'static Budget {
     static B: OnceLock<Budget> = OnceLock::new();
@@ -87,7 +83,7 @@ impl Budget {
     }
 
     pub fn level(&self) -> Level {
-        self.level_at(epoch_s())
+        self.level_at(crate::gh_limit::now())
     }
 
     /// How long an answer already held is used again instead of asked for again: nothing while the budget is
@@ -103,7 +99,7 @@ impl Budget {
     }
 
     pub fn reuse_for(&self) -> Duration {
-        self.reuse_for_at(epoch_s())
+        self.reuse_for_at(crate::gh_limit::now())
     }
 
     /// How many times longer a poll waits: 1 normally, 3 while low, 10 while critical.
@@ -117,7 +113,7 @@ impl Budget {
 
     /// For `/api/health` and the status file: `None` until an answer has said.
     pub fn report(&self) -> Option<Value> {
-        let s = self.current(epoch_s())?;
+        let s = self.current(crate::gh_limit::now())?;
         let level = match self.level() {
             Level::Normal => "ok",
             Level::Low => "low",
@@ -167,7 +163,7 @@ mod tests {
     #[test]
     fn the_headers_of_a_gh_answer_are_read_and_another_resource_is_not() {
         let b = Budget::default();
-        let far = epoch_s() + 3600;
+        let far = crate::gh_limit::now() + 3600;
         b.record_head(&format!(
             "HTTP/2.0 304 Not Modified\nX-Ratelimit-Limit: 5000\nX-Ratelimit-Remaining: 123\nX-Ratelimit-Reset: {far}\nX-Ratelimit-Resource: core\n"
         ));

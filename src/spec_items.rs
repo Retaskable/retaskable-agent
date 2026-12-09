@@ -232,7 +232,7 @@ type Line = (String, String, Vec<String>, Vec<String>);
 
 fn read_line(spec: &str, text: &str) -> Result<Line, String> {
     let Some(m) = LINE.captures(text.trim_end()) else {
-        let cut: String = text.chars().take(80).collect();
+        let cut = crate::text::truncate(text, 80);
         return Err(format!(
             "Not an item line (\"- **id**: Title. Depends on: none.\"): {cut}"
         ));

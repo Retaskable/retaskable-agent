@@ -149,11 +149,7 @@ impl Promoter {
             deploy: project.deploy.clone(),
             gh: PathBuf::from("gh"),
             log: DeployLog::shared(&project_dir.join(log::FILE)),
-            now_ms: real_now,
+            now_ms: crate::program_status::now_ms,
         }
     }
-}
-
-fn real_now() -> u64 {
-    crate::program_status::now_ms()
 }
