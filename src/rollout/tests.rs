@@ -662,3 +662,12 @@ async fn a_failed_install_is_the_steps_failure_and_the_command_never_runs() {
     );
     assert!(f.0.lock().unwrap().ran.is_empty());
 }
+
+#[test]
+fn the_report_summary_does_not_panic_on_a_production_that_is_not_ascii() {
+    let report = json!({ "production": "abcdefgh\u{e9}\u{e9}zz", "commits": [] });
+    assert_eq!(
+        report::summary(&report),
+        "reported production abcdefgh\u{e9}, 0 waiting, 0 served, 0 items"
+    );
+}

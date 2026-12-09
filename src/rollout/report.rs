@@ -114,9 +114,11 @@ pub fn summary(report: &Value) -> String {
         .collect::<std::collections::HashSet<_>>()
         .len();
     let production = report["production"].as_str().unwrap_or_default();
+    // Characters, not bytes: a report from the server can hold anything, and a byte slice would panic mid-character.
+    let production: String = production.chars().take(9).collect();
     format!(
         "reported production {}, {} waiting, {served} served, {items} items",
-        &production[..production.len().min(9)],
+        production,
         commits.len()
     )
 }
