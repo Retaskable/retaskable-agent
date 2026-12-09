@@ -158,13 +158,16 @@ pub trait AppWindow: Send + Sync {
 /// `retaskable-window` as a second process: started on a click, never twice at once, and never ended by the agent.
 pub struct WindowProcess {
     program: PathBuf,
+    /// The website this install belongs to: the window's sign-in goes there (`RETASKABLE_CLOUD_ORIGIN`).
+    cloud_origin: String,
     child: Mutex<Option<std::process::Child>>,
 }
 
 impl WindowProcess {
-    pub fn new(program: PathBuf) -> Self {
+    pub fn new(program: PathBuf, cloud_origin: String) -> Self {
         Self {
             program,
+            cloud_origin,
             child: Mutex::new(None),
         }
     }
@@ -178,6 +181,7 @@ impl AppWindow for WindowProcess {
         }
         *child = Some(
             crate::spawn::command(&self.program)
+                .env("RETASKABLE_CLOUD_ORIGIN", &self.cloud_origin)
                 .stdin(std::process::Stdio::null())
                 .stdout(std::process::Stdio::null())
                 .stderr(std::process::Stdio::null())

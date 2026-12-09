@@ -80,7 +80,14 @@ fn window_beside(build: Option<&Build>, exe: Option<&Path>) -> Option<Arc<dyn su
         "retaskable-window"
     };
     let program = exe?.parent()?.join(name);
-    (build.is_some() && program.is_file()).then(|| Arc::new(super::agent::WindowProcess::new(program)) as _)
+    let build = build?;
+    let origin = match build.environment {
+        crate::release::Environment::Staging => "https://staging.retaskable.com",
+        crate::release::Environment::Production => "https://retaskable.com",
+    };
+    program
+        .is_file()
+        .then(|| Arc::new(super::agent::WindowProcess::new(program, origin.into())) as _)
 }
 
 type LoginParts = (Option<Arc<dyn super::agent::Login>>, Option<std::path::PathBuf>);
