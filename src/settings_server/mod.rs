@@ -482,7 +482,7 @@ pub(crate) fn test_server_with_keychain(dir: &std::path::Path, keychain: Arc<dyn
         4700,
         4700,
         false,
-        Env::empty(),
+        test_support::file_credentials(dir),
         || 1_700_000_000,
         |_: i32| {},
         keychain,
@@ -523,6 +523,6 @@ mod routes_tests;
 #[cfg(test)]
 mod secrets_tests;
 #[cfg(test)]
-mod test_support;
+pub(crate) mod test_support;
 #[cfg(test)]
 mod tests;
