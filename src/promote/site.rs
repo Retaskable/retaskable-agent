@@ -3,7 +3,8 @@
 //! The first failing one refuses, and anything that can't be read refuses (fail closed).
 use std::time::Duration;
 
-use super::{Promoter, Stop, environments_of, host, short};
+use super::{Promoter, Stop, environments_of, host};
+use crate::backlog::runs::short_sha;
 
 const READ_TIMEOUT: Duration = Duration::from_secs(15);
 
@@ -64,8 +65,8 @@ impl Promoter {
         if !serving.to_lowercase().starts_with(&sha.to_lowercase()) {
             return Err(Stop::refused(format!(
                 "Staging serves {}, not {}: check again.",
-                short(&serving),
-                short(sha)
+                short_sha(&serving),
+                short_sha(sha)
             )));
         }
         if !is_login(issued_by) {

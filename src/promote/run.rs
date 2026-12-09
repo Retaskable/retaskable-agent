@@ -7,7 +7,8 @@ use std::sync::{LazyLock, Mutex};
 
 use serde_json::{Map, Value, json};
 
-use super::{Environments, PUSH_TIMEOUT, Promoter, Stop, Via, environments_of, git, host, push_refusal, short};
+use super::{Environments, PUSH_TIMEOUT, Promoter, Stop, Via, environments_of, git, host, push_refusal};
+use crate::backlog::runs::short_sha;
 
 /// Why Promote is refused for a project without both branches (`needEnvironments`).
 pub(super) const NO_ENVIRONMENTS: &str = "This project has no staging and production branches: set them in Settings → Project settings, under Staging and Production.";
@@ -45,7 +46,7 @@ impl Promoter {
         let prod = format!("origin/{}", env.production.branch);
         let staging = format!("origin/{}", env.staging.branch);
         if !git::is_ancestor(&self.repo, sha, &staging).await? {
-            return Ok(Some(format!("{} isn't on {}", short(sha), env.staging.branch)));
+            return Ok(Some(format!("{} isn't on {}", short_sha(sha), env.staging.branch)));
         }
         if git::is_ancestor(&self.repo, sha, &prod).await? {
             return Ok(Some("Up to date".into()));
@@ -91,7 +92,7 @@ impl Promoter {
         git::fetch(&self.repo).await.map_err(Stop::Failed)?;
         let full = git::full_sha(&self.repo, sha).await.map_err(Stop::Failed)?;
         if full.is_empty() {
-            return Err(Stop::refused(format!("{} isn't a commit in this repo", short(sha))));
+            return Err(Stop::refused(format!("{} isn't a commit in this repo", short_sha(sha))));
         }
         if let Some(why) = self.git_check(&env, &full).await.map_err(Stop::Failed)? {
             return Err(Stop::refused(why));
