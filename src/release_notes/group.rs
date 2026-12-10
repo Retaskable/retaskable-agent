@@ -237,7 +237,7 @@ pub fn group(inp: &GroupInput) -> Vec<Section> {
             continue;
         }
         other.entries.push(Entry {
-            key: format!("commit:{}", &commit.sha[..commit.sha.len().min(7)]),
+            key: format!("commit:{}", crate::backlog::runs::short_sha(&commit.sha)),
             item: None,
             fallback: commit.subject.clone(),
             prs: Vec::new(),
@@ -591,6 +591,18 @@ mod tests {
         let sections = grouped(&[], &[commit], &[], &HashMap::new());
         assert_eq!(sections.len(), 1);
         assert_eq!(sections[0].entries[0].key, "commit:abcdef1");
+    }
+
+    #[test]
+    fn group_keys_a_commit_with_a_non_ascii_sha_without_panicking() {
+        let commit = Commit {
+            sha: "abcdéf1234".to_string(),
+            date: "2026-09-24T00:00:00Z".to_string(),
+            author: "A".to_string(),
+            subject: "Tidy".to_string(),
+        };
+        let sections = grouped(&[], &[commit], &[], &HashMap::new());
+        assert_eq!(sections[0].entries[0].key, "commit:abcdéf");
     }
 
     #[test]
