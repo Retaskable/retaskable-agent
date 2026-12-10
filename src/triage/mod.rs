@@ -114,3 +114,66 @@ pub fn retaskable_bug_schema() -> Value {
         "required": ["title", "details"]
     })
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_decision_is_read_from_its_snake_case_word() {
+        let read = |w: &str| serde_json::from_value::<TriageDecision>(json!(w));
+        assert_eq!(read("continue").unwrap(), TriageDecision::Continue);
+        assert_eq!(read("start_over").unwrap(), TriageDecision::StartOver);
+        assert_eq!(read("skip").unwrap(), TriageDecision::Skip);
+        assert_eq!(read("human").unwrap(), TriageDecision::Human);
+        assert_eq!(read("person_steps").unwrap(), TriageDecision::PersonSteps);
+        assert!(read("startOver").is_err());
+        assert!(read("retry").is_err());
+    }
+
+    #[test]
+    fn a_button_carries_out_the_same_decision_and_reads_as_a_verb() {
+        let all = [
+            (TriageButton::Continue, TriageDecision::Continue, "continue"),
+            (TriageButton::StartOver, TriageDecision::StartOver, "start over"),
+            (TriageButton::Skip, TriageDecision::Skip, "skip"),
+        ];
+        for (button, decision, verb) in all {
+            assert_eq!(button.decision(), decision);
+            assert_eq!(button.verb(), verb);
+        }
+    }
+
+    #[test]
+    fn a_button_is_only_one_a_person_can_press() {
+        let read = |w: &str| serde_json::from_value::<TriageButton>(json!(w));
+        assert_eq!(read("start_over").unwrap(), TriageButton::StartOver);
+        assert!(read("human").is_err());
+        assert!(read("person_steps").is_err());
+        assert_eq!(
+            serde_json::to_value(TriageButton::StartOver).unwrap(),
+            json!("start_over")
+        );
+    }
+
+    #[test]
+    fn a_bug_names_the_known_one_it_repeats_only_when_it_does() {
+        let fresh: RetaskableBug = serde_json::from_value(json!({"title": "t", "details": "d"})).unwrap();
+        assert_eq!(fresh.same_as, None);
+        let repeat: RetaskableBug =
+            serde_json::from_value(json!({"title": "t", "details": "d", "sameAs": "b-7"})).unwrap();
+        assert_eq!(repeat.same_as.as_deref(), Some("b-7"));
+        assert!(serde_json::from_value::<RetaskableBug>(json!({"title": "t"})).is_err());
+    }
+
+    #[test]
+    fn the_bug_schema_asks_for_a_title_and_details_and_allows_same_as() {
+        let schema = retaskable_bug_schema();
+        assert_eq!(schema["required"], json!(["title", "details"]));
+        let props = schema["properties"].as_object().unwrap();
+        for key in ["title", "details", "sameAs"] {
+            assert_eq!(props[key]["type"], "string", "{key}");
+        }
+        assert_eq!(props.len(), 3);
+    }
+}
