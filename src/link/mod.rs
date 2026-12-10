@@ -99,6 +99,10 @@ pub fn open_url(url: &str) -> Result<()> {
     if !url.starts_with("http://") && !url.starts_with("https://") {
         bail!("not an http(s) URL: {url}");
     }
+    // A start check (installers/03, section 3.10) runs a throwaway agent that must not open a person's browser.
+    if std::env::var_os("RETASKABLE_NO_BROWSER").is_some() {
+        return Ok(());
+    }
     #[cfg(target_os = "windows")]
     let mut cmd = {
         let mut c = crate::spawn::command("rundll32");
