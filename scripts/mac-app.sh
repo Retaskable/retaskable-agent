@@ -3,7 +3,9 @@
 # and the app's web export in one bundle that lives in the menu bar.
 #   scripts/mac-app.sh --app <the app's web export, app/dist> [--out <folder>] [--environment production|staging]
 # Signed with CODESIGN_IDENTITY (a Developer ID Application identity to ship it); ad hoc ("-") when unset, which only
-# runs on the Mac it was built on.
+# runs on the Mac it was built on. With a "Developer ID Application" identity the app is signed with the hardened runtime and a
+# timestamp, and with NOTARY_PROFILE too (a profile saved by `xcrun notarytool store-credentials`) it is notarized and stapled.
+# Either way a .dmg is written beside the app.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
@@ -56,9 +58,27 @@ cat > "$dest/Contents/Info.plist" <<PLIST
 PLIST
 
 identity="${CODESIGN_IDENTITY:--}"
+flags=()
+case "$identity" in "Developer ID Application"*) flags=(--options runtime --timestamp) ;; esac
 for f in "$dest/Contents/Resources/tray_darwin_release" "$dest/Contents/MacOS/retaskable-window" "$dest/Contents/MacOS/retaskable-chat-agent" "$dest/Contents/MacOS/retaskable"; do
-  codesign --force --sign "$identity" "$f"
+  codesign --force ${flags[@]+"${flags[@]}"} --sign "$identity" "$f"
 done
-codesign --force --sign "$identity" "$dest"
+codesign --force ${flags[@]+"${flags[@]}"} --sign "$identity" "$dest"
 codesign --verify --deep --strict "$dest"
+
+dmg="$out/${name// /-}.dmg"
+if [ -n "${NOTARY_PROFILE:-}" ]; then
+  case "$identity" in "Developer ID Application"*) ;; *) echo "NOTARY_PROFILE needs a Developer ID Application identity in CODESIGN_IDENTITY" >&2; exit 2 ;; esac
+  zip="$work/notarize.zip"
+  ditto -c -k --keepParent "$dest" "$zip"
+  xcrun notarytool submit "$zip" --keychain-profile "$NOTARY_PROFILE" --wait
+  xcrun stapler staple "$dest"
+fi
+rm -f "$dmg"
+hdiutil create -quiet -volname "$name" -srcfolder "$dest" -ov -format UDZO "$dmg"
+case "$identity" in "Developer ID Application"*) codesign --force --timestamp --sign "$identity" "$dmg" ;; esac
+if [ -n "${NOTARY_PROFILE:-}" ]; then
+  xcrun notarytool submit "$dmg" --keychain-profile "$NOTARY_PROFILE" --wait
+  xcrun stapler staple "$dmg"
+fi
 echo "Built $dest ($version, signed with ${CODESIGN_IDENTITY:-an ad hoc signature})"
