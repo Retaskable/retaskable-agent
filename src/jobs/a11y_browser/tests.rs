@@ -267,6 +267,7 @@ async fn dropping_a_walker_closes_its_page() {
     .await;
 }
 
+#[cfg(target_os = "linux")]
 fn alive(pid: u32) -> bool {
     // `/proc` is the cheap check on Linux; a zombie that is reaped is gone from it.
     std::path::Path::new(&format!("/proc/{pid}")).exists()
