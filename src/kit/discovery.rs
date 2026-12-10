@@ -207,7 +207,10 @@ fn id_of(name: &str, taken: &mut HashSet<String>, pattern: &Regex, lower: bool) 
     let first = id.clone();
     let mut n = 2;
     while taken.contains(&id) || !pattern.is_match(&id) {
-        id = format!("{first}{n}");
+        // The counter takes its room out of the name, so a 30-character id still fits the pattern's cap.
+        let suffix = n.to_string();
+        let room = 30usize.saturating_sub(suffix.len());
+        id = format!("{}{suffix}", &first[..first.len().min(room)]);
         n += 1;
     }
     taken.insert(id.clone());

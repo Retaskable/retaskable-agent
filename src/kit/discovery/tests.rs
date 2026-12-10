@@ -223,3 +223,13 @@ async fn a_sessions_valid_tidy_is_the_kit_and_an_invalid_or_missing_one_falls_ba
     let (kit, how) = discover(&found, None::<fn(String) -> std::future::Ready<Option<Value>>>).await;
     assert_eq!((how, kit.tier), (How::Code, Tier::Catalogue));
 }
+
+#[test]
+fn id_of_keeps_a_long_name_unique_past_nine_repeats_without_looping_forever() {
+    let pattern = Regex::new(r"^[a-z][a-z0-9]{0,30}$").unwrap();
+    let mut taken = HashSet::new();
+    let name = "a".repeat(40);
+    let ids: Vec<String> = (0..12).map(|_| id_of(&name, &mut taken, &pattern, true)).collect();
+    assert_eq!(ids.iter().collect::<HashSet<_>>().len(), 12);
+    assert!(ids.iter().all(|id| pattern.is_match(id)));
+}
