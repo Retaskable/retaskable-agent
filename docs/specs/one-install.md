@@ -52,6 +52,14 @@ One install gives a person the agent (always running, in the menu bar or tray) a
 - **[Proposal]** A Mac release build adds itself to the login items on its first run (`~/Library/LaunchAgents/com.retaskable.agent.plist`, `RunAtLogin`), with the menu's **Start at login** tick undoing it; a later untick stays off.
 - **[Proposal]** Until a Developer ID certificate exists the app is signed ad hoc: it runs on the Mac it was built on and is not for other people.
 
+## 4b. Linux and Windows, and signing
+
+**[Proposal]** The same install on the other two systems, built on a machine of that system (`bundle` builds only its own target):
+
+- **Linux**: `scripts/linux-app.sh --app <export>` puts `retaskable-window`, `retaskable-chat-agent` and `app/` into the bundle folder and packages the AppImage as before, so they sit beside the agent inside the image, where the agent looks for them. It needs `libwebkit2gtk-4.1-dev` and `libgtk-3-dev` to build, and the tray needs AppIndicator at run time (installers/06-macos-and-linux.md section 6.2). The AppImage adds its login entry and app-menu entry itself.
+- **Windows**: `scripts/windows-app.ps1 -App <export>` zips the same folder. It is **not yet run on a Windows machine**, has no installer and no start-with-Windows entry (a Windows release build has no login item yet), and is unsigned.
+- **macOS signing**: with a `Developer ID Application` identity in `CODESIGN_IDENTITY` the app is signed with the hardened runtime and a timestamp; with `NOTARY_PROFILE` too (saved by `xcrun notarytool store-credentials`) the app and the `.dmg` are notarized and stapled. The `.dmg` is written either way. A Developer ID certificate comes from the person's Apple developer account; none is on the build machine yet.
+
 ## 5. What has to change elsewhere
 
 **[Proposal]** These are not in the agent and are the bulk of the work:
