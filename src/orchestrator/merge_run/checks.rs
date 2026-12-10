@@ -95,6 +95,7 @@ impl Job {
                 Ci::None if !self.request.context.config.ci_required() => return Ok(()),
                 // CI is required and none has shown up: keep the label on, wait like a pending one.
                 Ci::None if asked.elapsed() >= cap => {
+                    self.ready_label(pr).await;
                     tracing::info!("no checks on {pr} yet, and CI is required: the turn goes back");
                     return Err(self.lost());
                 }

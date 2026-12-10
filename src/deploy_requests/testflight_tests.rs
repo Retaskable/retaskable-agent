@@ -1,6 +1,8 @@
 //! The `testflight_build` request against a fake runner: who claims it, and how a build's end becomes the request's.
 use serde_json::{Value, json};
 
+#[cfg(not(target_os = "macos"))]
+use super::Deps;
 use super::RunError;
 use super::testflight::{can, run};
 #[cfg(not(target_os = "macos"))]

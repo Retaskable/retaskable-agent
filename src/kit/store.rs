@@ -49,11 +49,6 @@ fn remember(root: &Path, now: Instant, kit: &Kit) {
         .insert(root.to_path_buf(), (now, kit.clone()));
 }
 
-/// Forgets what this computer last saw (tests).
-pub fn forget() {
-    MEMO.lock().unwrap_or_else(|e| e.into_inner()).take();
-}
-
 /// The kit for the checkout at `root`: the stored one while its fingerprint still matches, else a fresh discovery (stored when it is
 /// a catalogue or wireframe). `force` is the on-demand refresh. `summarise` is the session that tidies a catalogue (its prompt in,
 /// its structured answer out). Never fails: the wireframe kit stands in.

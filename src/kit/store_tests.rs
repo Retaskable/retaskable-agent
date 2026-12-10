@@ -3,7 +3,7 @@ use std::sync::{Arc, Mutex};
 use serde_json::{Value, json};
 
 use super::discovery::scan;
-use super::store::{KitStore, forget, kit_for};
+use super::store::{KitStore, kit_for};
 use super::{Tier, read_kit};
 use crate::backlog::Client;
 
@@ -53,7 +53,6 @@ fn no_session() -> Option<NoSession> {
 
 #[tokio::test]
 async fn a_stored_kit_with_the_same_fingerprint_is_used_and_no_session_runs() {
-    forget();
     let dir = project();
     let found = scan(dir.path());
     let mut kit = super::discovery::choose(&found);
@@ -84,7 +83,6 @@ async fn a_stored_kit_with_the_same_fingerprint_is_used_and_no_session_runs() {
 
 #[tokio::test]
 async fn a_changed_fingerprint_reads_again_runs_the_session_once_and_stores_the_kit() {
-    forget();
     let dir = project();
     let mut old = super::discovery::choose(&scan(dir.path()));
     old.fingerprint = Some("ffffffffffffffff".into());
@@ -113,7 +111,6 @@ async fn a_changed_fingerprint_reads_again_runs_the_session_once_and_stores_the_
 
 #[tokio::test]
 async fn an_unreachable_store_and_an_empty_folder_are_the_wireframe_kit_and_the_library_is_never_stored() {
-    forget();
     let empty = tempfile::tempdir().unwrap();
     let down = Client::new("http://127.0.0.1:1");
     let ks = KitStore {
@@ -124,7 +121,6 @@ async fn an_unreachable_store_and_an_empty_folder_are_the_wireframe_kit_and_the_
     };
     let got = kit_for(empty.path(), Some(&ks), no_session(), false).await;
     assert_eq!(got.tier, Tier::Wireframe);
-    forget();
     let own = tempfile::tempdir().unwrap();
     for f in ["app/src/ui/whiteboardDesign.ts", "shared/designLayout.ts"] {
         let p = own.path().join(f);

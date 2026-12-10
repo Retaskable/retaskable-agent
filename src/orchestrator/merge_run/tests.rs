@@ -669,7 +669,12 @@ async fn pending_checks_are_waited_for_and_a_green_head_then_merges() {
     let mut rig = rig().await;
     set(rig.dir.path(), "checks", PENDING);
     set(rig.dir.path(), "checks.next", GREEN);
-    assert_eq!(rig.run().await.outcome, RunOutcome::Merged);
+    // The head clears on a read, not on a clock: the wait is long enough that a slow machine can't run it out first.
+    let delays = Delays {
+        unknown_for: Some(Duration::from_secs(60)),
+        ..quick()
+    };
+    assert_eq!(rig.run_with(delays).await.outcome, RunOutcome::Merged);
     assert_eq!(merges(&rig).len(), 1);
 }
 
@@ -717,5 +722,9 @@ async fn checks_that_show_up_late_on_a_project_requiring_ci_then_merge() {
     rig.request.context.config.require_ci = true;
     set(rig.dir.path(), "checks", r#"{"statusCheckRollup":[]}"#);
     set(rig.dir.path(), "checks.next", GREEN);
-    assert_eq!(rig.run().await.outcome, RunOutcome::Merged);
+    let delays = Delays {
+        unknown_for: Some(Duration::from_secs(60)),
+        ..quick()
+    };
+    assert_eq!(rig.run_with(delays).await.outcome, RunOutcome::Merged);
 }
