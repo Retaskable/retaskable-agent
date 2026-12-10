@@ -50,8 +50,8 @@ async fn a_turn_at_the_limit_with_a_message_queued_holds_it_and_says_when_it_goe
 #[tokio::test]
 async fn a_held_queue_goes_when_the_time_comes() {
     let mut x = ex().await;
-    // No reset time is known here, so the hold lasts the floor.
-    x.rig.lp(0).experts.limit_floor = Some(Duration::from_millis(300));
+    // No reset time is known here, so the hold lasts the floor: long enough that a slow machine can't run it out during quiet().
+    x.rig.lp(0).experts.limit_floor = Some(Duration::from_millis(1500));
     limited_with_one_queued(&mut x).await;
     x.host.limited.store(false, Ordering::SeqCst);
     x.quiet().await;
