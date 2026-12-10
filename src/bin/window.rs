@@ -13,7 +13,8 @@ use std::net::{TcpListener, TcpStream};
 use std::time::Duration;
 
 use retaskable_agent::window_app::{
-    APP_ORIGIN, asset_for, init_script, nav_allowed, sign_in_code, sign_in_event_script,
+    APP_ORIGIN, asset_for, init_script, link_event_script, nav_allowed, pending_link, settings_origin, sign_in_code,
+    sign_in_event_script,
 };
 use tao::dpi::LogicalSize;
 use tao::event::{Event, WindowEvent};
@@ -82,17 +83,37 @@ const SIGNED_IN: &str = "<!doctype html><meta charset=utf-8><title>Retaskable</t
 /// Takes the sign-in code the system browser brings back to this computer's loopback address (spec section 3) and hands it to the
 /// page as an event. One request at a time, read with a short timeout and only its first line; whatever is not `GET /auth?code=` gets
 /// a plain 404 and goes nowhere. The code is never logged. Ends when the window does.
-fn listen(listener: TcpListener, proxy: EventLoopProxy<String>) {
+fn listen(listener: TcpListener, proxy: EventLoopProxy<Msg>) {
     for stream in listener.incoming().flatten() {
         let _ = stream.set_read_timeout(Some(Duration::from_secs(5)));
         if let Some(code) = first_line(&stream).as_deref().and_then(sign_in_code) {
             let _ = reply(stream, 200, SIGNED_IN);
-            if proxy.send_event(code).is_err() {
+            if proxy.send_event(Msg::SignIn(code)).is_err() {
                 return;
             }
         } else {
             let _ = reply(stream, 404, "Not found");
         }
+    }
+}
+
+/// What the window's helpers tell its event loop.
+enum Msg {
+    /// The sign-in code the system browser brought back.
+    SignIn(String),
+    /// The code waiting to link this computer (`pending-link.json`), until the agent takes the file away.
+    Link(String),
+}
+
+/// Reads the agent's `pending-link.json` (`RETASKABLE_LINK_FILE`) every couple of seconds and hands the code on while it is there.
+fn watch_link(file: PathBuf, proxy: EventLoopProxy<Msg>) {
+    loop {
+        if let Some(code) = std::fs::read_to_string(&file).ok().as_deref().and_then(pending_link)
+            && proxy.send_event(Msg::Link(code)).is_err()
+        {
+            return;
+        }
+        std::thread::sleep(Duration::from_secs(2));
     }
 }
 
@@ -116,21 +137,78 @@ fn read(file: &Path) -> Option<Vec<u8>> {
     std::fs::read(file).ok()
 }
 
+/// `retaskable-window --settings`: the agent's own settings page in a window of its own, at the address `RETASKABLE_SETTINGS_URL`
+/// gives (one-install.md section 3). It shows that origin and nothing else.
+fn settings_window() -> anyhow::Result<()> {
+    let url = std::env::var("RETASKABLE_SETTINGS_URL").unwrap_or_default();
+    let origin = settings_origin(&url).ok_or_else(|| anyhow::anyhow!("that is not the agent's settings page"))?;
+    let event_loop = EventLoopBuilder::<Msg>::with_user_event().build();
+    let window = WindowBuilder::new()
+        .with_title("Retaskable settings")
+        .with_inner_size(LogicalSize::new(1000.0, 760.0))
+        .build(&event_loop)?;
+    let builder = WebViewBuilder::new()
+        .with_url(url)
+        .with_navigation_handler(move |u| {
+            let same = u == origin
+                || u.strip_prefix(origin.as_str())
+                    .is_some_and(|r| r.starts_with('/') || r.starts_with('#') || r.starts_with('?'));
+            if !same {
+                open_outside(&u);
+            }
+            same
+        })
+        .with_new_window_req_handler(|u, _| {
+            open_outside(&u);
+            wry::NewWindowResponse::Deny
+        });
+    #[cfg(not(all(unix, not(target_os = "macos"))))]
+    let _webview = builder.build(&window)?;
+    #[cfg(all(unix, not(target_os = "macos")))]
+    let _webview = {
+        use tao::platform::unix::WindowExtUnix;
+        use wry::WebViewBuilderExtUnix;
+        builder.build_gtk(
+            window
+                .default_vbox()
+                .ok_or_else(|| anyhow::anyhow!("no window to draw in"))?,
+        )?
+    };
+    event_loop.run(move |event, _, flow| {
+        *flow = ControlFlow::Wait;
+        if let Event::WindowEvent {
+            event: WindowEvent::CloseRequested,
+            ..
+        } = event
+        {
+            *flow = ControlFlow::Exit;
+        }
+    });
+}
+
 fn main() -> anyhow::Result<()> {
+    if std::env::args().nth(1).as_deref() == Some("--settings") {
+        return settings_window();
+    }
     let root = app_dir();
     // The sign-in code comes back to this computer's loopback address, at a port picked now (RFC 8252 section 7.3).
     let listener = TcpListener::bind(("127.0.0.1", 0))?;
     let port = listener.local_addr()?.port();
     let cloud = std::env::var("RETASKABLE_CLOUD_ORIGIN").ok();
-    let event_loop = EventLoopBuilder::<String>::with_user_event().build();
+    let event_loop = EventLoopBuilder::<Msg>::with_user_event().build();
     let proxy = event_loop.create_proxy();
     std::thread::spawn(move || listen(listener, proxy));
+    if let Some(file) = std::env::var_os("RETASKABLE_LINK_FILE") {
+        let proxy = event_loop.create_proxy();
+        std::thread::spawn(move || watch_link(PathBuf::from(file), proxy));
+    }
+    let machine = std::env::var("RETASKABLE_MACHINE").ok();
     let window = WindowBuilder::new()
         .with_title("Retaskable")
         .with_inner_size(LogicalSize::new(1200.0, 800.0))
         .build(&event_loop)?;
     let builder = WebViewBuilder::new()
-        .with_initialization_script(init_script(port, cloud.as_deref()))
+        .with_initialization_script(init_script(port, cloud.as_deref(), machine.as_deref()))
         .with_custom_protocol("app".into(), move |_, request| answer(&root, request.uri().path()))
         .with_url(format!(
             "{}/",
@@ -172,10 +250,16 @@ fn main() -> anyhow::Result<()> {
                 ..
             } => *flow = ControlFlow::Exit,
             // The system browser brought the sign-in code back: hand it to the page and bring the window forward.
-            Event::UserEvent(code) => {
+            Event::UserEvent(Msg::SignIn(code)) => {
                 if let Some(script) = sign_in_event_script(&code) {
                     let _ = webview.evaluate_script(&script);
                     window.set_focus();
+                }
+            }
+            // The agent is waiting for this computer to be approved: the app does it once someone is signed in.
+            Event::UserEvent(Msg::Link(code)) => {
+                if let Some(script) = link_event_script(&code) {
+                    let _ = webview.evaluate_script(&script);
                 }
             }
             _ => {}

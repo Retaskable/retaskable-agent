@@ -94,7 +94,7 @@ pub fn sign_in_code(request_line: &str) -> Option<String> {
 
 /// What the page is told before its own scripts run (`readDesktopShell` in the app checks it): where the system browser sends the
 /// sign-in code, and the cloud when it is an https address. Nothing else, and nothing the page can call.
-pub fn init_script(port: u16, cloud_origin: Option<&str>) -> String {
+pub fn init_script(port: u16, cloud_origin: Option<&str>, machine: Option<&str>) -> String {
     let cloud = cloud_origin
         .filter(|o| {
             o.strip_prefix("https://").is_some_and(|h| {
@@ -105,7 +105,15 @@ pub fn init_script(port: u16, cloud_origin: Option<&str>) -> String {
         })
         .map(|o| format!(",cloudOrigin:\"{o}\""))
         .unwrap_or_default();
-    format!("window.__retaskableDesktop=Object.freeze({{signInReturn:\"http://127.0.0.1:{port}/auth\"{cloud}}});")
+    // The computer's name goes in as a JSON string, so whatever it holds stays inside the quotes.
+    let machine = machine
+        .filter(|m| !m.is_empty() && m.chars().count() <= 100 && !m.chars().any(char::is_control))
+        .and_then(|m| serde_json::to_string(m).ok())
+        .map(|m| format!(",machine:{m}"))
+        .unwrap_or_default();
+    format!(
+        "window.__retaskableDesktop=Object.freeze({{signInReturn:\"http://127.0.0.1:{port}/auth\"{cloud}{machine}}});"
+    )
 }
 
 /// The script that hands the page a sign-in code: an event, which the app listens for (`SIGN_IN_EVENT`). The code is already checked
@@ -119,9 +127,84 @@ pub fn sign_in_event_script(code: &str) -> Option<String> {
     safe.then(|| format!("window.dispatchEvent(new CustomEvent('retaskable-sign-in',{{detail:{{code:'{code}'}}}}));"))
 }
 
+/// The origin of the agent's own settings page, `http://127.0.0.1:<port>`, when `url` is that page (`/settings`, a one-time token after `#`);
+/// `None` for anything else, so the window never shows another address as the settings.
+pub fn settings_origin(url: &str) -> Option<String> {
+    let rest = url.strip_prefix("http://127.0.0.1:")?;
+    let (port, path) = rest.split_once('/')?;
+    let ok =
+        (1..=5).contains(&port.len()) && port.bytes().all(|b| b.is_ascii_digit()) && port.parse::<u32>().ok()? >= 1024;
+    (ok && (path == "settings" || path.starts_with("settings#") || path.starts_with("settings?")))
+        .then(|| format!("http://127.0.0.1:{port}"))
+}
+
+/// What `pending-link.json` says (`link_beacon::text`): a code of letters, digits and `-`, and this computer's name. `None` for anything else.
+pub fn pending_link(text: &str) -> Option<String> {
+    let v: serde_json::Value = serde_json::from_str(text).ok()?;
+    let code = v.get("code")?.as_str()?;
+    let safe = !code.is_empty() && code.len() <= 32 && code.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-');
+    safe.then(|| code.to_string())
+}
+
+/// The script that hands the page the code waiting to link this computer: an event (`retaskable-link`), one way. The code is checked by
+/// [`pending_link`].
+pub fn link_event_script(code: &str) -> Option<String> {
+    let safe = !code.is_empty() && code.len() <= 32 && code.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-');
+    safe.then(|| format!("window.dispatchEvent(new CustomEvent('retaskable-link',{{detail:{{code:'{code}'}}}}));"))
+}
+
 #[cfg(test)]
 mod tests {
-    use super::{asset_for, nav_allowed};
+    use super::{asset_for, init_script, link_event_script, nav_allowed, pending_link, settings_origin};
+
+    #[test]
+    fn the_page_is_told_the_computers_name_as_a_quoted_string_and_only_a_code_of_plain_characters() {
+        let s = init_script(5000, Some("https://retaskable.com"), Some("Ann's \"Mac\"</script>"));
+        assert!(s.contains(r#"machine:"Ann's \"Mac\"</script>""#), "{s}");
+        assert!(!init_script(5000, None, Some("bad\nname")).contains("machine"));
+        assert!(!init_script(5000, None, None).contains("machine"));
+        assert_eq!(
+            pending_link(r#"{"code":"ABCD-2345","machine":"m"}"#).as_deref(),
+            Some("ABCD-2345")
+        );
+        for bad in [
+            r#"{"code":"a'b"}"#,
+            r#"{"code":""}"#,
+            r#"{"code":5}"#,
+            "nope",
+            r#"{"code":"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"}"#,
+        ] {
+            assert_eq!(pending_link(bad), None, "{bad}");
+        }
+        assert_eq!(
+            link_event_script("ABCD-2345").unwrap(),
+            "window.dispatchEvent(new CustomEvent('retaskable-link',{detail:{code:'ABCD-2345'}}));"
+        );
+        assert!(link_event_script("x');alert(1);('").is_none());
+    }
+
+    #[test]
+    fn the_settings_window_shows_only_the_agents_own_settings_page() {
+        assert_eq!(
+            settings_origin("http://127.0.0.1:4700/settings#tok").as_deref(),
+            Some("http://127.0.0.1:4700")
+        );
+        assert_eq!(
+            settings_origin("http://127.0.0.1:4700/settings").as_deref(),
+            Some("http://127.0.0.1:4700")
+        );
+        for bad in [
+            "https://127.0.0.1:4700/settings",
+            "http://localhost:4700/settings",
+            "http://127.0.0.1:4700/other",
+            "http://127.0.0.1:80/settings",
+            "http://127.0.0.1:4700@evil.com/settings",
+            "http://127.0.0.1:47000000/settings",
+            "http://evil.com/http://127.0.0.1:4700/settings",
+        ] {
+            assert_eq!(settings_origin(bad), None, "{bad}");
+        }
+    }
     use std::path::Path;
 
     const O: &str = "app://localhost";
@@ -240,11 +323,11 @@ mod tests {
     fn the_page_is_told_only_its_return_and_an_https_cloud() {
         use super::{init_script, sign_in_event_script};
         assert_eq!(
-            init_script(54321, None),
+            init_script(54321, None, None),
             "window.__retaskableDesktop=Object.freeze({signInReturn:\"http://127.0.0.1:54321/auth\"});"
         );
         assert!(
-            init_script(54321, Some("https://staging.retaskable.com"))
+            init_script(54321, Some("https://staging.retaskable.com"), None)
                 .contains(",cloudOrigin:\"https://staging.retaskable.com\"")
         );
         for bad in [
@@ -253,7 +336,7 @@ mod tests {
             "https://a\"b",
             "https://x.com/\"+alert(1)+\"",
         ] {
-            assert!(!init_script(54321, Some(bad)).contains("cloudOrigin"), "{bad}");
+            assert!(!init_script(54321, Some(bad), None).contains("cloudOrigin"), "{bad}");
         }
         assert_eq!(
             sign_in_event_script("abc-1_Z").unwrap(),

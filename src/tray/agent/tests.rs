@@ -141,6 +141,10 @@ pub(crate) struct Rig {
 }
 
 pub(crate) fn rig(release: bool) -> Rig {
+    rig_with(release, None)
+}
+
+pub(crate) fn rig_with(release: bool, window: Option<Arc<dyn AppWindow>>) -> Rig {
     let projects = ["a", "b"]
         .iter()
         .map(|id| crate::test_support::project_view(id))
@@ -187,7 +191,7 @@ pub(crate) fn rig(release: bool) -> Rig {
         settings: Arc::new(FakeSettings(AtomicUsize::new(0))),
         login: release.then(|| login.clone() as Arc<dyn Login>),
         keep_awake: None,
-        window: None,
+        window,
         log_file: release.then(|| PathBuf::from("agent.log")),
         windows: false,
         link_backlog: Arc::new(move || {
@@ -379,4 +383,34 @@ fn a_project_paused_by_the_store_counts_as_paused() {
     }
     r.agent.refresh();
     assert!(last(&r).menu.flatten().iter().any(|i| i.text == "Resume this computer"));
+}
+
+#[derive(Default)]
+struct FakeWindow {
+    opened: AtomicUsize,
+    settings: Mutex<Vec<String>>,
+}
+
+impl AppWindow for FakeWindow {
+    fn open(&self) -> Result<()> {
+        self.opened.fetch_add(1, Ordering::SeqCst);
+        Ok(())
+    }
+    fn settings(&self, url: &str) -> Result<()> {
+        self.settings.lock().unwrap().push(url.to_string());
+        Ok(())
+    }
+}
+
+#[test]
+fn with_a_window_open_retaskable_and_settings_open_in_it_not_the_browser() {
+    let w = Arc::new(FakeWindow::default());
+    let r = rig_with(true, Some(w.clone()));
+    r.agent.click("open_app");
+    r.agent.click("settings");
+    assert_eq!(w.opened.load(Ordering::SeqCst), 1);
+    let urls = w.settings.lock().unwrap().clone();
+    assert_eq!(urls.len(), 1);
+    assert!(urls[0].starts_with("http://127.0.0.1:4700/settings#"));
+    assert!(r.opener.urls.lock().unwrap().is_empty(), "nothing went to the browser");
 }
