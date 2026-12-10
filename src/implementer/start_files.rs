@@ -290,7 +290,7 @@ pub fn render(start: &StartFiles) -> String {
         for sc in &start.changed {
             out.push_str(&format!("{}:\n", sc.spec));
             for c in &sc.commits {
-                let short = &c.sha[..c.sha.len().min(7)];
+                let short = crate::backlog::runs::short_sha(&c.sha);
                 out.push_str(&format!("- {short} {} ({})\n", c.subject, c.date));
             }
         }
