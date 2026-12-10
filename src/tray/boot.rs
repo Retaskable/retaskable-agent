@@ -73,7 +73,7 @@ fn icons(build: Option<&Build>, exe: &Path, os: OsKind) -> Icons {
 }
 
 /// `retaskable-window` beside the executable (or in a `.app`'s `Contents/MacOS`), in a release build.
-fn window_beside(build: Option<&Build>, exe: Option<&Path>) -> Option<Arc<dyn super::agent::AppWindow>> {
+fn window_beside(build: Option<&Build>, exe: Option<&Path>, env: &Env) -> Option<Arc<dyn super::agent::AppWindow>> {
     let name = if cfg!(windows) {
         "retaskable-window.exe"
     } else {
@@ -85,9 +85,15 @@ fn window_beside(build: Option<&Build>, exe: Option<&Path>) -> Option<Arc<dyn su
         crate::release::Environment::Staging => "https://staging.retaskable.com",
         crate::release::Environment::Production => "https://retaskable.com",
     };
-    program
-        .is_file()
-        .then(|| Arc::new(super::agent::WindowProcess::new(program, origin.into())) as _)
+    program.is_file().then(|| {
+        let file = crate::link_beacon::file_in(&crate::release::data_dir(build, env));
+        Arc::new(super::agent::WindowProcess::new(
+            program,
+            origin.into(),
+            file,
+            crate::link::machine_name(env),
+        )) as _
+    })
 }
 
 type LoginParts = (Option<Arc<dyn super::agent::Login>>, Option<std::path::PathBuf>);
@@ -216,7 +222,7 @@ pub async fn boot(b: Boot<'_>) -> Option<Shutdown> {
         settings: b.settings,
         login,
         keep_awake: b.keep_awake,
-        window: window_beside(b.build, b.exe),
+        window: window_beside(b.build, b.exe, b.env),
         log_file,
         windows: cfg!(windows),
         link_backlog: b.link_backlog,

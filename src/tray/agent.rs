@@ -153,6 +153,8 @@ impl Login for StartAtLogin {
 /// Opens the install's window (one-install.md section 4a). Opening while it is already open does nothing.
 pub trait AppWindow: Send + Sync {
     fn open(&self) -> Result<()>;
+    /// The agent's settings page, at `url` (a one-time link), in a window of its own.
+    fn settings(&self, url: &str) -> Result<()>;
 }
 
 /// `retaskable-window` as a second process: started on a click, never twice at once, and never ended by the agent.
@@ -160,35 +162,62 @@ pub struct WindowProcess {
     program: PathBuf,
     /// The website this install belongs to: the window's sign-in goes there (`RETASKABLE_CLOUD_ORIGIN`).
     cloud_origin: String,
-    child: Mutex<Option<std::process::Child>>,
+    /// Where the agent leaves the code waiting to link this computer (`RETASKABLE_LINK_FILE`), and this computer's name.
+    link_file: PathBuf,
+    machine: String,
+    app: Mutex<Option<std::process::Child>>,
+    settings: Mutex<Option<std::process::Child>>,
 }
 
 impl WindowProcess {
-    pub fn new(program: PathBuf, cloud_origin: String) -> Self {
+    pub fn new(program: PathBuf, cloud_origin: String, link_file: PathBuf, machine: String) -> Self {
         Self {
             program,
             cloud_origin,
-            child: Mutex::new(None),
+            link_file,
+            machine,
+            app: Mutex::new(None),
+            settings: Mutex::new(None),
         }
+    }
+
+    /// Starts the window unless the one in `slot` is still open.
+    fn start(
+        &self,
+        slot: &Mutex<Option<std::process::Child>>,
+        configure: impl FnOnce(&mut std::process::Command),
+    ) -> Result<()> {
+        let mut child = slot.lock().unwrap_or_else(|e| e.into_inner());
+        if child.as_mut().is_some_and(|c| matches!(c.try_wait(), Ok(None))) {
+            return Ok(());
+        }
+        let mut cmd = crate::spawn::command(&self.program);
+        cmd.stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null());
+        configure(&mut cmd);
+        *child = Some(
+            cmd.spawn()
+                .with_context(|| format!("opening {}", self.program.display()))?,
+        );
+        Ok(())
     }
 }
 
 impl AppWindow for WindowProcess {
     fn open(&self) -> Result<()> {
-        let mut child = self.child.lock().unwrap_or_else(|e| e.into_inner());
-        if child.as_mut().is_some_and(|c| matches!(c.try_wait(), Ok(None))) {
-            return Ok(());
-        }
-        *child = Some(
-            crate::spawn::command(&self.program)
-                .env("RETASKABLE_CLOUD_ORIGIN", &self.cloud_origin)
-                .stdin(std::process::Stdio::null())
-                .stdout(std::process::Stdio::null())
-                .stderr(std::process::Stdio::null())
-                .spawn()
-                .with_context(|| format!("opening {}", self.program.display()))?,
-        );
-        Ok(())
+        self.start(&self.app, |c| {
+            c.env("RETASKABLE_CLOUD_ORIGIN", &self.cloud_origin)
+                .env("RETASKABLE_LINK_FILE", &self.link_file)
+                .env("RETASKABLE_MACHINE", &self.machine);
+        })
+    }
+
+    /// The one-time link goes in the environment, not the arguments, which any program can list.
+    fn settings(&self, url: &str) -> Result<()> {
+        self.start(&self.settings, |c| {
+            c.arg("--settings").env("RETASKABLE_SETTINGS_URL", url);
+        })
     }
 }
 
@@ -457,7 +486,10 @@ impl TrayAgent {
                     self.deps.view.paused.set(&p.id, reason.clone());
                 }
             }
-            Action::Settings => self.open(&self.deps.settings.settings_link())?,
+            Action::Settings => match &self.deps.window {
+                Some(w) => w.settings(&self.deps.settings.settings_link())?,
+                None => self.open(&self.deps.settings.settings_link())?,
+            },
             Action::ToggleStartAtLogin => {
                 if let Some(login) = &self.deps.login {
                     login.set(!login.is_on())?;
