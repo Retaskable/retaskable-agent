@@ -43,6 +43,10 @@ async fn main() -> Result<()> {
 
 async fn run(env: &Env) -> Result<()> {
     let (cloud_url, store_url) = chat_link::urls(env)?;
+    // An install with a window links the Chat Agent itself, for the app to approve (one-install.md section 3).
+    if retaskable_agent::link_beacon::has_window(std::env::current_exe().ok().as_deref()) {
+        tokio::spawn(chat_link::keep_linked(env.clone(), VERSION.to_string()));
+    }
     let http = reqwest::Client::new();
     let cloud = Arc::new(chat_link::tokens(env, cloud_url.clone(), CLOUD_TARGET, http.clone()));
     let store_tokens = chat_link::tokens(env, store_url.clone(), BACKLOG_TARGET, http.clone());

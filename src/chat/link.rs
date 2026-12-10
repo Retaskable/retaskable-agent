@@ -88,6 +88,56 @@ pub async fn run(env: &Env, version: &str, say: impl Fn(&str)) -> Result<()> {
     Ok(())
 }
 
+/// While the install has a window (one-install.md section 3): links the Chat Agent whenever a link is missing, for the app to approve.
+/// The cloud's code waits in `pending-link.json` in the chat folder; the store's approval page opens in the browser, once per start.
+/// Runs for as long as the agent does.
+pub async fn keep_linked(env: Env, version: String) {
+    let Ok((cloud, store_url)) = urls(&env) else { return };
+    let (store, http) = (token_store(&env), reqwest::Client::new());
+    let file = crate::link_beacon::file_in(&data_dir(&env));
+    let mut store_page_opened = false;
+    loop {
+        for (url, target) in [(&cloud, CLOUD_TARGET), (&store_url, BACKLOG_TARGET)] {
+            let is_cloud = target.device_path == CLOUD_TARGET.device_path;
+            if matches!(store.get(url), Ok(Some(_))) {
+                if is_cloud {
+                    let _ = std::fs::remove_file(&file);
+                }
+                continue;
+            }
+            if !is_cloud && store_page_opened {
+                continue;
+            }
+            let flow = Link {
+                http: http.clone(),
+                store: store.as_ref(),
+                machine: machine(&env, &version),
+                target,
+                second: Duration::from_secs(1),
+            };
+            let (machine_name, file) = (link::machine_name(&env), file.clone());
+            let shown = |c: &DeviceCode| {
+                if is_cloud {
+                    let _ = std::fs::write(&file, crate::link_beacon::text(&c.user_code, &machine_name));
+                } else if let Err(e) = link::open_url(&c.verification_uri_complete) {
+                    tracing::warn!("couldn't open the shared backlog's link page for the Chat Agent: {e:#}");
+                }
+            };
+            if !is_cloud {
+                store_page_opened = true;
+            }
+            if let Err(e) = flow.run(url, shown).await {
+                tracing::warn!("Chat Agent link to the {}: {e:#}", target.name);
+                tokio::time::sleep(Duration::from_secs(30)).await;
+            }
+            if is_cloud {
+                let _ = std::fs::remove_file(&file);
+            }
+        }
+        tokio::time::sleep(Duration::from_secs(5)).await;
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
