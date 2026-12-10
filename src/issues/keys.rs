@@ -64,3 +64,32 @@ impl Keys for FakeKeys {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn each_tracker_reads_its_own_secret() {
+        assert_eq!(Keyed::Linear.secret(), "LINEAR_API_KEY");
+        assert_eq!(Keyed::Jira.secret(), "JIRA_API_KEY");
+    }
+
+    #[test]
+    fn env_keys_trim_and_treat_blank_as_none() {
+        let env = Env::from_pairs([("LINEAR_API_KEY", "  lin_abc \n"), ("JIRA_API_KEY", "   ")]);
+        let keys = EnvKeys(env);
+        assert_eq!(keys.get(Keyed::Linear).as_deref(), Some("lin_abc"));
+        assert_eq!(keys.get(Keyed::Jira), None);
+    }
+
+    #[test]
+    fn env_keys_missing_is_none_and_trackers_do_not_mix() {
+        let keys = EnvKeys(Env::from_pairs([("JIRA_API_KEY", "https://x.atlassian.net a@b.c:tok")]));
+        assert_eq!(keys.get(Keyed::Linear), None);
+        assert_eq!(
+            keys.get(Keyed::Jira).as_deref(),
+            Some("https://x.atlassian.net a@b.c:tok")
+        );
+    }
+}
