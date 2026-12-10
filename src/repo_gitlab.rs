@@ -225,4 +225,62 @@ esac"#;
         let err = clone_repo(&glab, "grp/zzz", &dest).unwrap_err().to_string();
         assert!(err.contains("no repo clone grp/zzz"), "{err}");
     }
+
+    #[test]
+    fn login_is_none_when_signed_out_or_blank() {
+        let dir = tempfile::tempdir().unwrap();
+        assert_eq!(login(&fake(dir.path(), "exit 1")), None);
+        assert_eq!(login(&fake(dir.path(), r#"echo '{"username":""}'"#)), None);
+        assert_eq!(login(&fake(dir.path(), "echo not json")), None);
+        assert_eq!(login(&fake(dir.path(), FAKE)).as_deref(), Some("jc"));
+    }
+
+    #[test]
+    fn authenticated_follows_the_exit_code() {
+        let dir = tempfile::tempdir().unwrap();
+        assert!(authenticated(&fake(dir.path(), "exit 0")));
+        assert!(!authenticated(&fake(dir.path(), "exit 1")));
+        assert!(!authenticated("/no/such/glab-program"));
+    }
+
+    #[test]
+    fn owners_fail_when_not_signed_in() {
+        let dir = tempfile::tempdir().unwrap();
+        let err = list_owners(&fake(dir.path(), "exit 1")).unwrap_err().to_string();
+        assert!(err.contains("isn't signed in"), "{err}");
+    }
+
+    #[test]
+    fn owners_keep_the_groups_read_before_a_bad_page() {
+        let dir = tempfile::tempdir().unwrap();
+        let body = r#"case "$*" in
+"api user") echo '{"username":"jc"}';;
+*) echo '[{"full_path":"grp"}]garbage';;
+esac"#;
+        assert_eq!(list_owners(&fake(dir.path(), body)).unwrap(), ["jc", "grp"]);
+    }
+
+    #[test]
+    fn own_repos_are_listed_with_mine_not_group() {
+        let dir = tempfile::tempdir().unwrap();
+        let body = r#"case "$*" in
+"api user") echo '{"username":"jc"}';;
+"repo list --per-page 100 --output json --mine") echo '[{"path_with_namespace":"jc/x"},{"description":"no path"}]';;
+*) echo "no $*" >&2; exit 1;;
+esac"#;
+        let repos = list_repos(&fake(dir.path(), body), "jc").unwrap();
+        assert_eq!(repos.len(), 1, "a project without a path is dropped");
+        assert_eq!(repos[0].name_with_owner, "jc/x");
+        assert_eq!(repos[0].visibility, "");
+    }
+
+    #[test]
+    fn list_repos_reports_stderr_and_bad_json() {
+        let dir = tempfile::tempdir().unwrap();
+        let err = list_repos(&fake(dir.path(), FAKE), "nobody").unwrap_err().to_string();
+        assert!(err.contains("Couldn't list nobody's repos"), "{err}");
+        assert!(err.contains("no repo list"), "{err}");
+        let glab = fake(dir.path(), "echo not json");
+        assert!(list_repos(&glab, "grp").is_err());
+    }
 }
