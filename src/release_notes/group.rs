@@ -596,13 +596,13 @@ mod tests {
     #[test]
     fn group_keys_a_commit_with_a_non_ascii_sha_without_panicking() {
         let commit = Commit {
-            sha: "abcdéf1234".to_string(),
+            sha: "abcdefé1234".to_string(),
             date: "2026-09-24T00:00:00Z".to_string(),
             author: "A".to_string(),
             subject: "Tidy".to_string(),
         };
         let sections = grouped(&[], &[commit], &[], &HashMap::new());
-        assert_eq!(sections[0].entries[0].key, "commit:abcdéf");
+        assert_eq!(sections[0].entries[0].key, "commit:abcdefé1234");
     }
 
     #[test]
