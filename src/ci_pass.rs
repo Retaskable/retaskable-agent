@@ -24,6 +24,7 @@ use futures_util::future::BoxFuture;
 
 use crate::backlog::Client;
 use crate::backlog::ci_result::{CiAnswer, CiChecks, CiDid, CiFacts, CiNext, CiNow, CiState, CiVerdict, PRIOR_MAX};
+use crate::backlog::runs::short_sha;
 use crate::ci_fix::{FixContext, FixOutcome, FixTask};
 use crate::ci_judge;
 use crate::ci_pulls::{LoginCache, OpenPull, may_push_to};
@@ -577,7 +578,7 @@ impl Pass<'_> {
                 tracing::info!(
                     "ci watch: pull request #{} waits for main's CI to go green (red at {})",
                     facts.pr,
-                    main.sha.chars().take(7).collect::<String>()
+                    short_sha(&main.sha)
                 );
                 None
             }

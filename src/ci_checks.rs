@@ -11,6 +11,7 @@ use regex::Regex;
 use serde::Deserialize;
 
 use crate::backlog::ci_result::{CiChecks, CiState};
+use crate::backlog::runs::short_sha;
 use crate::ci_logs;
 use crate::ci_watch::{LOG_TAIL_LINES, Reg, gh_out};
 
@@ -208,20 +209,12 @@ fn read_list<T: for<'de> Deserialize<'de>>(
     if !ok {
         let said = if err.trim().is_empty() { out.trim() } else { err.trim() };
         let said: String = said.chars().take(500).collect();
-        bail!(
-            "gh api commits/{}/{what} failed: {said}",
-            sha.chars().take(7).collect::<String>()
-        );
+        bail!("gh api commits/{}/{what} failed: {said}", short_sha(sha));
     }
     serde_json::Deserializer::from_str(&out)
         .into_iter::<T>()
         .collect::<Result<_, _>>()
-        .with_context(|| {
-            format!(
-                "unreadable {what} of commit {}",
-                sha.chars().take(7).collect::<String>()
-            )
-        })
+        .with_context(|| format!("unreadable {what} of commit {}", short_sha(sha)))
 }
 
 /// The CI on a commit of `repo`: its latest status per context and its check runs. `Err` is `gh`'s reason when it
