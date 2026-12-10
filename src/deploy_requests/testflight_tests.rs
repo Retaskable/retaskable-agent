@@ -2,6 +2,8 @@
 use serde_json::{Value, json};
 
 use super::RunError;
+#[cfg(not(target_os = "macos"))]
+use super::deps::Deps;
 use super::testflight::{can, run};
 #[cfg(not(target_os = "macos"))]
 use super::tests::live;
