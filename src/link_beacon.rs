@@ -15,6 +15,16 @@ pub const FILE: &str = "pending-link.json";
 const RESTART_AFTER: Duration = Duration::from_secs(30);
 const LOOK_EVERY: Duration = Duration::from_secs(3);
 
+/// Whether the install has a window: `retaskable-window` beside the executable. Only then does an agent link itself for the app to approve.
+pub fn has_window(exe: Option<&Path>) -> bool {
+    let name = if cfg!(windows) {
+        "retaskable-window.exe"
+    } else {
+        "retaskable-window"
+    };
+    exe.and_then(Path::parent).is_some_and(|d| d.join(name).is_file())
+}
+
 pub fn file_in(data_dir: &Path) -> PathBuf {
     data_dir.join(FILE)
 }
@@ -95,6 +105,17 @@ mod tests {
         assert!(file.exists(), "unlinked on the website: a new code waits");
         keep_file(&file, CloudLink::NotLinked, None, "my mac");
         assert!(!file.exists(), "no code waiting");
+    }
+
+    #[test]
+    fn an_install_has_a_window_when_it_sits_beside_the_executable() {
+        let dir = tempfile::tempdir().unwrap();
+        let exe = dir.path().join("retaskable");
+        assert!(!has_window(Some(&exe)));
+        assert!(!has_window(None));
+        let name = if cfg!(windows) { "retaskable-window.exe" } else { "retaskable-window" };
+        std::fs::write(dir.path().join(name), "").unwrap();
+        assert!(has_window(Some(&exe)));
     }
 
     #[test]

@@ -768,14 +768,7 @@ async fn serve(args: ServeArgs<'_>, env: &Env) -> Result<()> {
     let backlog_url = backlog::url(env);
     // An install with a window links itself when the person signs in to the app (one-install.md section 3).
     if build.is_some()
-        && exe_path.as_deref().and_then(Path::parent).is_some_and(|d| {
-            d.join(if cfg!(windows) {
-                "retaskable-window.exe"
-            } else {
-                "retaskable-window"
-            })
-            .is_file()
-        })
+        && retaskable_agent::link_beacon::has_window(exe_path.as_deref())
         && let Ok(own) = link::cloud_url(cfg, env, build)
         && let Some((_, handle)) = cloud_handles.iter().find(|(u, _)| *u == own)
     {

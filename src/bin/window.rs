@@ -107,11 +107,19 @@ enum Msg {
 
 /// Reads the agent's `pending-link.json` (`RETASKABLE_LINK_FILE`) every couple of seconds and hands the code on while it is there.
 fn watch_link(file: PathBuf, proxy: EventLoopProxy<Msg>) {
+    // The Chat Agent leaves its own beside it, in `chat/`.
+    let chat = file
+        .parent()
+        .zip(file.file_name())
+        .map(|(dir, name)| dir.join("chat").join(name));
+    let files: Vec<PathBuf> = std::iter::once(file).chain(chat).collect();
     loop {
-        if let Some(code) = std::fs::read_to_string(&file).ok().as_deref().and_then(pending_link)
-            && proxy.send_event(Msg::Link(code)).is_err()
-        {
-            return;
+        for f in &files {
+            if let Some(code) = std::fs::read_to_string(f).ok().as_deref().and_then(pending_link)
+                && proxy.send_event(Msg::Link(code)).is_err()
+            {
+                return;
+            }
         }
         std::thread::sleep(Duration::from_secs(2));
     }
