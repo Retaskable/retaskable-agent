@@ -39,3 +39,61 @@ impl BacklogError {
             .map(std::time::Duration::from_secs)
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use std::time::Duration;
+
+    use super::*;
+
+    fn bad(status: u16, message: &str) -> BacklogError {
+        BacklogError::BadAnswer {
+            status,
+            code: None,
+            message: message.into(),
+        }
+    }
+
+    #[test]
+    fn the_wait_survives_the_round_trip_in_whole_seconds() {
+        let e = BacklogError::too_many("slow down", Some(Duration::from_millis(7_900)));
+        assert_eq!(e.retry_after(), Some(Duration::from_secs(7)));
+        assert!(matches!(
+            e,
+            BacklogError::BadAnswer {
+                status: 429,
+                code: None,
+                ..
+            }
+        ));
+    }
+
+    #[test]
+    fn no_wait_named_leaves_the_message_alone_and_no_wait_to_read() {
+        let e = BacklogError::too_many("slow down", None);
+        assert!(matches!(&e, BacklogError::BadAnswer { message, .. } if message == "slow down"));
+        assert_eq!(e.retry_after(), None);
+    }
+
+    #[test]
+    fn the_store_code_is_kept() {
+        let e = BacklogError::too_many_coded(Some("rate_limited".into()), "no", Some(Duration::from_secs(3)));
+        assert_eq!(e.code(), Some("rate_limited"));
+        assert_eq!(e.retry_after(), Some(Duration::from_secs(3)));
+    }
+
+    #[test]
+    fn only_a_429_has_a_wait() {
+        assert_eq!(bad(503, "down (retry after 5s)").retry_after(), None);
+        assert_eq!(BacklogError::Unreachable("(retry after 5s)".into()).retry_after(), None);
+    }
+
+    #[test]
+    fn a_garbled_wait_is_none_and_the_last_mark_wins() {
+        assert_eq!(bad(429, "x (retry after soon)").retry_after(), None);
+        assert_eq!(bad(429, "x (retry after -4s)").retry_after(), None);
+        assert_eq!(bad(429, "x (retry after 5s) more").retry_after(), None);
+        let nested = BacklogError::too_many("x (retry after 1s)", Some(Duration::from_secs(9)));
+        assert_eq!(nested.retry_after(), Some(Duration::from_secs(9)));
+    }
+}
