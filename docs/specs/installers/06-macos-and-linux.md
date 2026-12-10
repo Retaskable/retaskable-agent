@@ -2,6 +2,8 @@
 
 ### 6.1 macOS (mac-release, staging-builds)
 
+**[Decided]** (2026-12-10) **Superseded: the Electron desktop app is gone** (retired 2026-11-19, Retaskable.com #4161). What a person installs is the one install of [one-install.md](../one-install.md): this agent, the Chat Agent, a `wry` window running the app's own files, and a tray icon, signed and packaged by `scripts/mac-app.sh` (macOS), `scripts/linux-app.sh` (Linux) and `scripts/windows-app.ps1` (Windows), as one-install.md sections 4a and 4b say. Everything below that names Electron, electron-builder, electron-updater or `desktop-app.md` is the plan that was dropped, kept as the record of why the install is shaped as it is. Auto-update is not built.
+
 Since 2026-10-20 both builds are the desktop app ([desktop-app.md](https://github.com/Retaskable/Retaskable.com/blob/main/docs/specs/desktop-app.md) section 3), built, signed and notarized by electron-builder, Staging's first, from `staging.retaskable.com/download/mac`. Packaging, signing, notarization, the `.dmg`, moving itself to Applications, start at login and uninstalling are all the desktop app's now, not this agent's — section 6.4 below is the plan that preceded that decision, superseded before any of it was built, kept only as a record of why the Mac app is shaped the way it is.
 
 - **The menu-bar icon** and its menu are the desktop app's too (desktop-app.md section 3.4), drawn by Electron's main process from the menu this agent still hands it (`desktopShell.ts`'s `view`), not a native tray the agent owns on this OS.
