@@ -592,3 +592,20 @@ async fn backlog_link_starts_the_stores_device_flow_and_is_refused_without_the_a
     assert_eq!(store.asked(), 1);
     store.approve();
 }
+
+#[test]
+fn only_the_release_notes_page_commands_are_own_cloud_only() {
+    assert!(is_release_page("release_publish"));
+    assert!(is_release_page("release_unpublish"));
+    for other in ["link_project", "pause", "release_publish_all", "Release_Publish", ""] {
+        assert!(!is_release_page(other), "{other:?} may come from any cloud");
+    }
+}
+
+#[test]
+fn a_release_page_command_from_another_cloud_is_nacked_with_its_id_and_the_reason() {
+    let answer = refuse_other_cloud(&cmd("release_publish", json!({})));
+    assert_eq!(answer["type"], "nack");
+    assert_eq!(answer["id"], "c1");
+    assert_eq!(answer["reason"], release_publish::NOT_OWN_CLOUD);
+}
