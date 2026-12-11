@@ -58,7 +58,7 @@ impl Keeper {
         let hours = env
             .get("RETASKABLE_LANE_IDLE_HOURS")
             .and_then(|v| v.trim().parse::<u64>().ok());
-        let idle = hours.map_or(LANE_IDLE, |h| Duration::from_secs(h * 3600));
+        let idle = hours.map_or(LANE_IDLE, |h| Duration::from_secs(h.saturating_mul(3600)));
         Self::new(data_dir, Limits::from_env(env), idle, now, disk::held())
     }
 

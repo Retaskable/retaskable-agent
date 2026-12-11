@@ -48,9 +48,9 @@ impl Caps {
         let n = |name: &str| env.get(name).and_then(|v| v.trim().parse::<u64>().ok());
         let d = Self::default();
         Self {
-            build_cache: n("AGENT_CI_BUILD_CACHE_GB").map_or(d.build_cache, |g| g * GB),
-            cache_volume: n("AGENT_CI_CACHE_GB").map_or(d.cache_volume, |g| g * GB),
-            logs: n("AGENT_CI_LOG_MB").map_or(d.logs, |m| m << 20),
+            build_cache: n("AGENT_CI_BUILD_CACHE_GB").map_or(d.build_cache, |g| g.saturating_mul(GB)),
+            cache_volume: n("AGENT_CI_CACHE_GB").map_or(d.cache_volume, |g| g.saturating_mul(GB)),
+            logs: n("AGENT_CI_LOG_MB").map_or(d.logs, |m| m.saturating_mul(1 << 20)),
         }
     }
 
