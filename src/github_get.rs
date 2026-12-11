@@ -135,7 +135,7 @@ pub fn get_cached_in(program: &OsStr, dir: &Path, repo: &str, endpoint: &str) ->
     let key = format!("{repo}|{endpoint}");
     let r = shared().get(&key, |_, etag| send_in(program, dir, endpoint, etag))?;
     if !(200..300).contains(&r.status) {
-        let said: String = r.body.chars().take(300).collect();
+        let said: String = crate::text::truncate(&r.body, 300);
         return Err(Status {
             what: format!("{} api {endpoint}", Path::new(program).display()),
             status: r.status,

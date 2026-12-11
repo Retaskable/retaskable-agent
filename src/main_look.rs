@@ -484,7 +484,7 @@ async fn rebase(look: &Look<'_>, repo: &Path, base: &str, sha: &str, spec: &JobS
     let rebase = match outcome {
         Rebased::Done => json!({}),
         Rebased::Conflict(files) => json!({ "conflict": names(files.iter().map(String::as_str)) }),
-        Rebased::Failed(why) => json!({ "error": why.chars().take(500).collect::<String>() }),
+        Rebased::Failed(why) => json!({ "error": crate::text::truncate(&why, 500) }),
     };
     Outcome::done(json!({ "sha": sha, "rebase": rebase }))
 }

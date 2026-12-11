@@ -114,7 +114,7 @@ pub struct A11yResult {
 }
 
 fn cut(s: &str, n: usize) -> String {
-    s.chars().take(n).collect()
+    crate::text::truncate(s, n)
 }
 
 /// The `a11y` job.

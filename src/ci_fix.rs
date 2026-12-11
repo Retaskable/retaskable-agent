@@ -94,7 +94,7 @@ pub fn earlier_text(prior: &[CiPrior]) -> String {
         match &p.ci {
             Some(ci) if !ci.excerpt.trim().is_empty() => out.push_str(&format!(
                 "and then failed because (CI run {}):\n\n```\n{}\n```\n\n",
-                ci.sha.chars().take(8).collect::<String>(),
+                crate::text::truncate(&ci.sha, 8),
                 ci.excerpt.trim().replace("```", "'''")
             )),
             _ => out.push('\n'),
@@ -166,7 +166,7 @@ pub fn session_spec(
 /// `<worktreesDir>/merge-fix-<pr>-<first 8 of the head's sha>`. The TS agent's `mergeDir(cfg, "fix-<id>")` has no sha, so
 /// a press and a pass on two heads of one pull request clear each other's worktree; here each head has its own.
 pub fn fix_dir(worktrees: &Path, pr: u64, sha: &str) -> PathBuf {
-    let short: String = sha.chars().take(8).collect();
+    let short: String = crate::text::truncate(sha, 8);
     worktree_path(worktrees, &format!("fix-{pr}-{short}"))
 }
 
