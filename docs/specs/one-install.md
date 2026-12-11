@@ -55,6 +55,8 @@ One install gives a person the agent (always running, in the menu bar or tray) a
 
 **[Decided]** (the human, 2026-12-10) Signing in is part of the menu and of opening the app. Signed out (this install's own cloud isn't linked) with its window beside it, the tray menu shows **Sign in…** above Open Retaskable, and it opens the window, which shows only the Welcome sign-in. Launched signed out, the window opens once on that sign-in without a click.
 
+**[Decided]** (the human, 2026-12-11, after macOS warned that Intel apps are ending) The Mac app has no Intel-only part. The tray helper in `systray2`'s npm package is Intel-only, so `scripts/mac-tray-helper.sh` builds `systray-portable`'s source (pinned to one commit, its dependency pinned by go.sum) as a universal binary, and `mac-app.sh` puts that in the app. Later: draw the tray from our own Rust code and drop the helper.
+
 ## 4b. Linux and Windows, and signing
 
 **[Proposal]** The same install on the other two systems, built on a machine of that system (`bundle` builds only its own target):

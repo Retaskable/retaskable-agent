@@ -35,6 +35,8 @@ mkdir -p "$dest/Contents/MacOS" "$dest/Contents/Resources"
 cp "$work/bundle/retaskable" "$dest/Contents/MacOS/retaskable"
 cp target/release/retaskable-window target/release/retaskable-chat-agent "$dest/Contents/MacOS/"
 cp "$work/bundle/build.json" "$work/bundle/tray_darwin_release" "$dest/Contents/Resources/"
+# The npm package's helper is Intel-only: replace it with a universal build.
+"$(dirname "$0")/mac-tray-helper.sh" "$dest/Contents/Resources/tray_darwin_release"
 cp -R "$work/bundle/icons" "$dest/Contents/Resources/icons"
 cp -R "$app" "$dest/Contents/Resources/app"
 version="$(python3 -I -c "import json,sys; print(json.load(open(sys.argv[1]))['version'])" "$dest/Contents/Resources/build.json")"
