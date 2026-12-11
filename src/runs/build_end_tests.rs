@@ -217,3 +217,11 @@ fn person_steps_end_failed_with_the_steps_as_the_why_as_the_typescript_agent_doe
         (RunOutcome::NothingLeft, json!({}))
     );
 }
+
+#[test]
+fn what_asked_stays_within_the_stores_4000_units_when_the_questions_hold_emoji() {
+    // Each emoji is two UTF-16 units, so 3000 of them are 6000 units though only 3000 characters.
+    let what = what_asked(&[q(&"😀".repeat(3000))]);
+    assert_eq!(what.chars().count(), 2000);
+    assert_eq!(what.encode_utf16().count(), 4000);
+}
