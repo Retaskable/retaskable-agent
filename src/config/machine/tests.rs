@@ -470,3 +470,84 @@ fn the_release_switch_is_the_environments_over_the_files_and_a_bad_word_falls_th
     assert_eq!(releases_switch(&default, &env("0")), Some(false));
     assert_eq!(releases_switch(&off, &env("sometimes")), Some(false));
 }
+
+#[test]
+fn cursor_model_names_are_letters_digits_and_a_few_marks_never_a_leading_dash() {
+    for ok in ["auto", "gpt-5", "sonnet-4.5", "claude:opus", "org/model_v2", "a-b", "0"] {
+        assert!(valid_cursor_model_name(ok), "{ok} should be valid");
+    }
+    for bad in [
+        "",
+        "-",
+        "--force",
+        "-m",
+        "two words",
+        "a;b",
+        "a$b",
+        "a\nb",
+        "model\u{e9}",
+        "a=b",
+        " gpt",
+    ] {
+        assert!(!valid_cursor_model_name(bad), "{bad:?} should be invalid");
+    }
+}
+
+#[test]
+fn engine_names_parse_trimmed_and_in_any_case_and_an_unknown_one_is_none() {
+    assert_eq!(parse_engine("claude"), Some(Engine::Claude));
+    assert_eq!(parse_engine("  Cursor\n"), Some(Engine::Cursor));
+    assert_eq!(parse_engine("PI"), Some(Engine::Pi));
+    assert_eq!(parse_engine("Codex"), Some(Engine::Codex));
+    assert_eq!(parse_engine("local"), Some(Engine::Local));
+    assert_eq!(parse_engine(""), None);
+    assert_eq!(parse_engine("default"), None);
+    assert_eq!(parse_engine("claude code"), None);
+    // A name that is shown can be typed back.
+    for e in [Engine::Claude, Engine::Cursor, Engine::Pi, Engine::Codex, Engine::Local] {
+        assert_eq!(parse_engine(&e.to_string()), Some(e));
+    }
+}
+
+#[test]
+fn lane_engine_names_parse_trimmed_and_in_any_case_and_pi_or_local_are_not_lane_picks() {
+    assert_eq!(parse_lane_engine(" DEFAULT "), Some(LaneEngine::Default));
+    assert_eq!(parse_lane_engine("Claude"), Some(LaneEngine::Claude));
+    assert_eq!(parse_lane_engine("cursor"), Some(LaneEngine::Cursor));
+    assert_eq!(parse_lane_engine("codex"), Some(LaneEngine::Codex));
+    assert_eq!(parse_lane_engine("pi"), None);
+    assert_eq!(parse_lane_engine("local"), None);
+    assert_eq!(parse_lane_engine(""), None);
+    for l in [
+        LaneEngine::Claude,
+        LaneEngine::Cursor,
+        LaneEngine::Codex,
+        LaneEngine::Default,
+    ] {
+        assert_eq!(parse_lane_engine(&l.to_string()), Some(l));
+    }
+}
+
+#[test]
+fn the_port_range_starts_at_1024() {
+    assert!(!port_in_range(0));
+    assert!(!port_in_range(1023));
+    assert!(port_in_range(1024));
+    assert!(port_in_range(u16::MAX));
+}
+
+#[test]
+fn one_unknown_entry_drops_the_whole_lane_list_in_the_file() {
+    let ok = file_with(r#"{ "engineChoice": { "lanes": ["claude", "Cursor"] } }"#);
+    assert_eq!(
+        ok.machine.engine_choice.lanes,
+        vec![LaneEngine::Claude, LaneEngine::Cursor]
+    );
+    for json in [
+        r#"{ "engineChoice": { "lanes": ["claude", "pi"] } }"#,
+        r#"{ "engineChoice": { "lanes": ["claude", 3] } }"#,
+        r#"{ "engineChoice": { "lanes": "claude" } }"#,
+    ] {
+        assert!(file_with(json).machine.engine_choice.lanes.is_empty(), "{json}");
+    }
+}
