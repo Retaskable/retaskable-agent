@@ -48,8 +48,8 @@ impl Limits {
                 .unwrap_or(default)
         };
         Self {
-            min_free: gb("RETASKABLE_DISK_MIN_FREE_GB", DEFAULT_MIN_FREE_GB) * GB,
-            margin: gb("RETASKABLE_DISK_RESUME_MARGIN_GB", DEFAULT_MARGIN_GB) * GB,
+            min_free: gb("RETASKABLE_DISK_MIN_FREE_GB", DEFAULT_MIN_FREE_GB).saturating_mul(GB),
+            margin: gb("RETASKABLE_DISK_RESUME_MARGIN_GB", DEFAULT_MARGIN_GB).saturating_mul(GB),
         }
     }
 
