@@ -113,7 +113,11 @@ mod tests {
         let exe = dir.path().join("retaskable");
         assert!(!has_window(Some(&exe)));
         assert!(!has_window(None));
-        let name = if cfg!(windows) { "retaskable-window.exe" } else { "retaskable-window" };
+        let name = if cfg!(windows) {
+            "retaskable-window.exe"
+        } else {
+            "retaskable-window"
+        };
         std::fs::write(dir.path().join(name), "").unwrap();
         assert!(has_window(Some(&exe)));
     }

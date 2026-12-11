@@ -414,3 +414,21 @@ fn with_a_window_open_retaskable_and_settings_open_in_it_not_the_browser() {
     assert!(urls[0].starts_with("http://127.0.0.1:4700/settings#"));
     assert!(r.opener.urls.lock().unwrap().is_empty(), "nothing went to the browser");
 }
+
+#[test]
+fn launched_signed_out_the_window_opens_once_on_its_sign_in() {
+    let w = Arc::new(FakeWindow::default());
+    let r = rig_with(true, Some(w.clone()));
+    *r.prod.state.lock().unwrap() = CloudLink::NotLinked;
+    r.agent.refresh();
+    r.agent.refresh();
+    assert_eq!(w.opened.load(Ordering::SeqCst), 1);
+}
+
+#[test]
+fn launched_signed_in_the_window_stays_closed() {
+    let w = Arc::new(FakeWindow::default());
+    let r = rig_with(true, Some(w.clone()));
+    r.agent.refresh();
+    assert_eq!(w.opened.load(Ordering::SeqCst), 0);
+}
