@@ -317,6 +317,35 @@ fn cookies_are_judged_on_every_answer() {
 }
 
 #[test]
+fn cookie_attributes_are_read_case_insensitively_and_prefixes_are_told_apart() {
+    let t = target(false);
+    let mut a = resp(200, &[], "");
+    a.cookies = vec![
+        // Attribute names in any case, with stray spaces around them.
+        "__Secure-a=1;  SECURE ;httponly; SameSite=STRICT".to_string(),
+        // Secure alone is not enough: the name needs a prefix.
+        "plain=1; Secure; HttpOnly; SameSite=Lax".to_string(),
+        // A bare SameSite=None is neither Lax nor Strict.
+        "__Host-b=1; Secure; HttpOnly; SameSite=None".to_string(),
+    ];
+    let s = seen(&t, vec![page("/", a)]);
+    assert_eq!(
+        run("cookie-secure", &s),
+        not_met("Not Secure, or without a __Host- or __Secure- name: plain")
+    );
+    // `__Secure-` satisfies cookie-secure but not the stricter `__Host-` check.
+    assert_eq!(
+        run("cookie-host-prefix", &s),
+        not_met("Not named __Host-: __Secure-a, plain")
+    );
+    assert_eq!(
+        run("cookie-samesite", &s),
+        not_met("No SameSite=Lax or Strict: __Host-b")
+    );
+    assert_eq!(status("cookie-httponly", &s), Status::Met);
+}
+
+#[test]
 fn cors_must_not_echo_the_scan_origin() {
     let t = target(false);
     let mut s = seen(&t, vec![]);
