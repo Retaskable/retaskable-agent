@@ -577,7 +577,7 @@ impl Pass<'_> {
                 tracing::info!(
                     "ci watch: pull request #{} waits for main's CI to go green (red at {})",
                     facts.pr,
-                    main.sha.chars().take(7).collect::<String>()
+                    crate::text::truncate(&main.sha, 7)
                 );
                 None
             }

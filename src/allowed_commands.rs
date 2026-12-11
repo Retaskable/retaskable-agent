@@ -230,7 +230,7 @@ pub fn commands_change_text(changes: &[CommandChange]) -> String {
         })
         .collect::<Vec<_>>()
         .join("; ");
-    text.chars().take(TEXT_LIMIT).collect()
+    crate::text::truncate(&text, TEXT_LIMIT)
 }
 
 /// One command a person approves, for a list: what it is called (`kind`, "typecheck", "traffic"; empty for a field with

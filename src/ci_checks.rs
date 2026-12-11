@@ -207,21 +207,13 @@ fn read_list<T: for<'de> Deserialize<'de>>(
     let (out, err, ok) = gh_out(gh, dir, &["api", &path, "--paginate", "--jq", jq], reg)?;
     if !ok {
         let said = if err.trim().is_empty() { out.trim() } else { err.trim() };
-        let said: String = said.chars().take(500).collect();
-        bail!(
-            "gh api commits/{}/{what} failed: {said}",
-            sha.chars().take(7).collect::<String>()
-        );
+        let said: String = crate::text::truncate(said, 500);
+        bail!("gh api commits/{}/{what} failed: {said}", crate::text::truncate(sha, 7));
     }
     serde_json::Deserializer::from_str(&out)
         .into_iter::<T>()
         .collect::<Result<_, _>>()
-        .with_context(|| {
-            format!(
-                "unreadable {what} of commit {}",
-                sha.chars().take(7).collect::<String>()
-            )
-        })
+        .with_context(|| format!("unreadable {what} of commit {}", crate::text::truncate(sha, 7)))
 }
 
 /// The CI on a commit of `repo`: its latest status per context and its check runs. `Err` is `gh`'s reason when it

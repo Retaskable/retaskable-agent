@@ -107,7 +107,7 @@ pub fn failure_comment(me: &str, sha: &str, log: &str, why: &Failure) -> String 
 
 /// The comment around `excerpt`: the failing step first, a conflict said plainly.
 fn comment_text(me: &str, sha: &str, lead: &str, excerpt: &str, why: &Failure) -> String {
-    let short: String = sha.chars().take(8).collect();
+    let short: String = crate::text::truncate(sha, 8);
     let lines = excerpt.replace("```", "'''");
     let head = if why.reason.is_some() {
         format!("{me} failed on {short}: conflicts with main; merge main into the branch.")
@@ -165,7 +165,7 @@ impl Host {
         description: &str,
         target_url: Option<&str>,
     ) -> Result<()> {
-        let description: String = description.chars().take(DESCRIPTION_MAX).collect();
+        let description: String = crate::text::truncate(description, DESCRIPTION_MAX);
         let (endpoint, state_key, context_key, value) = match self.kind {
             Kind::Github => (
                 format!("repos/{}/statuses/{sha}", self.repo),

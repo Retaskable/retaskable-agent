@@ -86,7 +86,7 @@ impl Setup {
             tool: tool.into(),
             action: "install",
             ok: false,
-            detail: reason.chars().take(300).collect(),
+            detail: crate::text::truncate(reason, 300),
             at: self.now(),
         });
         self.changed();
@@ -101,7 +101,7 @@ impl Setup {
                 tool: tool.into(),
                 action: "install",
                 ok,
-                detail: detail.chars().take(300).collect(),
+                detail: crate::text::truncate(detail, 300),
                 at: self.now(),
             });
         }
