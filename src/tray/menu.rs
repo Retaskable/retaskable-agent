@@ -137,6 +137,15 @@ pub fn tray_menu(input: &TrayInput) -> Menu {
         sep("sep.requests"),
     ];
 
+    // Signed out (this install's own cloud isn't linked): the window opens on its sign-in.
+    let signed_out = input.has_window && own.is_some_and(|c| !is_linked(c));
+    items.push(
+        Item::new("sign_in", "Sign in…")
+            .enabled_if(signed_out)
+            .hidden_if(!signed_out)
+            .does(Action::OpenWindow),
+    );
+
     let mut open_app = Item::new("open_app", "Open Retaskable")
         .enabled_if(own.is_some() || input.has_window)
         .hidden_if(own.is_none() && !input.has_window);

@@ -271,6 +271,7 @@ pub struct TrayAgent {
     quitting: AtomicBool,
     exited: AtomicBool,
     backlog_notified: AtomicBool,
+    prompted: AtomicBool,
     /// Serialises reads and draws, so the last read is the last drawn.
     drawing: Mutex<()>,
 }
@@ -278,6 +279,10 @@ pub struct TrayAgent {
 fn host_of(url: &str) -> String {
     let rest = url.split_once("://").map_or(url, |(_, r)| r);
     rest.split('/').next().unwrap_or(rest).to_string()
+}
+
+fn is_linked_state(l: &LinkState) -> bool {
+    matches!(l, LinkState::Connected | LinkState::Offline)
 }
 
 impl TrayAgent {
@@ -289,6 +294,7 @@ impl TrayAgent {
             quitting: AtomicBool::new(false),
             exited: AtomicBool::new(false),
             backlog_notified: AtomicBool::new(false),
+            prompted: AtomicBool::new(false),
             drawing: Mutex::default(),
         })
     }
@@ -388,6 +394,16 @@ impl TrayAgent {
     pub fn refresh(&self) {
         let _guard = self.drawing.lock().unwrap();
         let (input, frame) = self.read();
+        // Launched signed out: the window opens once on its sign-in.
+        let signed_out =
+            input.has_window && input.is_release && input.clouds.first().is_some_and(|c| !is_linked_state(&c.link));
+        if signed_out
+            && !self.prompted.swap(true, Ordering::SeqCst)
+            && let Some(w) = &self.deps.window
+            && let Err(e) = w.open()
+        {
+            tracing::warn!("tray: couldn't open the sign-in window: {e:#}");
+        }
         if let Err(e) = self.view.draw(&frame) {
             tracing::warn!("tray: couldn't update the menu: {e:#}");
         }

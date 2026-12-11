@@ -317,3 +317,18 @@ fn open_retaskable_opens_the_installs_window_even_when_nobody_is_signed_in() {
         "no window and no cloud: nothing to open"
     );
 }
+
+#[test]
+fn signed_out_with_a_window_the_menu_offers_sign_in() {
+    let mut i = input(vec![cloud("Staging", LinkState::NotLinked)]);
+    i.is_release = true;
+    i.has_window = true;
+    let m = tray_menu(&i);
+    assert!(!get(&m, "sign_in").hidden);
+    assert_eq!(get(&m, "sign_in").action, Some(Action::OpenWindow));
+    i.clouds[0].link = LinkState::Connected;
+    assert!(get(&tray_menu(&i), "sign_in").hidden);
+    i.clouds[0].link = LinkState::NotLinked;
+    i.has_window = false;
+    assert!(get(&tray_menu(&i), "sign_in").hidden);
+}

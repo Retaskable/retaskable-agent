@@ -53,6 +53,8 @@ One install gives a person the agent (always running, in the menu bar or tray) a
 - **[Proposal]** A Mac release build adds itself to the login items on its first run (`~/Library/LaunchAgents/com.retaskable.agent.plist`, `RunAtLogin`), with the menu's **Start at login** tick undoing it; a later untick stays off.
 - **[Proposal]** Until a Developer ID certificate exists the app is signed ad hoc: it runs on the Mac it was built on and is not for other people.
 
+**[Decided]** (the human, 2026-12-10) Signing in is part of the menu and of opening the app. Signed out (this install's own cloud isn't linked) with its window beside it, the tray menu shows **Sign in…** above Open Retaskable, and it opens the window, which shows only the Welcome sign-in. Launched signed out, the window opens once on that sign-in without a click.
+
 ## 4b. Linux and Windows, and signing
 
 **[Proposal]** The same install on the other two systems, built on a machine of that system (`bundle` builds only its own target):
