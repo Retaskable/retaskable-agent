@@ -551,3 +551,93 @@ fn one_unknown_entry_drops_the_whole_lane_list_in_the_file() {
         assert!(file_with(json).machine.engine_choice.lanes.is_empty(), "{json}");
     }
 }
+
+#[test]
+fn poll_interval_and_ci_slots_ranges_have_exact_edges() {
+    assert!(!poll_interval_in_range(1) && poll_interval_in_range(2));
+    assert!(poll_interval_in_range(3600) && !poll_interval_in_range(3601));
+    assert!(ci_slots_in_range(0) && ci_slots_in_range(8) && !ci_slots_in_range(9));
+}
+
+#[test]
+fn poll_interval_env_out_of_range_or_unparseable_falls_to_the_file() {
+    let mut cfg = ConfigFile::default();
+    cfg.machine.poll_interval_sec = 45;
+    for bad in ["1", "3601", "soon", "-5", ""] {
+        let env = Env::from_pairs([("RETASKABLE_POLL_SEC", bad)]);
+        assert_eq!(poll_interval_sec(&cfg, &env), 45, "{bad:?}");
+    }
+    let env = Env::from_pairs([("RETASKABLE_POLL_SEC", "120")]);
+    assert_eq!(poll_interval_sec(&cfg, &env), 120);
+}
+
+#[test]
+fn ci_slots_env_wins_and_a_file_value_out_of_range_is_the_default() {
+    let mut cfg = ConfigFile::default();
+    cfg.machine.ci_slots = 99;
+    assert_eq!(ci_slots(&cfg, &Env::empty()), 1);
+    let zero = Env::from_pairs([("RETASKABLE_CI_SLOTS", "0")]);
+    assert_eq!(ci_slots(&cfg, &zero), 0);
+    let big = Env::from_pairs([("RETASKABLE_CI_SLOTS", "9")]);
+    assert_eq!(ci_slots(&cfg, &big), 1);
+    cfg.machine.ci_slots = 4;
+    assert_eq!(ci_slots(&cfg, &big), 4);
+}
+
+#[test]
+fn model_names_allow_only_the_documented_characters_and_length() {
+    assert!(valid_model_name("llama3.1:8b-instruct_q4/x"));
+    assert!(!valid_model_name(""));
+    assert!(!valid_model_name("has space"));
+    assert!(!valid_model_name("semi;colon"));
+    assert!(valid_model_name(&"a".repeat(100)));
+    assert!(!valid_model_name(&"a".repeat(101)));
+}
+
+#[test]
+fn local_urls_must_be_http_with_a_host_and_no_userinfo() {
+    assert!(valid_local_url("http://localhost:11434"));
+    assert!(valid_local_url("https://example.com/v1"));
+    assert!(valid_local_url("http://host/path@with-at"));
+    assert!(!valid_local_url("ftp://localhost"));
+    assert!(!valid_local_url("localhost:11434"));
+    assert!(!valid_local_url("http://"));
+    assert!(!valid_local_url("http:///path"));
+    assert!(!valid_local_url("http://user:pw@host/"));
+}
+
+#[test]
+fn local_model_env_turns_it_on_or_off_and_ignores_invalid_values() {
+    let mut cfg = ConfigFile::default();
+    cfg.machine.local.enabled = true;
+    cfg.machine.local.model = "file-model".into();
+    let on = Env::from_pairs([("RETASKABLE_LOCAL_MODEL", "qwen:7b")]);
+    let r = local_model(&cfg, &on);
+    assert!(r.enabled);
+    assert_eq!(r.model, "qwen:7b");
+    for off in ["off", "FALSE", "0", "No"] {
+        let env = Env::from_pairs([("RETASKABLE_LOCAL_MODEL", off)]);
+        let r = local_model(&cfg, &env);
+        assert!(!r.enabled, "{off}");
+        assert_eq!(r.model, "file-model");
+    }
+    let bad = Env::from_pairs([
+        ("RETASKABLE_LOCAL_MODEL", "bad name"),
+        ("RETASKABLE_LOCAL_URL", "http://u:p@h"),
+    ]);
+    assert_eq!(local_model(&cfg, &bad), cfg.machine.local);
+    let url = Env::from_pairs([("RETASKABLE_LOCAL_URL", "http://127.0.0.1:9999")]);
+    assert_eq!(local_model(&cfg, &url).base_url, "http://127.0.0.1:9999");
+}
+
+#[test]
+fn collapsing_the_older_engine_choice_prefers_implementer_then_default_then_first_lane() {
+    let mut old = EngineChoiceConfig::default();
+    assert_eq!(collapse_engine_choice(&old), None);
+    old.lanes = vec![LaneEngine::Default, LaneEngine::Codex, LaneEngine::Cursor];
+    assert_eq!(collapse_engine_choice(&old), Some(Engine::Codex));
+    old.default = Some(Engine::Claude);
+    assert_eq!(collapse_engine_choice(&old), Some(Engine::Claude));
+    old.roles.implementer = Some(Engine::Cursor);
+    assert_eq!(collapse_engine_choice(&old), Some(Engine::Cursor));
+}
