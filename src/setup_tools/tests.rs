@@ -357,6 +357,44 @@ fn the_code_prompt_is_recognised() {
     assert!(!sign_in::asks_for_code_for_test("Opening browser to sign in"));
 }
 
+#[test]
+fn a_claude_link_is_judged_by_its_real_host() {
+    // A port, a subdomain and ANSI colouring around the link are all fine.
+    assert_eq!(
+        claude_link("go to \x1b[4mhttps://claude.com:443/login#x\x1b[0m now").as_deref(),
+        Some("https://claude.com:443/login#x")
+    );
+    assert_eq!(
+        claude_link("https://console.anthropic.com").as_deref(),
+        Some("https://console.anthropic.com")
+    );
+    // Text before the `@` is user info, so this host is evil.example; a look-alike suffix is no match either.
+    assert_eq!(claude_link("https://claude.ai@evil.example/x"), None);
+    assert_eq!(claude_link("https://notclaude.ai/x"), None);
+    assert_eq!(claude_link("https://evil.example/?next=anthropic.com"), None);
+    // Plain http is never offered.
+    assert_eq!(claude_link("http://claude.ai/x"), None);
+    assert_eq!(claude_link(""), None);
+}
+
+#[test]
+fn the_one_time_code_must_be_four_and_four_capitals_or_digits() {
+    assert_eq!(device_code("one-time code: abcd-1234"), None, "lowercase");
+    assert_eq!(device_code("one-time code: ABC-12345"), None, "wrong split");
+    assert_eq!(device_code("one-time code: ABCD1234"), None, "no dash");
+    assert_eq!(device_code("one-time code:"), None, "nothing after it");
+}
+
+#[test]
+fn the_code_prompt_is_recognised_in_its_wordings_only() {
+    assert!(sign_in::asks_for_code_for_test("Paste your code here"));
+    assert!(sign_in::asks_for_code_for_test("PASTE THE AUTH CODE"));
+    assert!(sign_in::asks_for_code_for_test("\x1b[1mPaste code\x1b[0m"));
+    assert!(!sign_in::asks_for_code_for_test("Paste the whole long thing"));
+    assert!(!sign_in::asks_for_code_for_test("copy the code"));
+    assert!(!sign_in::asks_for_code_for_test(""));
+}
+
 #[cfg(unix)]
 #[test]
 fn a_sign_in_that_runs_shows_its_code_and_ends_with_how_it_went() {
