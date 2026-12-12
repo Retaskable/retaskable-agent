@@ -167,3 +167,8 @@ The owner saved `GH_TOKEN` on the page and no `config.json` or `secrets.key` app
 - On a fresh machine with Docker Desktop: `docker compose -f docker/compose.yaml up -d`, open `http://127.0.0.1:4710`, and the wizard is the page. Following it to the end links the computer and the runner, saves the GitHub and Claude tokens, links a project and leaves a checklist all green, with no variable set and no terminal beyond the one command (and `claude setup-token`, wherever Claude Code is).
 - Removing the `retaskable-data` volume and restarting shows the wizard again, with each step `needs`.
 - A save the page cannot make says why, in the wizard, in words.
+
+### 3.10 Smaller kindnesses (2026-12-12)
+
+- **One project is ticked for you.** When retaskable.com lists exactly one project this computer could take, step 4 ticks it to begin with (once; unticking it sticks). Link is still the person's press: nothing is cloned until then.
+- **Failures read in plain words.** The page's failure lines for a store error say what happened and what to do ("Can't reach the shared backlog right now...", "Open Setup and link this computer again", "Another computer took over that work...") through `BacklogError::plain`; the event log keeps the exact error.
