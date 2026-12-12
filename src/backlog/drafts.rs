@@ -294,10 +294,10 @@ impl FixItem {
         };
         Self {
             id: id.into(),
-            title: crate::text::truncate(&title, 300),
+            title: crate::text::truncate_utf16(&title, 300),
             kind: "fix",
             spec_refs: Vec::new(),
-            remaining: crate::text::truncate(remaining.trim(), 4000),
+            remaining: crate::text::truncate_utf16(remaining.trim(), 4000),
             requested_by: None,
         }
     }

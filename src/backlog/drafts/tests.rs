@@ -198,3 +198,12 @@ async fn draft_claim_next_reads_a_pass_over_as_no_draft() {
         .unwrap();
     assert!(claim.is_none());
 }
+
+#[test]
+fn a_fix_stays_within_the_stores_limits_counted_in_utf16_units_when_it_holds_emoji() {
+    // Each emoji is two UTF-16 units: cut by chars, 300 of them would be 600 units and the store would refuse the fix.
+    let fix = FixItem::new("x", &"😀".repeat(400), &"😀".repeat(3000));
+    // "Fix: " takes 5 units, so 147 emoji fit.
+    assert_eq!(fix.title.encode_utf16().count(), 299);
+    assert_eq!(fix.remaining.encode_utf16().count(), 4000);
+}
