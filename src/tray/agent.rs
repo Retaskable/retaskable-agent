@@ -362,6 +362,17 @@ impl TrayAgent {
                 .as_ref()
                 .and_then(|s| s.signing_in())
                 .map(str::to_string),
+            attention: {
+                let live = self.deps.view.live.snapshot();
+                let cutoff = crate::text::iso8601_ago(super::state::ATTENTION_AFTER);
+                super::state::attention(
+                    live.projects
+                        .values()
+                        .filter_map(|p| p.store_error.as_ref())
+                        .map(|f| (f.since.as_str(), f.message.as_str())),
+                    &cutoff,
+                )
+            },
         }
     }
 

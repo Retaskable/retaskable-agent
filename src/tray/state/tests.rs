@@ -26,6 +26,7 @@ pub(crate) fn input(clouds: Vec<CloudInput>) -> TrayInput {
         machine: "jcnash-pc4".into(),
         tags: vec![],
         signing_in: None,
+        attention: None,
     }
 }
 
@@ -206,4 +207,39 @@ fn a_sign_in_says_so_after_quitting_and_restarting_and_before_the_rest() {
     assert_eq!(status_line(&i), "Retaskable · restarting for new code");
     i.exit = Exit::QuittingWhenIdle;
     assert_eq!(status_line(&i), "Retaskable · quitting when idle (2 sessions)");
+}
+
+#[test]
+fn a_store_that_has_failed_for_five_minutes_needs_attention_and_a_blip_does_not() {
+    let cutoff = "2026-12-12T10:00:00Z";
+    assert_eq!(attention([("2026-12-12T10:00:01Z", "late")], cutoff), None);
+    assert_eq!(attention([], cutoff), None);
+    // The oldest streak is the one named, and a long message is cut to a menu line.
+    let long = "x".repeat(200);
+    let said = attention(
+        [
+            ("2026-12-12T09:30:00Z", "older"),
+            ("2026-12-12T09:00:00Z", long.as_str()),
+        ],
+        cutoff,
+    )
+    .unwrap();
+    assert!(said.chars().count() <= 60 && said.starts_with("xxx"));
+    assert_eq!(
+        attention([("2026-12-12T09:30:00Z", "older")], cutoff).as_deref(),
+        Some("older")
+    );
+}
+
+#[test]
+fn attention_turns_the_icon_offline_and_shows_in_the_tooltip_and_status_line() {
+    let mut i = input(vec![cloud("Production", LinkState::Connected)]);
+    assert_eq!(icon_state(&i), IconState::Connected);
+    i.attention = Some("Can't reach the shared backlog right now".into());
+    assert_eq!(icon_state(&i), IconState::Offline);
+    assert!(tooltip(&i).ends_with("Needs attention"));
+    assert_eq!(
+        status_line(&i),
+        "Retaskable · needs attention: Can't reach the shared backlog right now"
+    );
 }

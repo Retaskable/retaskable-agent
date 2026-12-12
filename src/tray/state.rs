@@ -87,7 +87,27 @@ pub struct TrayInput {
     pub tags: Vec<String>,
     /// A sign-in from Getting started is running, by the tool's name ("GitHub", "Claude"): the status line says so.
     pub signing_in: Option<String>,
+    /// Something has been failing for a while (the shared backlog unreachable for [`ATTENTION_AFTER`]): what, in a
+    /// few words. The icon reads Offline, the tooltip and the status line say it.
+    pub attention: Option<String>,
 }
+
+/// How long the shared backlog has to keep failing before the tray says so: a blip isn't news.
+pub const ATTENTION_AFTER: Duration = Duration::from_secs(5 * 60);
+
+/// What the tray says needs attention: the oldest failing streak of `failures` (each project's `since`, ISO 8601, and
+/// its plain-words message) that began before `cutoff` (the same format, `ATTENTION_AFTER` ago). ISO 8601 in UTC
+/// sorts as time does.
+pub fn attention<'a>(failures: impl IntoIterator<Item = (&'a str, &'a str)>, cutoff: &str) -> Option<String> {
+    failures
+        .into_iter()
+        .filter(|(since, _)| *since <= cutoff)
+        .min_by_key(|(since, _)| *since)
+        .map(|(_, message)| clip(message, ATTENTION_MAX))
+}
+
+/// A cut message still reads as a sentence in a menu line.
+const ATTENTION_MAX: usize = 60;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum IconState {
@@ -101,7 +121,7 @@ pub enum IconState {
 /// Not linked only when none of them is.
 pub fn icon_state(input: &TrayInput) -> IconState {
     let any = |f: fn(&LinkState) -> bool| input.clouds.iter().any(|c| f(&c.link));
-    if any(|l| matches!(l, LinkState::Offline | LinkState::UnlinkedOnTheWebsite)) {
+    if input.attention.is_some() || any(|l| matches!(l, LinkState::Offline | LinkState::UnlinkedOnTheWebsite)) {
         IconState::Offline
     } else if any(|l| matches!(l, LinkState::Waiting { .. })) {
         IconState::Waiting
@@ -147,6 +167,9 @@ pub fn tooltip(input: &TrayInput) -> String {
     if input.backlog.is_some() {
         parts.push("1 waiting for you".into());
     }
+    if input.attention.is_some() {
+        parts.push("Needs attention".into());
+    }
     parts.join(" · ")
 }
 
@@ -166,6 +189,8 @@ pub fn status_line(input: &TrayInput) -> String {
         "restarting for new code".into()
     } else if let Some(tool) = &input.signing_in {
         format!("signing in to {tool}")
+    } else if let Some(why) = &input.attention {
+        format!("needs attention: {why}")
     } else if !input.has_project {
         "no project set up yet".into()
     } else if s > 0 {

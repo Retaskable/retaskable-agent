@@ -222,3 +222,22 @@ fn inside_an_app_the_build_json_is_read_from_resources() {
         "beside a plain executable it is not looked for in Resources"
     );
 }
+
+#[test]
+fn a_line_repeated_past_five_times_is_counted_and_the_next_line_says_how_many() {
+    let dir = tempfile::tempdir().unwrap();
+    let log = RotatingLog::open(dir.path()).unwrap();
+    for n in 0..20 {
+        // Only the timestamp differs, so these are the same line.
+        log.make_writer()
+            .write_all(format!("2026-12-12T10:00:{n:02}Z WARN a draft's report didn't reach the store\n").as_bytes())
+            .unwrap();
+    }
+    log.make_writer()
+        .write_all(b"2026-12-12T10:01:00Z INFO something else\n")
+        .unwrap();
+    let text = std::fs::read_to_string(dir.path().join("retaskable.log")).unwrap();
+    assert_eq!(text.matches("didn't reach the store").count(), 5);
+    assert!(text.contains("(the line above was logged 15 more times and left out)\n"));
+    assert!(text.ends_with("INFO something else\n"));
+}
