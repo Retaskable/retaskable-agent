@@ -10,7 +10,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::backlog::{Item, ItemStatus};
 use crate::spec_items::{is_item_id, milestone_of};
-use crate::text::{squish, truncate};
+use crate::text::{squish, truncate_utf16 as truncate};
 
 static SECTION: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)\s+sections?\b.*$").expect("a valid regex"));
 

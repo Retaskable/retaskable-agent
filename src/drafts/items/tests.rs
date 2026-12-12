@@ -123,3 +123,18 @@ fn the_open_items_list_leaves_out_built_and_skipped_ones() {
     );
     assert_eq!(open_items_text(&[item("built", ItemStatus::OnMain, &[])]), "");
 }
+
+#[test]
+fn a_title_milestone_and_why_are_cut_in_utf16_units_as_the_store_counts_them() {
+    let items = checked_items(
+        &raw(
+            json!([{ "id": "emoji", "title": "😀".repeat(200), "milestone": "😀".repeat(80), "checkingWhy": "😀".repeat(150) }]),
+        ),
+        None,
+        false,
+    );
+    let units = |s: &str| s.encode_utf16().count();
+    assert_eq!(units(&items[0].title), 300);
+    assert_eq!(units(items[0].milestone.as_deref().unwrap()), 100);
+    assert_eq!(units(items[0].checking_why.as_deref().unwrap()), 200);
+}
