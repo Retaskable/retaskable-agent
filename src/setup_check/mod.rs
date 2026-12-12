@@ -147,7 +147,7 @@ struct RunOutput {
 
 /// `firstLine` in `shared/text.ts` / `agent/src/engines/probe.ts`, cut to 200 chars.
 fn first_line(s: &str) -> String {
-    let line = s.lines().map(str::trim).find(|l| !l.is_empty()).unwrap_or("");
+    let line = crate::text::first_line(s).unwrap_or("");
     crate::text::truncate(line, 200)
 }
 
