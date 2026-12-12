@@ -578,6 +578,30 @@ mod tests {
     }
 
     #[test]
+    fn clean_scrubs_inside_arrays_caps_them_at_50_and_nulls_what_nests_past_depth_3() {
+        // Secrets inside arrays and nested objects are scrubbed, and dropped fields go at any level.
+        let cleaned = clean(
+            &json!({ "list": ["ok", "password=hunter22"], "a": { "b": [{ "prompt": "p", "n": 1 }] } }),
+            0,
+        );
+        assert_eq!(
+            cleaned,
+            json!({ "list": ["ok", "password=[redacted]"], "a": { "b": [{ "n": 1 }] } })
+        );
+        // An array keeps its first 50 entries.
+        let many: Vec<Value> = (0..80).map(Value::from).collect();
+        let kept = clean(&Value::Array(many), 0);
+        let kept = kept.as_array().unwrap();
+        assert_eq!(kept.len(), 50);
+        assert_eq!(kept[49], json!(49));
+        // An object four levels down (depth 4) becomes null; scalars there are kept.
+        let deep = clean(&json!({ "a": { "b": { "c": { "d": 1 } } } }), 0);
+        assert_eq!(deep, json!({ "a": { "b": { "c": { "d": 1 } } } }));
+        let deeper = clean(&json!({ "a": { "b": { "c": { "d": { "e": 1 } } } } }), 0);
+        assert_eq!(deeper, json!({ "a": { "b": { "c": { "d": null } } } }));
+    }
+
+    #[test]
     fn files_past_14_days_are_pruned_when_the_log_opens_and_only_day_files_are_touched() {
         let dir = tmp();
         let t0 = t0();
