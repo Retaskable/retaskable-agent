@@ -4,7 +4,7 @@ use serde_json::{Value, json};
 
 use super::answer::Exchange;
 use super::board::Finished;
-use crate::text::truncate;
+use crate::text::truncate_utf16;
 
 /// The hub cuts a question to this many characters and an answer to [`ANSWER_MAX`] (shared/storeAsks.ts `ASK`).
 pub const QUESTION_MAX: usize = 8000;
@@ -34,7 +34,7 @@ pub struct Ask {
 pub fn chat_report(ask: &Ask, finished: Option<&Finished>) -> Value {
     let mut out = json!({
         "id": ask.id,
-        "question": truncate(&ask.question, QUESTION_MAX),
+        "question": truncate_utf16(&ask.question, QUESTION_MAX),
         "state": match finished {
             None => "thinking",
             Some(f) if f.done => "done",
@@ -45,16 +45,16 @@ pub fn chat_report(ask: &Ask, finished: Option<&Finished>) -> Value {
     });
     let o = out.as_object_mut().expect("an object");
     if let Some(f) = finished {
-        o.insert("answer".into(), json!(truncate(&f.answer, ANSWER_MAX)));
+        o.insert("answer".into(), json!(truncate_utf16(&f.answer, ANSWER_MAX)));
         if let Some(idea) = &f.idea_id {
             o.insert("ideaId".into(), json!(idea));
         }
     }
     if let Some(by) = &ask.by {
-        o.insert("by".into(), json!(truncate(by, 100)));
+        o.insert("by".into(), json!(truncate_utf16(by, 100)));
     }
     if let Some(r) = &ask.reply_to {
-        o.insert("replyTo".into(), json!(truncate(r, 100)));
+        o.insert("replyTo".into(), json!(truncate_utf16(r, 100)));
     }
     if let Some(about) = &ask.about {
         o.insert("about".into(), about.clone());
@@ -115,5 +115,19 @@ mod tests {
             (failed["state"].clone(), failed["answer"].clone()),
             (json!("failed"), json!("no"))
         );
+    }
+
+    #[test]
+    fn text_is_cut_in_utf16_units_as_the_hub_counts_it() {
+        let mut a = ask();
+        a.question = "😀".repeat(9000);
+        let q = chat_report(&a, None)["ask"]["question"].as_str().unwrap().to_string();
+        assert_eq!(q.encode_utf16().count(), QUESTION_MAX);
+        let done = Finished::done("😀".repeat(30_000));
+        let ans = chat_report(&a, Some(&done))["ask"]["answer"]
+            .as_str()
+            .unwrap()
+            .to_string();
+        assert_eq!(ans.encode_utf16().count(), ANSWER_MAX);
     }
 }
