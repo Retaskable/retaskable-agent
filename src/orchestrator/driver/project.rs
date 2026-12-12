@@ -293,6 +293,8 @@ pub struct ProjectLoop {
     pub(super) build_play: super::build_play::BuildPlay,
     /// The spec draft running now, if any (`drafts.rs`): its ids only, in memory.
     pub(super) draft: Option<super::drafts::RunningDraft>,
+    /// Waits out a draft the store keeps refusing (draft_backoff.rs).
+    pub(super) draft_backoff: super::draft_backoff::DraftBackoff,
     /// Store failures of the draft and ask tasks, written to the event log by [`Self::drain_failures`].
     pub(super) failures: crate::backlog::failures::Failures,
     /// Approve and Merge presses being carried out, and the items of drafts merged since the store last took headers.
@@ -449,6 +451,7 @@ impl ProjectLoop {
             restarting: BTreeMap::new(),
             build_play: Default::default(),
             draft: None,
+            draft_backoff: Default::default(),
             failures: Default::default(),
             landing: super::land::Landing::with_revisions(revisions),
             triaging: Default::default(),
