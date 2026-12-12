@@ -126,6 +126,7 @@
   }
 
   // ---- Step 3: Claude ----
+  var claudeLoginUrl = "";
   function claudeBody(s) {
     var box = h("div", "wz-body"), kind = "token";
     var pick = h("select"), t = document.createElement("option"), k = document.createElement("option");
@@ -134,7 +135,22 @@
     pick.append(t, k);
     pick.setAttribute("aria-label", "What you are pasting");
     pick.addEventListener("change", function () { kind = pick.value; });
-    box.append(h("p", "hint", "On any computer with Claude Code, run `claude setup-token` in a terminal, sign in, and paste the token it prints (it starts sk-ant-oat). It lasts a year and is kept encrypted here."));
+    box.append(h("p", "hint", "Press the button and finish signing in in the browser; this page notices by itself."));
+    box.append(h("div", "wz-row",
+      button("Sign in with Claude", "primary", function () {
+        run("claude:login", function () {
+          return post("/api/wizard/claude/login").then(function (r) {
+            claudeLoginUrl = r.url || "";
+            setNote("claude", r.started ? (r.url ? "Waiting for you to finish in the browser." : "A browser window should open; finish signing in there.") : r.why, !r.started);
+          });
+        });
+      }, !view.canAct || busy === "claude:login")));
+    if (claudeLoginUrl) {
+      var link = h("a", "hint", "No window opened? Go to " + claudeLoginUrl);
+      link.href = claudeLoginUrl; link.target = "_blank"; link.rel = "noopener";
+      box.append(link);
+    }
+    box.append(h("p", "hint", "Or, on any computer with Claude Code, run `claude setup-token` in a terminal and paste the token it prints (it starts sk-ant-oat). It lasts a year and is kept encrypted here."));
     box.append(tokenForm("claude", "Paste the token or key", function (value) {
       return post("/api/wizard/claude", { token: value, kind: kind }).then(function (r) { setNote("claude", r.step && r.step.state === "done" ? "Saved and signed in." : "Saved, but Claude Code didn't accept it: see above."); });
     }, pick));

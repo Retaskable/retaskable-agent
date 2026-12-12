@@ -20,10 +20,11 @@ use std::path::{Path, PathBuf};
 /// `/claude` save a token (a secret, as `POST /api/settings` does, then check it), `POST /api/wizard/ci` is the CI
 /// `GET /api/wizard/projects` only reads the person's retaskable.com projects through the agent's cloud link, and `POST /api/wizard/projects` is Add project (a setting change) naming the organisation.
 /// runner's slots (a setting, as the programs panel's save is), and `POST /api/wizard/claude/test` runs the one fixed,
-/// argument-less probe (a tiny `claude -p` call, like the setup checks' own probes): nothing in a request says what runs.
+/// argument-less probe (a tiny `claude -p` call, like the setup checks' own probes): nothing in a request says what runs. `POST
+/// /api/wizard/claude/login` is the same kind of fixed call (`claude auth login`, which opens the person's browser to sign in): no body, no argument.
 /// `POST /api/wizard/approve` `{ id, version }` is a settings save of this computer's own: the person at it allows the project's
 /// waiting command version here (`CommandGates::approve`). It is not a command from retaskable.com and it runs nothing.
-const ALLOWED: [&str; 29] = [
+const ALLOWED: [&str; 30] = [
     "GET /api/health",
     "GET /settings",
     "POST /api/settings/session",
@@ -51,6 +52,7 @@ const ALLOWED: [&str; 29] = [
     "POST /api/wizard/projects",
     "POST /api/wizard/github",
     "POST /api/wizard/claude",
+    "POST /api/wizard/claude/login",
     "POST /api/wizard/claude/test",
     "POST /api/wizard/ci",
     "POST /api/wizard/approve",

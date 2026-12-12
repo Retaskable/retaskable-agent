@@ -169,6 +169,22 @@ pub(in crate::settings_server) async fn post_claude_test(
     }
 }
 
+/// Starts Claude Code's own browser sign-in (`claude auth login`, a fixed command with nothing from the page in it). The
+/// page polls the step, which turns done once the person finishes; `url` is where to go on a computer with no browser.
+pub(in crate::settings_server) async fn post_claude_login(
+    State(settings): State<Arc<SettingsServer>>,
+    ConnectInfo(peer): ConnectInfo<SocketAddr>,
+    headers: HeaderMap,
+) -> Response {
+    if let Err(r) = may_change(&settings, &peer, &headers) {
+        return *r;
+    }
+    match settings.probes().claude_login().await {
+        Ok(url) => Json(json!({ "started": true, "url": url })).into_response(),
+        Err(why) => Json(json!({ "started": false, "why": why })).into_response(),
+    }
+}
+
 #[derive(Deserialize)]
 pub(in crate::settings_server) struct CiBody {
     off: bool,
