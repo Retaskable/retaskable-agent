@@ -832,3 +832,31 @@ fn only_a_coded_answer_below_500_is_a_refusal_the_call_is_dropped_for() {
     );
     assert!(!BacklogError::Unreachable("down".into()).is_refusal());
 }
+
+#[test]
+fn a_failure_reads_in_plain_words_on_the_page_and_exactly_in_the_log() {
+    let stale = BacklogError::BadAnswer {
+        status: 409,
+        code: Some("stale_lease".into()),
+        message: "draft-1 isn't held with that token".into(),
+    };
+    assert!(stale.plain().starts_with("Another computer took over"));
+    assert!(stale.to_string().contains("isn't held with that token"));
+    assert!(
+        BacklogError::Unreachable("timeout".into())
+            .plain()
+            .starts_with("Can't reach the shared backlog")
+    );
+    let refused = BacklogError::BadAnswer {
+        status: 401,
+        code: None,
+        message: "no".into(),
+    };
+    assert!(refused.plain().contains("link this computer again"));
+    let odd = BacklogError::BadAnswer {
+        status: 400,
+        code: Some("bad_request".into()),
+        message: "words".into(),
+    };
+    assert_eq!(odd.plain(), odd.to_string());
+}

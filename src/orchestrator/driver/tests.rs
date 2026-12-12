@@ -305,7 +305,7 @@ async fn the_live_state_follows_each_pass() {
     rig.pause("p0", true);
     rig.machine.pass().await;
     let failed = proj(&rig);
-    assert!(failed.store_error.unwrap().message.contains("no link"));
+    assert!(failed.store_error.unwrap().message.contains("link this computer again"));
     assert_eq!(
         failed.last_tick, live.last_tick,
         "a failed pass leaves the last tick as it was"

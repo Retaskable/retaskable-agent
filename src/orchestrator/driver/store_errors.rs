@@ -36,7 +36,7 @@ impl ProjectLoop {
 
     pub(super) fn store_error(&mut self, op: &str, e: &BacklogError) {
         tracing::warn!("{}: {op} failed: {e}", self.id);
-        self.live.failed(&self.id, now_iso8601(), e.to_string());
+        self.live.failed(&self.id, now_iso8601(), e.plain());
         self.events.add_in(
             &self.id,
             Event::StoreError(event::StoreError {

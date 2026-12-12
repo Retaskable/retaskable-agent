@@ -194,6 +194,13 @@
   function cloudList(box, d) {
     if (d.error) box.append(say(d.error, "bad"));
     if (!d.error && !d.groups.length) box.append(h("p", "hint", "retaskable.com lists no projects for you yet. Add a repo below."));
+    // The one project this computer could take, ticked to begin with: Link is still the person's press.
+    if (!mine.defaulted) {
+      var open = [];
+      d.groups.forEach(function (g) { g.projects.forEach(function (p) { if (p.linkable && !p.onThisComputer) open.push(g.slug + ":" + p.repo); }); });
+      if (open.length === 1) mine.picked[open[0]] = true;
+      mine.defaulted = true;
+    }
     d.groups.forEach(function (g) {
       box.append(h("p", "", h("strong", "", g.name)));
       var ul = h("ul", "wz-list");
