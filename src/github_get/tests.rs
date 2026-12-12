@@ -89,11 +89,7 @@ fn a_host_get_sends_the_etag_back_and_a_304_is_the_cached_body() {
 
 fn leaked(limit: u64, remaining: u64) -> &'static Budget {
     let b: &'static Budget = Box::leak(Box::default());
-    let reset = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .unwrap()
-        .as_secs()
-        + 3600;
+    let reset = crate::telemetry::now_secs_u64() + 3600;
     b.record(limit, remaining, reset);
     b
 }

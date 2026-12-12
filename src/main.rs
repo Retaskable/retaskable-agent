@@ -667,7 +667,7 @@ async fn serve(args: ServeArgs<'_>, env: &Env) -> Result<()> {
         default_port,
         network_enabled,
         env.clone(),
-        || telemetry::now_secs() as u64,
+        telemetry::now_secs_u64,
         {
             let exit = exit.clone();
             move |code| exit(code)

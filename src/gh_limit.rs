@@ -33,7 +33,7 @@ pub fn reset_in(said: &str, now: u64) -> Option<u64> {
 
 /// Unix seconds now.
 pub fn now() -> u64 {
-    crate::telemetry::now_secs().max(0) as u64
+    crate::telemetry::now_secs_u64()
 }
 
 /// `gh api rate_limit`'s core reset time, which costs no quota. `None` when it can't be asked or answers nothing.

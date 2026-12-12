@@ -346,6 +346,16 @@ pub fn now_secs() -> i64 {
     now_ms() / 1000
 }
 
+/// Now, in unsigned epoch milliseconds, for the places that keep times as `u64`.
+pub fn now_ms_u64() -> u64 {
+    now_ms().max(0) as u64
+}
+
+/// Now, in unsigned epoch seconds, for the places that keep times as `u64`.
+pub fn now_secs_u64() -> u64 {
+    now_secs().max(0) as u64
+}
+
 pub(crate) fn parse_iso_ms(s: &str) -> Option<i64> {
     // Accept `YYYY-MM-DDTHH:MM:SS.sssZ` (and without fractional seconds).
     let s = s.strip_suffix('Z').unwrap_or(s);

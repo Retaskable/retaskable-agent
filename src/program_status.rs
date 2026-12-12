@@ -112,7 +112,7 @@ pub fn env_set(env: &Env, names: &[&str]) -> Vec<String> {
 }
 
 pub fn now_ms() -> u64 {
-    crate::telemetry::now_ms().max(0) as u64
+    crate::telemetry::now_ms_u64()
 }
 
 /// Writes one program's file.
