@@ -56,7 +56,7 @@ impl Client {
             "id": owed.item,
             "remaining": owed.remaining,
             "draftId": draft_id,
-            "title": crate::text::truncate(owed.title.trim(), 300),
+            "title": crate::text::truncate_utf16(owed.title.trim(), 300),
         });
         if let Some(by) = &owed.by {
             args["by"] = json!(by);
@@ -82,7 +82,7 @@ impl Client {
         notes: &str,
         by: Option<&str>,
     ) -> Result<bool, BacklogError> {
-        let mut args = json!({ "id": id, "notes": crate::text::truncate(notes.trim(), 4000) });
+        let mut args = json!({ "id": id, "notes": crate::text::truncate_utf16(notes.trim(), 4000) });
         if let Some(by) = by {
             args["by"] = json!(by);
         }
