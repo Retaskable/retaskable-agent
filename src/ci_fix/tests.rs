@@ -156,3 +156,56 @@ fn the_summary_is_the_sessions_own_report_else_its_error() {
     assert_eq!(summary_of(&broke).as_deref(), Some("ran out of turns"));
     assert_eq!(summary_of(&SessionResult::default()), None);
 }
+
+#[test]
+fn earlier_text_is_empty_with_no_attempts() {
+    assert_eq!(earlier_text(&[]), "");
+}
+
+#[test]
+fn earlier_text_keeps_only_the_first_prior_max_attempts() {
+    let many: Vec<CiPrior> = (0..PRIOR_MAX + 2)
+        .map(|i| CiPrior {
+            kind: "fix".into(),
+            summary: format!("try {i}"),
+            ..Default::default()
+        })
+        .collect();
+    let t = earlier_text(&many);
+    assert!(t.contains(&format!(
+        "Attempt {PRIOR_MAX} (a fix, not pushed) did: try {}",
+        PRIOR_MAX - 1
+    )));
+    assert!(!t.contains(&format!("Attempt {} ", PRIOR_MAX + 1)), "{t}");
+    assert!(t.ends_with("do not repeat what they did.\n"));
+}
+
+#[test]
+fn earlier_text_defuses_code_fences_and_skips_a_blank_excerpt() {
+    let t = earlier_text(&[
+        CiPrior {
+            kind: "fix".into(),
+            pushed: true,
+            summary: "  padded  ".into(),
+            ci: Some(crate::backlog::ci_result::CiPriorRun {
+                sha: "abcdef0123456".into(),
+                excerpt: "  before ``` after  ".into(),
+            }),
+            ..Default::default()
+        },
+        CiPrior {
+            kind: "fix".into(),
+            summary: "blank".into(),
+            ci: Some(crate::backlog::ci_result::CiPriorRun {
+                sha: "ffffffff".into(),
+                excerpt: "   ".into(),
+            }),
+            ..Default::default()
+        },
+    ]);
+    assert!(t.contains("did: padded\n"), "{t}");
+    assert!(t.contains("(CI run abcdef01):\n\n```\nbefore ''' after\n```"), "{t}");
+    // The fence in the excerpt can't close the prompt's own: three fences are the prompt's (open, close) only.
+    assert_eq!(t.matches("```").count(), 2, "{t}");
+    assert!(!t.contains("ffffffff"), "{t}");
+}
