@@ -334,6 +334,7 @@ pub fn router(settings: Arc<SettingsServer>) -> Router {
         .route("/api/wizard/github", post(wizard::post_github))
         .route("/api/wizard/claude", post(wizard::post_claude))
         .route("/api/wizard/claude/test", post(wizard::post_claude_test))
+        .route("/api/wizard/claude/login", post(wizard::post_claude_login))
         .route("/api/wizard/ci", post(wizard::post_ci))
         .route("/api/wizard/approve", post(wizard::post_approve))
         .route("/api/wizard/backlog", get(wizard::get_backlog))

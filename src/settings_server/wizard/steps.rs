@@ -345,7 +345,7 @@ fn claude_step(f: &Facts) -> Step {
             .data(data),
         ClaudeStatus::SignedOut => step
             .needs(
-                "In a terminal on any computer with Claude Code, run `claude setup-token`, sign in, and paste the token it prints; or paste an Anthropic API key instead.",
+                "Press Sign in with Claude and finish in the browser. Or, on any computer with Claude Code, run `claude setup-token` and paste the token it prints, or paste an Anthropic API key.",
             )
             .data(data),
     }

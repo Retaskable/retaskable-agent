@@ -345,6 +345,10 @@ impl Probes for Stub {
         let out = self.test.lock().unwrap().clone();
         Box::pin(async move { out })
     }
+    fn claude_login(&self) -> BoxFuture<'static, Result<Option<String>, String>> {
+        self.asked.lock().unwrap().push("claude_login");
+        Box::pin(async { Ok(Some("https://claude.ai/oauth/authorize?x=1".to_string())) })
+    }
     fn identity(&self, _user: Value) -> Option<String> {
         Some("The Octocat <7+octo@users.noreply.github.com>".into())
     }
@@ -587,6 +591,15 @@ async fn claude_is_saved_as_a_token_or_a_key_and_tested_with_a_tiny_call() {
     *r.stub.test.lock().unwrap() = Err("Claude Code didn't answer: 401".into());
     let (_, said) = r.post("/api/wizard/claude/test", json!({})).await;
     assert_eq!(said["ok"], false);
+}
+
+#[tokio::test]
+async fn sign_in_with_claude_starts_the_browser_login_and_answers_its_address() {
+    let r = rig().await;
+    let (_, body) = r.post("/api/wizard/claude/login", json!({})).await;
+    assert_eq!(body["started"], true);
+    assert_eq!(body["url"], "https://claude.ai/oauth/authorize?x=1");
+    assert!(r.stub.asked.lock().unwrap().contains(&"claude_login"));
 }
 
 #[tokio::test]
