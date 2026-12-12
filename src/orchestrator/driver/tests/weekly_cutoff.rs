@@ -5,7 +5,7 @@ use super::*;
 use crate::engines::EngineId;
 
 fn now() -> u64 {
-    crate::telemetry::now_secs() as u64
+    crate::telemetry::now_secs_u64()
 }
 
 fn week(u: f64) -> Value {
