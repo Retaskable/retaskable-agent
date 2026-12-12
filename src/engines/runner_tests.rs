@@ -711,3 +711,55 @@ async fn an_opus_cap_of_one_runs_opus_sessions_one_after_the_other() {
 fn base_spec(cwd: &Path) -> SessionSpec {
     crate::engines::engine::test_spec(cwd, "hi")
 }
+
+#[test]
+fn killed_for_time_is_a_failed_cursor_time_result_naming_whole_minutes() {
+    let r = killed_for_time("known", Duration::from_secs(25 * 60 + 59));
+    assert!(!r.ok);
+    assert_eq!(r.subtype, "cursor_time");
+    assert_eq!(r.session_id, "known");
+    assert_eq!(r.error.as_deref(), Some("killed after 25 minutes, past its time limit"));
+    assert!(!r.limit_hit && !r.signed_out);
+}
+
+#[test]
+fn meta_line_names_the_engine_model_and_lane_it_started_on() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut spec = base_spec(dir.path());
+    spec.engine = Some(EngineId::Codex);
+    spec.model = "gpt-x".to_string();
+    let line: serde_json::Value = serde_json::from_str(&meta_line(&spec, Some(3))).unwrap();
+    assert_eq!(line["type"], "retaskable_meta");
+    assert_eq!(line["engine"], EngineId::Codex.to_string());
+    assert_eq!(line["model"], "gpt-x");
+    assert_eq!(line["lane"], 3);
+    assert!(line["at"].is_i64() || line["at"].is_u64());
+}
+
+#[test]
+fn meta_line_defaults_to_claude_and_leaves_out_a_missing_lane() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut spec = base_spec(dir.path());
+    spec.engine = None;
+    let line: serde_json::Value = serde_json::from_str(&meta_line(&spec, None)).unwrap();
+    assert_eq!(line["engine"], EngineId::Claude.to_string());
+    assert!(line.get("lane").is_none());
+}
+
+#[test]
+fn meta_line_only_says_local_for_a_claude_session() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut spec = base_spec(dir.path());
+    spec.local = Some(crate::engines::engine::LocalTarget {
+        base_url: "http://127.0.0.1:11436".into(),
+        model: "tiel-coder-35b".into(),
+    });
+    let model_of = |spec: &SessionSpec| {
+        let v: serde_json::Value = serde_json::from_str(&meta_line(spec, None)).unwrap();
+        v["model"].as_str().unwrap().to_string()
+    };
+    spec.engine = Some(EngineId::Claude);
+    assert_eq!(model_of(&spec), "local");
+    spec.engine = Some(EngineId::Codex);
+    assert_eq!(model_of(&spec), spec.model);
+}
