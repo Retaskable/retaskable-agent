@@ -164,7 +164,8 @@ pub trait DraftHost: Send + Sync {
 /// The draft this project is drafting: only ids, never the draft itself.
 pub(super) struct RunningDraft {
     pub id: String,
-    task: JoinHandle<()>,
+    /// Ends with whether the store refused the draft's first report as not held (409).
+    task: JoinHandle<bool>,
 }
 
 const INTERRUPTED: &str = "You were interrupted; continue.";
@@ -195,8 +196,23 @@ impl ProjectLoop {
     /// Whether a draft is running here now; a finished one is forgotten.
     pub(super) fn drafting(&mut self) -> bool {
         self.drain_failures();
-        if self.draft.as_ref().is_some_and(|d| d.task.is_finished()) {
-            self.draft = None;
+        if self.draft.as_ref().is_some_and(|d| d.task.is_finished())
+            && let Some(done) = self.draft.take()
+        {
+            {
+                match futures_util::FutureExt::now_or_never(done.task) {
+                    Some(Ok(true)) => {
+                        self.draft_backoff.refused(std::time::Instant::now());
+                        self.cant_start(format!(
+                            "the backlog store keeps refusing draft {} as not held ({} times); waiting before trying again",
+                            done.id,
+                            self.draft_backoff.count()
+                        ));
+                    }
+                    Some(Ok(false)) => self.draft_backoff.clear(),
+                    _ => {}
+                }
+            }
         }
         self.draft.is_some()
     }
@@ -212,6 +228,9 @@ impl ProjectLoop {
     ) {
         // A final report kept from before a start goes first: a draft that moved is not taken again meanwhile.
         if self.drafting() || *slots == 0 || shared.stopping || self.final_reports_owed() {
+            return;
+        }
+        if self.draft_backoff.waiting(std::time::Instant::now()) {
             return;
         }
         let gate = StartGate::for_lanes(self, lanes, shared);
@@ -303,8 +322,12 @@ impl ProjectLoop {
         let sid = session_id.clone();
         tracing::info!("{}: drafting {id} (session {session_id})", self.id);
         let task = tokio::spawn(async move {
-            if let Err(e) = work(ctx, claim.draft, sid, resume).await {
-                tracing::warn!("a draft's report didn't reach the store: {e}");
+            match work(ctx, claim.draft, sid, resume).await {
+                Ok(()) => false,
+                Err(e) => {
+                    tracing::warn!("a draft's report didn't reach the store: {e}");
+                    matches!(e, BacklogError::BadAnswer { status: 409, .. })
+                }
             }
         });
         self.draft = Some(RunningDraft { id, task });
