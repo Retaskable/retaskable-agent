@@ -170,6 +170,29 @@ struct RotatingLogInner {
     file: File,
     len: u64,
     max_bytes: u64,
+    /// The last line written, without its timestamp, and how many identical ones followed it that were not written.
+    last: String,
+    repeats: u64,
+    skipped: u64,
+}
+
+impl RotatingLogInner {
+    fn put(&mut self, buf: &[u8]) -> std::io::Result<()> {
+        if self.len >= self.max_bytes {
+            rotate(self)?;
+        }
+        self.file.write_all(buf)?;
+        self.len += buf.len() as u64;
+        Ok(())
+    }
+}
+
+/// The same line this many times in a row is written; the rest are counted and told as one line.
+const REPEATS_WRITTEN: u64 = 5;
+
+/// A log line without its leading timestamp: what makes two lines "the same".
+fn without_time(line: &str) -> &str {
+    line.split_once(' ').map_or(line, |(_, rest)| rest)
 }
 
 /// A clonable handle `tracing_subscriber` can hand a fresh `Write` from for each event.
@@ -194,6 +217,9 @@ impl RotatingLog {
             file,
             len,
             max_bytes,
+            last: String::new(),
+            repeats: 0,
+            skipped: 0,
         }))))
     }
 }
@@ -211,12 +237,34 @@ pub struct RotatingLogWriter(Arc<Mutex<RotatingLogInner>>);
 impl Write for RotatingLogWriter {
     fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
         let mut inner = self.0.lock().unwrap();
-        if inner.len >= inner.max_bytes {
-            rotate(&mut inner)?;
+        // One event is one whole line. A line the last few were already is counted, not written (a loop that
+        // repeated one warning 23,000 times once filled the log in a day); the next different line says how many.
+        let line = std::str::from_utf8(buf)
+            .ok()
+            .filter(|l| l.ends_with('\n') && l.matches('\n').count() == 1);
+        if let Some(line) = line {
+            let key = without_time(line);
+            if key == inner.last {
+                inner.repeats += 1;
+            } else {
+                inner.repeats = 1;
+                inner.last = key.to_string();
+            }
+            if inner.repeats > REPEATS_WRITTEN {
+                inner.skipped += 1;
+                return Ok(buf.len());
+            }
+            if inner.skipped > 0 {
+                let note = format!(
+                    "(the line above was logged {} more times and left out)\n",
+                    inner.skipped
+                );
+                inner.skipped = 0;
+                inner.put(note.as_bytes())?;
+            }
         }
-        let n = inner.file.write(buf)?;
-        inner.len += n as u64;
-        Ok(n)
+        inner.put(buf)?;
+        Ok(buf.len())
     }
 
     fn flush(&mut self) -> std::io::Result<()> {

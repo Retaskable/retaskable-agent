@@ -115,6 +115,13 @@ pub fn iso8601_in(after: std::time::Duration) -> String {
         .unwrap_or_default()
 }
 
+/// `before` ago, as ISO 8601 (UTC).
+pub fn iso8601_ago(before: std::time::Duration) -> String {
+    (time::OffsetDateTime::now_utc() - before)
+        .format(&time::format_description::well_known::Rfc3339)
+        .unwrap_or_default()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
