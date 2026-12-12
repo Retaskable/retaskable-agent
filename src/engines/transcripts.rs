@@ -129,8 +129,7 @@ fn file_modified_ms(path: &Path) -> i64 {
     std::fs::metadata(path)
         .and_then(|m| m.modified())
         .ok()
-        .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
-        .map(|d| d.as_millis() as i64)
+        .and_then(crate::telemetry::epoch_ms)
         .unwrap_or(0)
 }
 

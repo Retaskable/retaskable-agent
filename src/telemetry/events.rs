@@ -323,12 +323,15 @@ pub(crate) fn iso_utc_millis(ms: i64) -> String {
     format!("{y:04}-{m:02}-{d:02}T{hh:02}:{mm:02}:{ss:02}.{millis:03}Z")
 }
 
+/// `time` in epoch milliseconds; `None` when it is before the epoch.
+pub fn epoch_ms(time: std::time::SystemTime) -> Option<i64> {
+    let since = time.duration_since(std::time::UNIX_EPOCH).ok()?;
+    Some(since.as_millis() as i64)
+}
+
 /// Now, in epoch milliseconds.
 pub fn now_ms() -> i64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_millis() as i64)
-        .unwrap_or(0)
+    epoch_ms(std::time::SystemTime::now()).unwrap_or(0)
 }
 
 /// Now, in epoch nanoseconds (0 if the clock is before the epoch); for unique names, not timing.

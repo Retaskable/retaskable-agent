@@ -8,7 +8,6 @@
 use std::fs::File;
 use std::io::{Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
-use std::time::UNIX_EPOCH;
 
 use serde_json::{Value, json};
 
@@ -185,7 +184,7 @@ pub(super) fn describe(file: &Path, worktrees: &[PathBuf]) -> Option<ClaudeSessi
     let branch = (placed.get("gitBranch").and_then(Value::as_str))
         .filter(|b| !b.is_empty())
         .map(String::from);
-    let at = meta.modified().ok()?.duration_since(UNIX_EPOCH).ok()?.as_millis() as u64;
+    let at = crate::telemetry::epoch_ms(meta.modified().ok()?)?.max(0) as u64;
     Some(ClaudeSession {
         id: file.file_stem()?.to_string_lossy().into_owned(),
         title: title(ai_title.unwrap_or(&first)),
