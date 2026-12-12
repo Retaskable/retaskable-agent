@@ -84,6 +84,11 @@ pub fn non_blank(s: &str) -> Option<&str> {
     Some(s.trim()).filter(|t| !is_blank(t))
 }
 
+/// The first line of `s` with anything in it, trimmed; `None` when `s` is blank.
+pub fn first_line(s: &str) -> Option<&str> {
+    s.lines().map(str::trim).find(|l| !l.is_empty())
+}
+
 /// `s` trimmed, then without any trailing `/`: a URL ready to have a path appended.
 pub fn trim_url(s: &str) -> &str {
     s.trim().trim_end_matches('/')
@@ -155,6 +160,12 @@ mod tests {
     fn truncate_keeps_the_first_chars_without_an_ellipsis() {
         assert_eq!(truncate("héllo", 3), "hél");
         assert_eq!(truncate("hi", 5), "hi");
+    }
+
+    #[test]
+    fn first_line_skips_blank_lines_and_trims() {
+        assert_eq!(first_line("\n  \n  boom \nmore"), Some("boom"));
+        assert_eq!(first_line(" \n\t"), None);
     }
 
     #[test]
