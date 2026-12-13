@@ -49,7 +49,7 @@ async fn ask(cloud: &Cloud) -> Result<(), String> {
     };
     let res = cloud
         .http
-        .get(format!("{}/api/agents/organisations", url.trim_end_matches('/')))
+        .get(format!("{}/api/agents/organisations", crate::text::trim_url(&url)))
         .bearer_auth(access_token)
         .timeout(cloud.timing.connect)
         .send()

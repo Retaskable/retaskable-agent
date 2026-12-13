@@ -15,7 +15,7 @@ pub(crate) fn version_url(url: &str, version_path: Option<&str>) -> String {
         .filter(|p| !p.is_empty())
         .unwrap_or("/version.json");
     let sep = if path.starts_with('/') { "" } else { "/" };
-    format!("{}{sep}{path}", url.trim_end_matches('/'))
+    format!("{}{sep}{path}", crate::text::trim_url(url))
 }
 
 /// Asks a deploy which commit it serves, at its version address: `{ "sha": "<commit>" }`, seven to forty hex digits.

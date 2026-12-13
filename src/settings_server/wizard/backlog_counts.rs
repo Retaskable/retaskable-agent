@@ -79,7 +79,7 @@ impl CountSource for StoreCounts {
                 TokenAnswer::Unreachable => return Err("Couldn't reach retaskable.com: try again in a minute.".into()),
             };
             let id = crate::repo_id::lookup(&repo).await.map_err(|u| u.why)?;
-            let items = Client::new(url.trim_end_matches('/').to_string())
+            let items = Client::new(crate::text::trim_url(&url).to_string())
                 .list(id, Some(&token))
                 .await
                 .map_err(|e| format!("Couldn't read the backlog of {repo}: {e}"))?;
