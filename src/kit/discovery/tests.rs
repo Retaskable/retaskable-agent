@@ -18,6 +18,16 @@ fn project(files: &[(&str, &str)]) -> tempfile::TempDir {
 }
 
 #[test]
+fn a_long_name_repeated_past_nine_times_still_gets_an_id_that_fits() {
+    let pat = re(r"^[a-z][a-z0-9]{0,30}$");
+    let mut taken = HashSet::new();
+    let name = "a".repeat(40);
+    let ids: Vec<String> = (0..25).map(|_| id_of(&name, &mut taken, &pat, true)).collect();
+    assert!(ids.iter().all(|id| pat.is_match(id)), "{ids:?}");
+    assert_eq!(ids.iter().collect::<HashSet<_>>().len(), 25);
+}
+
+#[test]
 fn names_and_ids_read_like_a_person_would() {
     assert_eq!(name_of("UserProfileScreen"), "User profile");
     assert_eq!(name_of("user-profile"), "User profile");
