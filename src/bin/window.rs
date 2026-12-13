@@ -100,6 +100,29 @@ enum Msg {
     SignIn(String),
     /// The code waiting to link this computer (`pending-link.json`), until the agent takes the file away.
     Link(String),
+    /// "Open Retaskable" was pressed while this window is open: bring it to the front and focus it.
+    Focus,
+}
+
+/// Watches the file the agent writes to ask an open window to come forward (`RETASKABLE_FOCUS_FILE`): four times a second, takes the file
+/// away and says so.
+fn watch_focus(file: PathBuf, proxy: EventLoopProxy<Msg>) {
+    loop {
+        if file.exists() {
+            let _ = std::fs::remove_file(&file);
+            if proxy.send_event(Msg::Focus).is_err() {
+                return;
+            }
+        }
+        std::thread::sleep(Duration::from_millis(250));
+    }
+}
+
+/// Un-minimises, shows and focuses the window, in front of whatever else is open.
+fn bring_forward(window: &tao::window::Window) {
+    window.set_minimized(false);
+    window.set_visible(true);
+    window.set_focus();
 }
 
 /// Reads the agent's `pending-link.json` (`RETASKABLE_LINK_FILE`) every couple of seconds and hands the code on while it is there.
@@ -148,6 +171,10 @@ fn settings_window() -> anyhow::Result<()> {
     let url = std::env::var("RETASKABLE_SETTINGS_URL").unwrap_or_default();
     let origin = settings_origin(&url).ok_or_else(|| anyhow::anyhow!("that is not the agent's settings page"))?;
     let event_loop = EventLoopBuilder::<Msg>::with_user_event().build();
+    if let Some(file) = std::env::var_os("RETASKABLE_FOCUS_FILE") {
+        let proxy = event_loop.create_proxy();
+        std::thread::spawn(move || watch_focus(PathBuf::from(file), proxy));
+    }
     let window = WindowBuilder::new()
         .with_title("Retaskable settings")
         .with_inner_size(LogicalSize::new(1000.0, 760.0))
@@ -181,12 +208,13 @@ fn settings_window() -> anyhow::Result<()> {
     };
     event_loop.run(move |event, _, flow| {
         *flow = ControlFlow::Wait;
-        if let Event::WindowEvent {
-            event: WindowEvent::CloseRequested,
-            ..
-        } = event
-        {
-            *flow = ControlFlow::Exit;
+        match event {
+            Event::WindowEvent {
+                event: WindowEvent::CloseRequested,
+                ..
+            } => *flow = ControlFlow::Exit,
+            Event::UserEvent(Msg::Focus) => bring_forward(&window),
+            _ => {}
         }
     });
 }
@@ -206,6 +234,10 @@ fn main() -> anyhow::Result<()> {
     if let Some(file) = std::env::var_os("RETASKABLE_LINK_FILE") {
         let proxy = event_loop.create_proxy();
         std::thread::spawn(move || watch_link(PathBuf::from(file), proxy));
+    }
+    if let Some(file) = std::env::var_os("RETASKABLE_FOCUS_FILE") {
+        let proxy = event_loop.create_proxy();
+        std::thread::spawn(move || watch_focus(PathBuf::from(file), proxy));
     }
     let machine = std::env::var("RETASKABLE_MACHINE").ok();
     let window = WindowBuilder::new()
@@ -267,6 +299,7 @@ fn main() -> anyhow::Result<()> {
                     let _ = webview.evaluate_script(&script);
                 }
             }
+            Event::UserEvent(Msg::Focus) => bring_forward(&window),
             _ => {}
         }
     });

@@ -473,3 +473,42 @@ fn launched_signed_in_the_window_stays_closed() {
     r.agent.refresh();
     assert_eq!(w.opened.load(Ordering::SeqCst), 0);
 }
+
+#[cfg(unix)]
+#[test]
+fn opening_a_window_that_is_already_open_asks_it_to_come_to_the_front_and_never_starts_a_second() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = tempfile::tempdir().unwrap();
+    // A "window" that stays open and says each time it was started.
+    let started = dir.path().join("started");
+    let program = dir.path().join("fake-window");
+    std::fs::write(
+        &program,
+        format!("#!/bin/sh\necho started >> '{}'\nexec sleep 30\n", started.display()),
+    )
+    .unwrap();
+    std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let w = WindowProcess::new(
+        program,
+        "https://retaskable.com".into(),
+        dir.path().join("pending-link.json"),
+        "pc".into(),
+    );
+    let focus = dir.path().join("focus-window");
+    w.open().unwrap();
+    assert!(!focus.exists(), "a window that was just started is already in front");
+    // The second press: no second window, and a request to the first.
+    w.open().unwrap();
+    assert!(focus.exists());
+    std::thread::sleep(std::time::Duration::from_millis(300));
+    assert_eq!(std::fs::read_to_string(&started).unwrap().lines().count(), 1);
+    // The settings window has its own file.
+    w.settings("http://127.0.0.1:4700/settings#x").unwrap();
+    w.settings("http://127.0.0.1:4700/settings#x").unwrap();
+    assert!(dir.path().join("focus-settings").exists());
+    for slot in [&w.app, &w.settings] {
+        if let Some(c) = slot.lock().unwrap().as_mut() {
+            let _ = c.kill();
+        }
+    }
+}

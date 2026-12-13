@@ -102,3 +102,11 @@ One install gives a person the agent (always running, in the menu bar or tray) a
 ## The page the browser shows after sign-in (2026-12-13)
 
 When the system browser brings the sign-in code back to the window's loopback address (`GET /auth?code=…`), the browser shows one page in the app's own look: the pop UI library's tokens and parts as plain CSS, Hype brand, light or dark by the browser's setting, a ring-and-tick brand mark, a green tile with a tick that draws itself (not under reduced motion), "You're signed in" and "Go back to the Retaskable window. You can close this tab." It is `src/window_app/signed_in.html`, one file with no script and nothing loaded from anywhere, and is sent with `Content-Security-Policy: default-src 'none'; style-src 'unsafe-inline'`.
+
+## Opening a window that is already open (2026-12-13)
+
+**Open Retaskable** (and **Settings…**) while that window is already open never starts a second one: it brings the open one to the front and focuses it, un-minimised, in front of whatever else is open. The agent writes a small file beside `pending-link.json` (`focus-window`, or `focus-settings` for the settings window) whose path it gave the window as `RETASKABLE_FOCUS_FILE`; the window looks four times a second, takes the file away and comes forward. A window that has just been started is already in front, and a request left from before it started is thrown away.
+
+## Icons in the window (2026-12-13)
+
+The window reads a percent-encoded part of a path as the name it stands for before checking it (`%40expo` is the `@expo` folder the icon fonts are in). An encoded dot, slash, backslash, colon or NUL, or a broken escape, still names nothing.
