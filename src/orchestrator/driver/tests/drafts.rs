@@ -504,7 +504,8 @@ async fn a_plan_that_waits_for_a_person_is_let_go_once_its_report_is_in() {
         let (mut rig, host, asked) = rig_with(draft, vec![pr_opened(risk)]).await;
         reports(&mut rig, &asked, 2).await;
         for _ in 0..200 {
-            if ops(&asked).contains(&"draft_release".to_string()) {
+            // The lease is forgotten once the release is answered, a pass after the store saw it: wait for both.
+            if ops(&asked).contains(&"draft_release".to_string()) && rig.lp(0).held.stranded().is_empty() {
                 break;
             }
             rig.machine.pass().await;
