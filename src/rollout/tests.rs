@@ -682,3 +682,55 @@ async fn an_order_with_a_sha_that_is_not_ascii_is_refused_not_a_panic() {
     assert!(f.0.lock().unwrap().ran.is_empty());
     assert!(f.0.lock().unwrap().log.contains("traffic abcdefgh\u{e9}: failed"));
 }
+
+fn instruction(timeout_ms: Value) -> Instruction {
+    serde_json::from_value(json!({ "id": "a", "command": "x", "timeoutMs": timeout_ms })).unwrap()
+}
+
+#[test]
+fn an_instruction_timeout_is_its_positive_whole_milliseconds_else_the_default() {
+    assert_eq!(instruction(json!(1500)).timeout(), Duration::from_millis(1500));
+    for bad in [json!(0), json!(-5), json!(1.5), json!("1000"), json!(null)] {
+        assert_eq!(instruction(bad.clone()).timeout(), DEFAULT_TIMEOUT, "{bad}");
+    }
+    let none: Instruction = serde_json::from_value(json!({ "id": 1, "command": "x" })).unwrap();
+    assert_eq!(none.timeout(), DEFAULT_TIMEOUT);
+}
+
+#[test]
+fn a_sha_is_exactly_forty_hex_digits() {
+    assert!(is_sha(&json!(SHA)));
+    assert!(is_sha(&json!(SHA.to_uppercase())));
+    for bad in [
+        json!(&SHA[..39]),
+        json!(format!("{SHA}0")),
+        json!(format!("g{}", &SHA[1..])),
+        json!(""),
+        json!(null),
+        json!(12),
+    ] {
+        assert!(!is_sha(&bad), "{bad}");
+    }
+}
+
+#[test]
+fn last_line_is_the_last_non_blank_line_cut_to_its_tail() {
+    assert_eq!(last_line("one\n two \n\n  \n", 50).as_deref(), Some("two"));
+    assert_eq!(last_line("abcdef", 3).as_deref(), Some("def"));
+    assert_eq!(last_line("héllo wörld", 5).as_deref(), Some("wörld"));
+    assert_eq!(last_line("", 5), None);
+    assert_eq!(last_line(" \n\t\n", 5), None);
+}
+
+#[test]
+fn a_result_carries_why_and_line_only_when_given() {
+    assert_eq!(result(&json!("a"), true, None, None), json!({ "id": "a", "ok": true }));
+    assert_eq!(
+        result(&json!(2), false, Some("no".into()), Some("l".into())),
+        json!({ "id": 2, "ok": false, "why": "no", "line": "l" })
+    );
+    assert_eq!(
+        failed(&json!("a"), "bad"),
+        json!({ "id": "a", "ok": false, "why": "bad" })
+    );
+}
