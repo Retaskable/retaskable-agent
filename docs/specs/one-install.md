@@ -98,3 +98,7 @@ One install gives a person the agent (always running, in the menu bar or tray) a
 - The app is tested in Chromium; WKWebView and WebKitGTK differ, so the browser journeys need a WebKit run.
 - Windows needs the WebView2 runtime (the installer bundles its bootstrapper); Linux needs WebKitGTK, and a tray needs AppIndicator (GNOME needs an extension), so Linux keeps its headless mode and `retaskable-window`.
 - A self-updating agent restarts onto every merge to `main`: the window stays behind its feature until it can be tried on all three systems.
+
+## The page the browser shows after sign-in (2026-12-13)
+
+When the system browser brings the sign-in code back to the window's loopback address (`GET /auth?code=…`), the browser shows one page in the app's own look: the pop UI library's tokens and parts as plain CSS, Hype brand, light or dark by the browser's setting, a ring-and-tick brand mark, a green tile with a tick that draws itself (not under reduced motion), "You're signed in" and "Go back to the Retaskable window. You can close this tab." It is `src/window_app/signed_in.html`, one file with no script and nothing loaded from anywhere, and is sent with `Content-Security-Policy: default-src 'none'; style-src 'unsafe-inline'`.

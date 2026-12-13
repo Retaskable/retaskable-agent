@@ -13,8 +13,8 @@ use std::net::{TcpListener, TcpStream};
 use std::time::Duration;
 
 use retaskable_agent::window_app::{
-    APP_ORIGIN, asset_for, init_script, link_event_script, nav_allowed, pending_link, settings_origin, sign_in_code,
-    sign_in_event_script,
+    APP_ORIGIN, SIGNED_IN_PAGE, asset_for, init_script, link_event_script, nav_allowed, pending_link, settings_origin,
+    sign_in_code, sign_in_event_script,
 };
 use tao::dpi::LogicalSize;
 use tao::event::{Event, WindowEvent};
@@ -77,9 +77,6 @@ fn answer(root: &Option<PathBuf>, path: &str) -> Response<Cow<'static, [u8]>> {
     }
 }
 
-/// The page the person's browser shows once the code is taken.
-const SIGNED_IN: &str = "<!doctype html><meta charset=utf-8><title>Retaskable</title><body style=\"font:16px system-ui;margin:3rem\"><h1>You're signed in</h1><p>You can close this tab and go back to Retaskable.</p>";
-
 /// Takes the sign-in code the system browser brings back to this computer's loopback address (spec section 3) and hands it to the
 /// page as an event. One request at a time, read with a short timeout and only its first line; whatever is not `GET /auth?code=` gets
 /// a plain 404 and goes nowhere. The code is never logged. Ends when the window does.
@@ -87,7 +84,7 @@ fn listen(listener: TcpListener, proxy: EventLoopProxy<Msg>) {
     for stream in listener.incoming().flatten() {
         let _ = stream.set_read_timeout(Some(Duration::from_secs(5)));
         if let Some(code) = first_line(&stream).as_deref().and_then(sign_in_code) {
-            let _ = reply(stream, 200, SIGNED_IN);
+            let _ = reply(stream, 200, SIGNED_IN_PAGE);
             if proxy.send_event(Msg::SignIn(code)).is_err() {
                 return;
             }
@@ -136,7 +133,7 @@ fn reply(mut stream: TcpStream, status: u16, body: &str) -> std::io::Result<()> 
     let reason = if status == 200 { "OK" } else { "Not Found" };
     write!(
         stream,
-        "HTTP/1.1 {status} {reason}\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: {}\r\nCache-Control: no-store\r\nReferrer-Policy: no-referrer\r\nConnection: close\r\n\r\n{body}",
+        "HTTP/1.1 {status} {reason}\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: {}\r\nCache-Control: no-store\r\nReferrer-Policy: no-referrer\r\nContent-Security-Policy: default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'\r\nConnection: close\r\n\r\n{body}",
         body.len()
     )
 }
