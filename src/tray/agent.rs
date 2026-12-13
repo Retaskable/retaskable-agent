@@ -27,6 +27,8 @@ use crate::view::AgentView;
 pub const REFRESH: Duration = Duration::from_secs(2);
 /// The reason a pause from the tray records.
 const PAUSE_REASON: &str = "paused from the tray";
+/// How long "For 1 hour" pauses for.
+const PAUSE_HOUR: Duration = Duration::from_secs(3600);
 
 /// What the view draws: the whole menu, the icon's state and the tooltip.
 #[derive(Debug, Clone, PartialEq)]
@@ -362,6 +364,25 @@ impl TrayAgent {
                 .as_ref()
                 .and_then(|s| s.signing_in())
                 .map(str::to_string),
+            spend: {
+                let ids = projects.iter().map(|p| p.id.as_str());
+                let (mut today, mut daily) = (0.0_f64, 0.0_f64);
+                for id in ids {
+                    let (spent, cap) = self.deps.view.settings.spend_today(id);
+                    today += spent;
+                    daily = daily.max(cap);
+                }
+                let cents = |d: f64| (d.max(0.0) * 100.0).round() as u64;
+                Some(super::state::Spend {
+                    today_cents: cents(today),
+                    daily_cents: cents(daily),
+                })
+            },
+            org: projects
+                .iter()
+                .find_map(|p| p.organisation_slug.as_deref())
+                .map(crate::text::capitalize),
+            resumes_in: self.timed_pause_left(),
             attention: {
                 let live = self.deps.view.live.snapshot();
                 let cutoff = crate::text::iso8601_ago(super::state::ATTENTION_AFTER);
@@ -373,6 +394,43 @@ impl TrayAgent {
                     &cutoff,
                 )
             },
+        }
+    }
+
+    /// When the pause from the tray was a timed one: how long it has left (zero once due).
+    fn timed_pause_left(&self) -> Option<Duration> {
+        let until = self
+            .deps
+            .view
+            .projects
+            .iter()
+            .filter_map(|p| self.deps.view.paused.reason(&p.id))
+            .filter_map(|r| {
+                r.strip_prefix(PAUSE_REASON)?
+                    .strip_prefix(" until ")
+                    .map(str::to_string)
+            })
+            .filter_map(|t| time::OffsetDateTime::parse(&t, &time::format_description::well_known::Rfc3339).ok())
+            .max()?;
+        let left = until - time::OffsetDateTime::now_utc();
+        Some(Duration::try_from(left).unwrap_or(Duration::ZERO))
+    }
+
+    /// A timed pause that has run out resumes the projects it paused.
+    fn resume_if_due(&self) {
+        if self.timed_pause_left() != Some(Duration::ZERO) {
+            return;
+        }
+        for p in &self.deps.view.projects {
+            if self
+                .deps
+                .view
+                .paused
+                .reason(&p.id)
+                .is_some_and(|r| r.starts_with(&format!("{PAUSE_REASON} until ")))
+            {
+                self.deps.view.paused.set(&p.id, None);
+            }
         }
     }
 
@@ -404,6 +462,7 @@ impl TrayAgent {
     /// Quit when idle finds nothing running.
     pub fn refresh(&self) {
         let _guard = self.drawing.lock().unwrap();
+        self.resume_if_due();
         let (input, frame) = self.read();
         // Launched signed out: the window opens once on its sign-in.
         let signed_out =
@@ -507,8 +566,12 @@ impl TrayAgent {
                     w.open()?;
                 }
             }
-            Action::Pause | Action::Resume => {
-                let reason = (*action == Action::Pause).then(|| PAUSE_REASON.to_string());
+            Action::Pause | Action::PauseHour | Action::Resume => {
+                let reason = match action {
+                    Action::Pause => Some(PAUSE_REASON.to_string()),
+                    Action::PauseHour => Some(format!("{PAUSE_REASON} until {}", crate::text::iso8601_in(PAUSE_HOUR))),
+                    _ => None,
+                };
                 for p in &self.deps.view.projects {
                     self.deps.view.paused.set(&p.id, reason.clone());
                 }

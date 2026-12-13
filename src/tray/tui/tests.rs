@@ -68,7 +68,7 @@ fn starting_takes_the_alternate_screen_and_draws_the_menu() {
     let s = setup();
     let text = s.term.text();
     assert!(text.starts_with(ENTER));
-    assert!(text.contains("Pause this computer"));
+    assert!(text.contains("Pause work"));
     assert_eq!(*s.term.entered.lock().unwrap(), 1);
 }
 
@@ -82,19 +82,18 @@ fn a_choice_runs_the_trays_handler() {
             .iter()
             .all(|p| s.rig.agent_view.paused.reason(&p.id).is_some())
     };
-    // Move down to Pause this computer, then choose it.
-    let pause = loop {
+    // Move down to Pause work, open it, then choose Until I resume.
+    let mut found = false;
+    for _ in 0..12 {
         let before = s.term.text().len();
         press(&s, &[Key::Down]);
-        if s.term.text()[before..].contains("› Pause this computer") {
-            break true;
+        if s.term.text()[before..].contains("› Pause work") {
+            found = true;
+            break;
         }
-        if s.term.text()[before..].contains("› Quit") {
-            break false;
-        }
-    };
-    assert!(pause);
-    press(&s, &[Key::Enter]);
+    }
+    assert!(found, "never reached Pause work");
+    press(&s, &[Key::Enter, Key::Enter]);
     assert!(paused());
 }
 

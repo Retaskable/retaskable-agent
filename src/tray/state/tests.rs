@@ -27,6 +27,9 @@ pub(crate) fn input(clouds: Vec<CloudInput>) -> TrayInput {
         tags: vec![],
         signing_in: None,
         attention: None,
+        spend: None,
+        org: None,
+        resumes_in: None,
     }
 }
 
@@ -131,9 +134,9 @@ fn status_line_variants() {
     let mut i = input(vec![]);
     assert_eq!(status_line(&i), "Retaskable · idle");
     i.sessions = 1;
-    assert_eq!(status_line(&i), "Retaskable · running (1 session)");
+    assert_eq!(status_line(&i), "Retaskable · working on 1 thing");
     i.sessions = 2;
-    assert_eq!(status_line(&i), "Retaskable · running (2 sessions)");
+    assert_eq!(status_line(&i), "Retaskable · working on 2 things");
     i.sessions = 0;
     i.all_paused = true;
     assert_eq!(status_line(&i), "Retaskable · paused");
@@ -149,12 +152,12 @@ fn quitting_and_restarting_come_first() {
     i.exit = Exit::QuittingWhenIdle;
     assert_eq!(status_line(&i), "Retaskable · quitting when idle");
     i.sessions = 2;
-    assert_eq!(status_line(&i), "Retaskable · quitting when idle (2 sessions)");
+    assert_eq!(status_line(&i), "Retaskable · quitting when idle (2 things)");
     i.exit = Exit::RestartingForNewCode;
     assert_eq!(status_line(&i), "Retaskable · restarting for new code");
     i.has_project = false;
     i.exit = Exit::QuittingWhenIdle;
-    assert_eq!(status_line(&i), "Retaskable · quitting when idle (2 sessions)");
+    assert_eq!(status_line(&i), "Retaskable · quitting when idle (2 things)");
 }
 
 #[test]
@@ -167,10 +170,7 @@ fn restarted_ends_the_line_for_ten_minutes() {
     i.exit = at(599);
     assert_eq!(status_line(&i), "Retaskable · idle · restarted at 14:05");
     i.sessions = 2;
-    assert_eq!(
-        status_line(&i),
-        "Retaskable · running (2 sessions) · restarted at 14:05"
-    );
+    assert_eq!(status_line(&i), "Retaskable · working on 2 things · restarted at 14:05");
     i.sessions = 0;
     i.all_paused = true;
     assert_eq!(status_line(&i), "Retaskable · paused · restarted at 14:05");
@@ -206,7 +206,7 @@ fn a_sign_in_says_so_after_quitting_and_restarting_and_before_the_rest() {
     i.exit = Exit::RestartingForNewCode;
     assert_eq!(status_line(&i), "Retaskable · restarting for new code");
     i.exit = Exit::QuittingWhenIdle;
-    assert_eq!(status_line(&i), "Retaskable · quitting when idle (2 sessions)");
+    assert_eq!(status_line(&i), "Retaskable · quitting when idle (2 things)");
 }
 
 #[test]
@@ -241,5 +241,64 @@ fn attention_turns_the_icon_offline_and_shows_in_the_tooltip_and_status_line() {
     assert_eq!(
         status_line(&i),
         "Retaskable · needs attention: Can't reach the shared backlog right now"
+    );
+}
+
+#[test]
+fn a_timed_pause_says_when_work_comes_back() {
+    let mut i = input(vec![]);
+    i.all_paused = true;
+    i.resumes_in = Some(Duration::from_secs(42 * 60 - 10));
+    assert_eq!(status_line(&i), "Retaskable · paused · back in 42 min");
+    i.resumes_in = Some(Duration::from_secs(3600));
+    assert_eq!(status_line(&i), "Retaskable · paused · back in 1 h");
+    assert_eq!(duration_words(Duration::from_secs(3900)), "1 h 5 min");
+    assert_eq!(duration_words(Duration::ZERO), "1 min");
+}
+
+#[test]
+fn the_spend_line_shows_today_and_the_limit_when_there_is_one() {
+    let mut i = input(vec![]);
+    assert_eq!(spend_line(&i), None);
+    i.spend = Some(Spend {
+        today_cents: 0,
+        daily_cents: 0,
+    });
+    assert_eq!(spend_line(&i), None);
+    i.spend = Some(Spend {
+        today_cents: 370,
+        daily_cents: 1000,
+    });
+    assert_eq!(spend_line(&i).as_deref(), Some("Today: $3.70 of $10"));
+    i.spend = Some(Spend {
+        today_cents: 5,
+        daily_cents: 750,
+    });
+    assert_eq!(spend_line(&i).as_deref(), Some("Today: $0.05 of $7.5"));
+    i.spend = Some(Spend {
+        today_cents: 1234,
+        daily_cents: 0,
+    });
+    assert_eq!(spend_line(&i).as_deref(), Some("Today: $12.34"));
+}
+
+#[test]
+fn the_account_line_says_who_and_where_or_why_not() {
+    let mut i = input(vec![cloud("Production", LinkState::Connected)]);
+    assert_eq!(account_line(&i), None, "a checkout has no account line");
+    i.is_release = true;
+    assert_eq!(account_line(&i).as_deref(), Some("Signed in · jcnash-pc4"));
+    i.org = Some("Retaskable".into());
+    assert_eq!(account_line(&i).as_deref(), Some("Signed in · Retaskable · jcnash-pc4"));
+    i.clouds[0].link = LinkState::Offline;
+    assert!(account_line(&i).unwrap().starts_with("Signed in"));
+    i.clouds[0].link = LinkState::NotLinked;
+    assert_eq!(account_line(&i).as_deref(), Some("Not signed in"));
+    i.clouds[0].link = LinkState::UnlinkedOnTheWebsite;
+    assert_eq!(account_line(&i).as_deref(), Some("Sign-in expired"));
+    i.clouds[0].link = waiting();
+    assert_eq!(
+        account_line(&i).as_deref(),
+        Some("Waiting for you to approve the sign-in")
     );
 }

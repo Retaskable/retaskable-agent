@@ -5,7 +5,7 @@
 #[cfg(test)]
 mod tests;
 
-use super::state::{CloudInput, LinkState, TrayInput, computer_line, link_text, status_line};
+use super::state::{CloudInput, LinkState, TrayInput, account_line, computer_line, link_text, spend_line, status_line};
 use crate::text::clip;
 
 /// Link to's slots: Production, Staging, Local and a Custom `cloud.url`.
@@ -26,6 +26,8 @@ pub enum Action {
     /// The install's own window (one-install.md section 4a).
     OpenWindow,
     Pause,
+    /// Pause, then resume by itself an hour on.
+    PauseHour,
     Resume,
     Settings,
     ToggleStartAtLogin,
@@ -127,10 +129,16 @@ pub fn tray_menu(input: &TrayInput) -> Menu {
     let one = (linked.len() == 1).then(|| linked[0]);
     let busy = input.sessions > 0;
     let all_paused = input.has_project && input.all_paused;
+    let (spend, account) = (spend_line(input), account_line(input));
     let mut items = vec![
         Item::new("status", status_line(input)).disabled(),
-        Item::new("machine", computer_line(input)).disabled(),
-        Item::new("requests", "Waiting for you")
+        Item::new("spend", spend.clone().unwrap_or_default())
+            .disabled()
+            .hidden_if(spend.is_none()),
+        Item::new("account", account.clone().unwrap_or_default())
+            .disabled()
+            .hidden_if(account.is_none()),
+        Item::new("requests", "Waiting for you (1)")
             .disabled()
             .hidden_if(input.backlog.is_none()),
         backlog_item(input),
@@ -139,8 +147,9 @@ pub fn tray_menu(input: &TrayInput) -> Menu {
 
     // Signed out (this install's own cloud isn't linked): the window opens on its sign-in.
     let signed_out = input.has_window && own.is_some_and(|c| !is_linked(c));
+    let expired = own.is_some_and(|c| c.link == LinkState::UnlinkedOnTheWebsite);
     items.push(
-        Item::new("sign_in", "Sign in…")
+        Item::new("sign_in", if expired { "Sign in again…" } else { "Sign in…" })
             .enabled_if(signed_out)
             .hidden_if(!signed_out)
             .does(Action::OpenWindow),
@@ -155,11 +164,6 @@ pub fn tray_menu(input: &TrayInput) -> Menu {
         open_app = open_app.does(open_app_action(c, input.has_project));
     }
     items.push(open_app);
-
-    let slots: Vec<Item> = (0..MAX_LINKS)
-        .flat_map(|i| link_items(input.clouds.get(i), i))
-        .collect();
-    items.push(Item::new("link", "Link to").with(slots));
 
     // Both the plain entry and the many-entry list are there; one is hidden.
     let mut open = Item::new(
@@ -189,21 +193,29 @@ pub fn tray_menu(input: &TrayInput) -> Menu {
             .inline()
             .with(many),
     );
-    items.push(sep("sep.link"));
 
+    // Pause is a submenu that is always there: its choices while work runs, Resume while it's paused.
     items.push(
-        Item::new(
-            "pause",
-            if all_paused {
-                "Resume this computer"
-            } else {
-                "Pause this computer"
-            },
-        )
-        .enabled_if(input.has_project)
-        .does(if all_paused { Action::Resume } else { Action::Pause }),
+        Item::new("pause", if all_paused { "Paused" } else { "Pause work" })
+            .enabled_if(input.has_project)
+            .with(vec![
+                Item::new("pause.until", "Until I resume")
+                    .hidden_if(all_paused)
+                    .does(Action::Pause),
+                Item::new("pause.hour", "For 1 hour")
+                    .hidden_if(all_paused)
+                    .does(Action::PauseHour),
+                Item::new("pause.resume", "Resume work")
+                    .hidden_if(!all_paused)
+                    .does(Action::Resume),
+            ]),
     );
     items.push(Item::new("settings", "Settings…").does(Action::Settings));
+
+    // More: this computer and the setup that is rarely touched.
+    let slots: Vec<Item> = (0..MAX_LINKS)
+        .flat_map(|i| link_items(input.clouds.get(i), i))
+        .collect();
     let mut login = Item::new(
         "start_at_login",
         if input.windows {
@@ -216,19 +228,25 @@ pub fn tray_menu(input: &TrayInput) -> Menu {
     .hidden_if(!input.is_release)
     .does(Action::ToggleStartAtLogin);
     login.checked = input.is_release && input.start_at_login;
-    items.push(login);
     let mut awake = Item::new("keep_awake", "Keep this computer awake")
         .enabled_if(input.keep_awake.is_some())
         .hidden_if(input.keep_awake.is_none())
         .does(Action::ToggleKeepAwake);
     awake.checked = input.keep_awake == Some(true);
-    items.push(awake);
-    items.push(
+    items.push(Item::new("more", "More").with(vec![
+        Item::new("machine", computer_line(input)).disabled(),
+        sep("sep.more"),
+        login,
+        awake,
         Item::new("open_log", "Open the log")
             .enabled_if(input.is_release)
             .hidden_if(!input.is_release)
             .does(Action::OpenLog),
-    );
+        sep("sep.link"),
+        Item::new("link", "Link to").with(slots),
+    ]));
+
+    items.push(sep("sep.quit"));
     items.push(
         Item::new("quit_when_idle", "Quit when idle")
             .enabled_if(busy && input.exit != super::state::Exit::QuittingWhenIdle)

@@ -236,18 +236,64 @@ fn quit_items() {
 }
 
 #[test]
-fn pause_and_resume() {
+fn pause_offers_a_choice_and_resume_replaces_it_while_paused() {
     let m = tray_menu(&input(three()));
-    assert_eq!(get(&m, "pause").text, "Pause this computer");
-    assert_eq!(get(&m, "pause").action, Some(Action::Pause));
+    assert_eq!(get(&m, "pause").text, "Pause work");
+    assert_eq!(get(&m, "pause").action, None);
+    assert_eq!(get(&m, "pause.until").action, Some(Action::Pause));
+    assert_eq!(get(&m, "pause.hour").action, Some(Action::PauseHour));
+    assert!(!get(&m, "pause.until").hidden && !get(&m, "pause.hour").hidden);
+    assert!(get(&m, "pause.resume").hidden);
     let mut i = input(three());
     i.all_paused = true;
     let m = tray_menu(&i);
-    assert_eq!(get(&m, "pause").text, "Resume this computer");
-    assert_eq!(get(&m, "pause").action, Some(Action::Resume));
+    assert_eq!(get(&m, "pause").text, "Paused");
+    assert!(get(&m, "pause.until").hidden && get(&m, "pause.hour").hidden);
+    assert!(!get(&m, "pause.resume").hidden);
+    assert_eq!(get(&m, "pause.resume").action, Some(Action::Resume));
     i.has_project = false;
     assert!(!get(&tray_menu(&i), "pause").enabled);
     assert_eq!(get(&m, "settings").action, Some(Action::Settings));
+}
+
+#[test]
+fn the_setup_items_sit_under_more_and_the_top_has_spend_and_the_account() {
+    let mut i = input(vec![cloud("Production", LinkState::Connected)]);
+    i.is_release = true;
+    i.has_window = true;
+    i.org = Some("Retaskable".into());
+    i.spend = Some(crate::tray::state::Spend {
+        today_cents: 370,
+        daily_cents: 1000,
+    });
+    let m = tray_menu(&i);
+    let more: Vec<&str> = get(&m, "more").children.iter().map(|c| c.id.as_str()).collect();
+    for id in ["machine", "start_at_login", "keep_awake", "open_log", "link"] {
+        assert!(more.contains(&id), "{id} should be under More");
+    }
+    assert_eq!(get(&m, "spend").text, "Today: $3.70 of $10");
+    assert_eq!(get(&m, "account").text, "Signed in · Retaskable · jcnash-pc4");
+    assert!(!get(&m, "spend").hidden && !get(&m, "account").hidden);
+    let top: Vec<&str> = m.items.iter().map(|x| x.id.as_str()).collect();
+    assert!(!top.contains(&"start_at_login") && !top.contains(&"open_log") && !top.contains(&"link"));
+    // Nothing known, no release build: neither line shows.
+    let bare = tray_menu(&input(three()));
+    assert!(get(&bare, "spend").hidden && get(&bare, "account").hidden);
+}
+
+#[test]
+fn signed_out_and_expired_put_sign_in_first_in_words_that_fit() {
+    let mut i = input(vec![cloud("Production", LinkState::NotLinked)]);
+    i.is_release = true;
+    i.has_window = true;
+    let m = tray_menu(&i);
+    assert_eq!(get(&m, "account").text, "Not signed in");
+    assert_eq!(get(&m, "sign_in").text, "Sign in…");
+    assert!(!get(&m, "sign_in").hidden);
+    i.clouds[0].link = LinkState::UnlinkedOnTheWebsite;
+    let m = tray_menu(&i);
+    assert_eq!(get(&m, "account").text, "Sign-in expired");
+    assert_eq!(get(&m, "sign_in").text, "Sign in again…");
 }
 
 #[test]
@@ -264,7 +310,7 @@ fn no_hideable_item_has_a_submenu() {
         // Hidden in at least one state: every item that is hidden here, plus the ones always hideable.
         all.retain(|x| !x.children.is_empty());
         for x in all {
-            if x.id == "link" {
+            if ["link", "pause", "more"].contains(&x.id.as_str()) {
                 continue; // never hidden
             }
             assert!(x.inline, "{} has children but isn't inline", x.id);
