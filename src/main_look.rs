@@ -34,26 +34,12 @@ pub fn is_sha(s: &str) -> bool {
     (7..=64).contains(&s.len()) && s.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
 }
 
-/// `s` cut to `max` UTF-16 units, as the store counts a text.
-fn cut_units(s: &str, max: usize) -> String {
-    let mut used = 0;
-    let mut out = String::new();
-    for c in s.chars() {
-        used += c.len_utf16();
-        if used > max {
-            break;
-        }
-        out.push(c);
-    }
-    out
-}
-
 /// The names the store takes: not empty, each cut short, a bounded list.
 fn names<'a>(list: impl IntoIterator<Item = &'a str>) -> Vec<String> {
     (list.into_iter())
         .map(str::trim)
         .filter(|n| !n.is_empty())
-        .map(|n| cut_units(n, NAME_MAX))
+        .map(|n| crate::text::truncate_utf16(n, NAME_MAX))
         .take(NAMES_MAX)
         .collect()
 }

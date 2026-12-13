@@ -176,20 +176,6 @@ fn piece_value(p: &ResolvedPiece) -> Value {
     }
 }
 
-/// `text` cut to `n` UTF-16 units (JavaScript's `slice(0, n)`), never in the middle of a character.
-fn cut_js(text: &str, n: usize) -> String {
-    let mut out = String::new();
-    let mut used = 0;
-    for c in text.chars() {
-        used += c.len_utf16();
-        if used > n {
-            break;
-        }
-        out.push(c);
-    }
-    out
-}
-
 /// The review for a checked layout and its sentence, within [`REVIEW_MAX_BYTES`]: later variations then pieces are dropped until it
 /// fits (the first variation always stays); `None` when even that does not fit. Only the validated layout and the sentence:
 /// nothing else the person wrote.
@@ -210,7 +196,7 @@ pub fn review_of_with(layout: &ResolvedLayout, sentence: &str, kit: Option<&Valu
         .take(MAX_VARIATIONS)
         .map(|v| {
             json!({
-                "name": cut_js(&v.name, 40),
+                "name": crate::text::truncate_utf16(&v.name, 40),
                 "pieces": v.pieces.iter().take(MAX_PIECES).map(piece_value).collect::<Vec<_>>(),
             })
         })
