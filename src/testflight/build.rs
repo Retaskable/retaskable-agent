@@ -123,7 +123,7 @@ fn steps(project: &ProjectConfig, full: &str, build_number: &str, environment: E
             .staging
             .as_ref()
             .and_then(|s| s.url.as_deref())
-            .map(|u| u.trim().trim_end_matches('/'))
+            .map(crate::text::trim_url)
             .filter(|u| !u.is_empty());
         if let Some(origin) = origin {
             archive.env.push(("RETASKABLE_CLOUD_ORIGIN".into(), origin.into()));

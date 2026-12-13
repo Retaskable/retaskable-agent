@@ -58,13 +58,7 @@ pub fn target(s: &LighthouseSettings) -> Option<Result<Target, String>> {
     if !s.enabled {
         return None;
     }
-    let url = s
-        .staging_url
-        .as_deref()
-        .unwrap_or("")
-        .trim()
-        .trim_end_matches('/')
-        .to_string();
+    let url = crate::text::trim_url(s.staging_url.as_deref().unwrap_or("")).to_string();
     if url.is_empty() {
         return Some(Err(
             "Lighthouse needs a staging url (deploy.staging.url) to run on.".to_string()
