@@ -152,7 +152,7 @@ impl Login for StartAtLogin {
     }
 }
 
-/// Opens the install's window (one-install.md section 4a). Opening while it is already open does nothing.
+/// Opens the install's window (one-install.md section 4a). Opening while it is already open brings it to the front and focuses it.
 pub trait AppWindow: Send + Sync {
     fn open(&self) -> Result<()>;
     /// The agent's settings page, at `url` (a one-time link), in a window of its own.
@@ -167,6 +167,8 @@ pub struct WindowProcess {
     /// Where the agent leaves the code waiting to link this computer (`RETASKABLE_LINK_FILE`), and this computer's name.
     link_file: PathBuf,
     machine: String,
+    /// Where a window already open is asked to come to the front: a file it watches, one per window, in the folder beside `link_file`.
+    focus_dir: PathBuf,
     app: Mutex<Option<std::process::Child>>,
     settings: Mutex<Option<std::process::Child>>,
 }
@@ -176,6 +178,7 @@ impl WindowProcess {
         Self {
             program,
             cloud_origin,
+            focus_dir: link_file.parent().map(Path::to_path_buf).unwrap_or_default(),
             link_file,
             machine,
             app: Mutex::new(None),
@@ -183,17 +186,24 @@ impl WindowProcess {
         }
     }
 
-    /// Starts the window unless the one in `slot` is still open.
+    /// Starts the window unless the one in `slot` is still open, which is asked to come to the front (by the file named `focus`).
     fn start(
         &self,
         slot: &Mutex<Option<std::process::Child>>,
+        focus: &str,
         configure: impl FnOnce(&mut std::process::Command),
     ) -> Result<()> {
         let mut child = slot.lock().unwrap_or_else(|e| e.into_inner());
+        let focus_file = self.focus_dir.join(focus);
         if child.as_mut().is_some_and(|c| matches!(c.try_wait(), Ok(None))) {
+            std::fs::write(&focus_file, b"")
+                .with_context(|| format!("asking the open window to come forward ({})", focus_file.display()))?;
             return Ok(());
         }
+        // A request left from before this window must not bring a new one forward a second time.
+        let _ = std::fs::remove_file(&focus_file);
         let mut cmd = crate::spawn::command(&self.program);
+        cmd.env("RETASKABLE_FOCUS_FILE", &focus_file);
         cmd.stdin(std::process::Stdio::null())
             .stdout(std::process::Stdio::null())
             .stderr(std::process::Stdio::null());
@@ -208,7 +218,7 @@ impl WindowProcess {
 
 impl AppWindow for WindowProcess {
     fn open(&self) -> Result<()> {
-        self.start(&self.app, |c| {
+        self.start(&self.app, "focus-window", |c| {
             c.env("RETASKABLE_CLOUD_ORIGIN", &self.cloud_origin)
                 .env("RETASKABLE_LINK_FILE", &self.link_file)
                 .env("RETASKABLE_MACHINE", &self.machine);
@@ -217,7 +227,7 @@ impl AppWindow for WindowProcess {
 
     /// The one-time link goes in the environment, not the arguments, which any program can list.
     fn settings(&self, url: &str) -> Result<()> {
-        self.start(&self.settings, |c| {
+        self.start(&self.settings, "focus-settings", |c| {
             c.arg("--settings").env("RETASKABLE_SETTINGS_URL", url);
         })
     }
