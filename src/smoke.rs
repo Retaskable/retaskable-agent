@@ -78,7 +78,7 @@ pub fn accept(cfg: &ProjectConfig, args: &Map<String, Value>) -> Result<String, 
         return Err("The task names no commit.".into());
     }
     if let Some(url) = args.get("url").and_then(Value::as_str)
-        && url.trim_end_matches('/') != crate::text::trim_url(target.url.as_deref().unwrap_or_default())
+        && crate::text::trim_url(url) != crate::text::trim_url(target.url.as_deref().unwrap_or_default())
     {
         return Err("The task's url isn't this project's staging url.".into());
     }

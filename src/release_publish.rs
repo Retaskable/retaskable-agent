@@ -86,7 +86,7 @@ async fn linked(link: &dyn CloudToken) -> Result<(String, String), String> {
 
 /// `releaseUrl`: the page's request address, with the project it is for.
 fn page_url(base: &str, project: &str, id: &str) -> Result<reqwest::Url, String> {
-    let mut url = reqwest::Url::parse(&format!("{}/api/agents/releases/{id}", base.trim_end_matches('/')))
+    let mut url = reqwest::Url::parse(&format!("{}/api/agents/releases/{id}", crate::text::trim_url(base)))
         .map_err(|e| e.to_string())?;
     if !project.is_empty() {
         url.query_pairs_mut().append_pair("project", project);

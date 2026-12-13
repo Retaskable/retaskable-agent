@@ -88,7 +88,7 @@ pub async fn fetch(link: &dyn CloudToken, http: &reqwest::Client) -> Listed {
         }
     };
     let sent = http
-        .get(format!("{}/api/agents/projects", url.trim_end_matches('/')))
+        .get(format!("{}/api/agents/projects", crate::text::trim_url(&url)))
         .bearer_auth(token)
         .timeout(ASK_LIMIT)
         .send()

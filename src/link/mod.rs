@@ -43,7 +43,7 @@ pub fn environment_url(name: &str) -> Option<&'static str> {
 
 /// Production, Staging or Local for retaskable.com's three, else Custom.
 pub fn environment_name(url: &str) -> &'static str {
-    match url.trim_end_matches('/') {
+    match crate::text::trim_url(url) {
         "https://retaskable.com" => "Production",
         "https://staging.retaskable.com" => "Staging",
         "http://localhost:8787" => "Local",
@@ -80,7 +80,7 @@ pub fn cloud_url(cfg: &ConfigFile, env: &Env, build: Option<&crate::release::Bui
         })
         .unwrap_or_else(|| DEFAULT_CLOUD_URL.to_string());
     valid_http_url(&url, "cloud")?;
-    Ok(url.trim_end_matches('/').to_string())
+    Ok(crate::text::trim_url(&url).to_string())
 }
 
 /// Parses `url` as an address and requires http or https, before anything is sent to it (link.ts `httpUrl`).

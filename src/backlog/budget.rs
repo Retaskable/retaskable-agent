@@ -136,7 +136,7 @@ impl Budget {
 /// The budget of the store at `base_url`: one for the whole process, whoever builds a client for it.
 pub fn for_store(base_url: &str) -> Arc<Budget> {
     static BUDGETS: OnceLock<Mutex<HashMap<String, Arc<Budget>>>> = OnceLock::new();
-    let key = base_url.trim_end_matches('/').to_ascii_lowercase();
+    let key = crate::text::trim_url(base_url).to_ascii_lowercase();
     let mut budgets = crate::sync::lock(BUDGETS.get_or_init(Default::default));
     budgets
         .entry(key.clone())
