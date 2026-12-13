@@ -500,6 +500,13 @@ fn opening_a_window_that_is_already_open_asks_it_to_come_to_the_front_and_never_
     // The second press: no second window, and a request to the first.
     w.open().unwrap();
     assert!(focus.exists());
+    // The one window says it started (a loaded machine can take a moment); a second would say so too.
+    for _ in 0..100 {
+        if started.exists() {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
     std::thread::sleep(std::time::Duration::from_millis(300));
     assert_eq!(std::fs::read_to_string(&started).unwrap().lines().count(), 1);
     // The settings window has its own file.
