@@ -114,7 +114,8 @@ pub fn questions_json(questions: &[Question]) -> Value {
                 .iter()
                 .map(|o| json!({ "label": crate::text::truncate_utf16(o, LABEL_MAX) }))
                 .collect();
-            let mut o = json!({ "question": crate::text::truncate_utf16(&q.question, QUESTION_MAX), "options": options });
+            let mut o =
+                json!({ "question": crate::text::truncate_utf16(&q.question, QUESTION_MAX), "options": options });
             if q.obvious {
                 o["obvious"] = json!(true);
             }
