@@ -75,6 +75,10 @@ fn content_type(ext: &str) -> &'static str {
     }
 }
 
+/// The page the person's browser shows once the sign-in code is taken: the app's own look (the pop UI library's tokens and parts, in
+/// plain CSS), as one inline-styled page with no script and nothing loaded from anywhere.
+pub const SIGNED_IN_PAGE: &str = include_str!("window_app/signed_in.html");
+
 /// The one-time sign-in code in a request to this computer's loopback listener, or none: only `GET /auth?code=<code> HTTP/1.x`,
 /// with a code of letters, digits, `-` and `_` (the site's own alphabet) and nothing else in the query. Anything else is no sign-in.
 pub fn sign_in_code(request_line: &str) -> Option<String> {
@@ -238,6 +242,17 @@ mod tests {
         }
         assert!(nav_allowed("http://app.localhost/x", "http://app.localhost"));
         assert!(!nav_allowed("http://app.localhost.evil.com/", "http://app.localhost"));
+    }
+
+    #[test]
+    fn the_signed_in_page_is_one_self_contained_page_in_both_colour_schemes() {
+        let page = super::SIGNED_IN_PAGE;
+        assert!(page.contains("You're signed in") && page.contains("prefers-color-scheme:dark"));
+        for external in [
+            "<script", "<link", "<img", "src=", "@import", "url(", "http://", "https://",
+        ] {
+            assert!(!page.contains(external), "{external}");
+        }
     }
 
     #[test]
