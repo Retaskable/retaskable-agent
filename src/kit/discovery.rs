@@ -207,7 +207,11 @@ fn id_of(name: &str, taken: &mut HashSet<String>, pattern: &Regex, lower: bool) 
     let first = id.clone();
     let mut n = 2;
     while taken.contains(&id) || !pattern.is_match(&id) {
-        id = format!("{first}{n}");
+        // The base gives up characters to the number, so a 30-character id still fits a pattern that allows 31 (ids are
+        // ASCII): otherwise the tenth repeat never matches and this loops for ever.
+        let digits = n.to_string();
+        let room = 30usize.saturating_sub(digits.len());
+        id = format!("{}{digits}", &first[..first.len().min(room)]);
         n += 1;
     }
     taken.insert(id.clone());
