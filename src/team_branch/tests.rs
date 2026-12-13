@@ -84,6 +84,27 @@ fn gh_reason_drops_the_graphql_prefix_and_cuts_at_300() {
 }
 
 #[test]
+fn gh_words_keeps_text_without_a_prefix_and_reads_after_the_last_graphql_marker() {
+    assert_eq!(gh_words("  plain failure \n"), "plain failure");
+    assert_eq!(gh_words("gh: GraphQL: outer GraphQL: inner reason"), "inner reason");
+}
+
+#[test]
+fn a_pull_request_reads_from_ghs_json_with_missing_fields_defaulted() {
+    let full: MainPr =
+        serde_json::from_str(r#"{"number":7,"url":"u","mergeable":"CONFLICTING","headRefOid":"abc"}"#).unwrap();
+    assert_eq!(full.number, 7);
+    assert_eq!(full.mergeable, "CONFLICTING");
+    assert_eq!(full.head, "abc");
+    let bare: MainPr = serde_json::from_str(r#"{"number":8,"url":"u"}"#).unwrap();
+    assert_eq!((bare.mergeable.as_str(), bare.head.as_str()), ("", ""));
+    // A pull request GitHub hasn't worked out yet is neither refused as a conflict nor ready-checked here.
+    let mut t = tb();
+    t.main_pr = Some(bare);
+    assert_eq!(ship_refusal(&t), None);
+}
+
+#[test]
 fn items_say_whether_a_sync_is_open_and_whether_one_is_merging() {
     let item = |kind: Option<&str>, status| Item {
         kind: kind.map(str::to_string),

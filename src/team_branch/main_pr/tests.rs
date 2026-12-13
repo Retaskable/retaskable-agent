@@ -108,6 +108,17 @@ fn the_refusals_come_in_the_ts_order_with_its_words() {
     assert_eq!(open_refusal(&t).as_deref(), Some("dev has nothing main doesn't."));
 }
 
+#[test]
+fn a_pull_request_found_open_on_the_second_read_is_named_with_its_branches() {
+    let pr = MainPr {
+        number: 12,
+        url: "u".into(),
+        mergeable: String::new(),
+        head: String::new(),
+    };
+    assert_eq!(found_open(&pr, &tb()), "PR #12 from dev into main is already open.");
+}
+
 /// A fake `gh`: logs its arguments (and what `pr create` read on stdin), and answers by the base branch asked for.
 fn fake_gh(root: &Path) -> PathBuf {
     let path = root.join("gh");
