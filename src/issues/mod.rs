@@ -150,7 +150,7 @@ impl Source {
 
 /// The first line of an error's words.
 pub(crate) fn first_line(words: &str) -> String {
-    words.trim().lines().next().unwrap_or("").to_string()
+    crate::text::first_line(words).unwrap_or("").to_string()
 }
 
 #[cfg(test)]
