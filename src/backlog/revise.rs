@@ -90,3 +90,6 @@ impl Client {
         Ok(answer.get("reopened").and_then(Value::as_bool) == Some(true))
     }
 }
+
+#[cfg(test)]
+mod tests;
