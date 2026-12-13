@@ -37,22 +37,43 @@ pub fn asset_for(root: &Path, uri_path: &str) -> Option<(PathBuf, &'static str)>
     }
     let mut file = root.to_path_buf();
     let mut last = "";
-    for part in path.split('/').filter(|p| !p.is_empty()) {
-        // A part that is not one plain name (`..`, `C:`, an encoded dot) never names a file.
-        if part.contains('%')
-            || Path::new(part).components().any(|c| !matches!(c, Component::Normal(_)))
-            || part.contains(':')
+    for raw in path.split('/').filter(|p| !p.is_empty()) {
+        // Each part is read as the browser meant it (`%40expo` is the `@expo` folder of the icon fonts), then has to be one plain
+        // name: `..`, `C:`, a slash or a backslash that was only encoded never names a file.
+        let part = percent_decoded(raw)?;
+        if part.contains(['/', '\\', '\0', ':'])
+            || Path::new(&part)
+                .components()
+                .any(|c| !matches!(c, Component::Normal(_)))
         {
             return None;
         }
-        file.push(part);
-        last = part;
+        file.push(&part);
+        last = raw;
     }
     if !last.contains('.') {
         file = root.join("index.html");
     }
     let kind = content_type(file.extension().and_then(|e| e.to_str()).unwrap_or(""));
     Some((file, kind))
+}
+
+/// `%XX` sequences in one path part read as the bytes they stand for; none when one is malformed or the result is not UTF-8.
+fn percent_decoded(part: &str) -> Option<String> {
+    let bytes = part.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'%' {
+            let hex = part.get(i + 1..i + 3)?;
+            out.push(u8::from_str_radix(hex, 16).ok()?);
+            i += 3;
+        } else {
+            out.push(bytes[i]);
+            i += 1;
+        }
+    }
+    String::from_utf8(out).ok()
 }
 
 fn content_type(ext: &str) -> &'static str {
@@ -275,6 +296,32 @@ mod tests {
                 (root.join("index.html"), "text/html; charset=utf-8"),
                 "{p}"
             );
+        }
+    }
+
+    #[test]
+    fn an_encoded_name_is_read_as_the_name_it_stands_for() {
+        // The icon fonts live under node_modules/@expo, which the browser asks for as %40expo.
+        let root = Path::new("/bundle");
+        let (file, kind) = asset_for(root, "/assets/node_modules/%40expo/vector-icons/Fonts/Ionicons.abc.ttf").unwrap();
+        assert_eq!(
+            file,
+            root.join("assets/node_modules/@expo/vector-icons/Fonts/Ionicons.abc.ttf")
+        );
+        assert_eq!(kind, "font/ttf");
+        // Encoded dots, slashes, backslashes, colons and NULs still name nothing, and so does a broken escape.
+        for bad in [
+            "/%2e%2e/x.js",
+            "/a/%2E%2E/b.js",
+            "/a%2fb.js",
+            "/a%5cb.js",
+            "/C%3a/x.js",
+            "/a%00b.js",
+            "/a%zz.js",
+            "/a%4",
+            "/%ff.js",
+        ] {
+            assert_eq!(asset_for(root, bad), None, "{bad}");
         }
     }
 
