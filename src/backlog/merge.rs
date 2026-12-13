@@ -164,13 +164,7 @@ const REASON_MAX: usize = 300;
 
 /// `reason` trimmed and cut to [`REASON_MAX`] UTF-16 units, at a character's edge.
 fn reason_fit(reason: &str) -> String {
-    let mut units = 0;
-    (reason.trim().chars())
-        .take_while(|c| {
-            units += c.len_utf16();
-            units <= REASON_MAX
-        })
-        .collect()
+    crate::text::truncate_utf16(reason.trim(), REASON_MAX)
 }
 
 /// What `merge_result` answers: whether the turn is still held, and what is next, if the store says.
