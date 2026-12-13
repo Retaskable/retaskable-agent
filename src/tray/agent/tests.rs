@@ -275,11 +275,46 @@ fn open_on_opens_the_clouds_page_and_refuses_anything_not_http() {
 #[test]
 fn pause_pauses_every_project_and_resume_undoes_it() {
     let r = rig(false);
-    r.agent.click("pause");
+    r.agent.click("pause.until");
     assert!(r.agent_view.paused.reason("a").is_some() && r.agent_view.paused.reason("b").is_some());
-    assert!(last(&r).menu.flatten().iter().any(|i| i.text == "Resume this computer"));
-    r.agent.click("pause");
+    assert!(
+        last(&r)
+            .menu
+            .flatten()
+            .iter()
+            .any(|i| i.id == "pause.resume" && !i.hidden)
+    );
+    r.agent.click("pause.resume");
     assert!(r.agent_view.paused.reason("a").is_none() && r.agent_view.paused.reason("b").is_none());
+}
+
+#[test]
+fn a_pause_for_an_hour_resumes_by_itself_when_it_runs_out() {
+    let r = rig(false);
+    r.agent.click("pause.hour");
+    let reason = r.agent_view.paused.reason("a").unwrap();
+    assert!(reason.starts_with("paused from the tray until "), "{reason}");
+    assert!(
+        last(&r).menu.items[0].text.contains("back in"),
+        "{}",
+        last(&r).menu.items[0].text
+    );
+    // Still running its hour: a refresh leaves it paused.
+    r.agent.refresh();
+    assert!(r.agent_view.paused.reason("a").is_some());
+    // An hour on: the next refresh resumes both.
+    let past = crate::text::iso8601_ago(Duration::from_secs(5));
+    for p in ["a", "b"] {
+        r.agent_view
+            .paused
+            .set(p, Some(format!("paused from the tray until {past}")));
+    }
+    r.agent.refresh();
+    assert!(r.agent_view.paused.reason("a").is_none() && r.agent_view.paused.reason("b").is_none());
+    // A pause that was not timed is never ended by the clock.
+    r.agent.click("pause.until");
+    r.agent.refresh();
+    assert!(r.agent_view.paused.reason("a").is_some());
 }
 
 #[test]
@@ -325,7 +360,7 @@ fn quit_when_idle_waits_for_running_work_then_exits_zero() {
     r.sessions.store(2, Ordering::SeqCst);
     r.agent.refresh();
     r.agent.click("quit_when_idle");
-    assert!(last(&r).menu.items[0].text.contains("quitting when idle (2 sessions)"));
+    assert!(last(&r).menu.items[0].text.contains("quitting when idle (2 things)"));
     assert!(r.quit.codes.lock().unwrap().is_empty());
     let guard = r.restart.hold("a merge");
     r.sessions.store(0, Ordering::SeqCst);
@@ -382,7 +417,13 @@ fn a_project_paused_by_the_store_counts_as_paused() {
             .set(p, crate::view::StorePause::Paused("Paused for everyone".into()));
     }
     r.agent.refresh();
-    assert!(last(&r).menu.flatten().iter().any(|i| i.text == "Resume this computer"));
+    assert!(
+        last(&r)
+            .menu
+            .flatten()
+            .iter()
+            .any(|i| i.id == "pause.resume" && !i.hidden)
+    );
 }
 
 #[derive(Default)]

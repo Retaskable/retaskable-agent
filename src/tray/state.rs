@@ -90,6 +90,19 @@ pub struct TrayInput {
     /// Something has been failing for a while (the shared backlog unreachable for [`ATTENTION_AFTER`]): what, in a
     /// few words. The icon reads Offline, the tooltip and the status line say it.
     pub attention: Option<String>,
+    /// What this computer has spent today and its daily limit (0 = none set); `None` before anything is known.
+    pub spend: Option<Spend>,
+    /// The organisation the projects here belong to, as a person would say it ("Retaskable").
+    pub org: Option<String>,
+    /// While a timed pause is on: how long until work resumes by itself.
+    pub resumes_in: Option<Duration>,
+}
+
+/// Today's spend on this computer, in dollars, and its limit (0 when there is none).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Spend {
+    pub today_cents: u64,
+    pub daily_cents: u64,
 }
 
 /// How long the shared backlog has to keep failing before the tray says so: a blip isn't news.
@@ -177,7 +190,7 @@ pub fn tooltip(input: &TrayInput) -> String {
 /// idle lines for 10 minutes after a restart.
 pub fn status_line(input: &TrayInput) -> String {
     let s = input.sessions;
-    let sessions = format!("{s} session{}", if s == 1 { "" } else { "s" });
+    let sessions = format!("{s} thing{}", if s == 1 { "" } else { "s" });
     let restarted = match &input.exit {
         Exit::Restarted { at, ago } if *ago < RESTARTED_SHOWN => format!(" · restarted at {at}"),
         _ => String::new(),
@@ -194,9 +207,12 @@ pub fn status_line(input: &TrayInput) -> String {
     } else if !input.has_project {
         "no project set up yet".into()
     } else if s > 0 {
-        format!("running ({sessions}){restarted}")
+        format!("working on {s} thing{}{restarted}", if s == 1 { "" } else { "s" })
     } else if paused(input) {
-        format!("paused{restarted}")
+        match input.resumes_in {
+            Some(left) => format!("paused · back in {}{restarted}", duration_words(left)),
+            None => format!("paused{restarted}"),
+        }
     } else {
         format!("idle{restarted}")
     };
@@ -212,4 +228,55 @@ pub fn computer_line(input: &TrayInput) -> String {
         input.tags.join(", ")
     };
     clip(&format!("{} · tags: {tags}", input.machine), TITLE_MAX)
+}
+
+/// "42 min" or "1 h 5 min": how long, rounded up to a minute.
+pub fn duration_words(d: Duration) -> String {
+    let mins = d.as_secs().div_ceil(60).max(1);
+    if mins < 60 {
+        format!("{mins} min")
+    } else if mins.is_multiple_of(60) {
+        format!("{} h", mins / 60)
+    } else {
+        format!("{} h {} min", mins / 60, mins % 60)
+    }
+}
+
+/// "Today: $3.70 of $10", or "Today: $3.70" with no limit; nothing before any spend is known.
+pub fn spend_line(input: &TrayInput) -> Option<String> {
+    let s = input.spend?;
+    if s.today_cents == 0 && s.daily_cents == 0 {
+        return None;
+    }
+    let today = format!("${}.{:02}", s.today_cents / 100, s.today_cents % 100);
+    Some(if s.daily_cents > 0 {
+        format!("Today: {today} of {}", dollars(s.daily_cents))
+    } else {
+        format!("Today: {today}")
+    })
+}
+
+/// 10 not 10.00, 7.5 not 7.50.
+fn dollars(cents: u64) -> String {
+    let t = format!("{}.{:02}", cents / 100, cents % 100);
+    format!("${}", t.trim_end_matches('0').trim_end_matches('.'))
+}
+
+/// The greyed-out line under the spend: who and where this is, or why it isn't. This install's own cloud decides
+/// it; a checkout (not a release build) has none.
+pub fn account_line(input: &TrayInput) -> Option<String> {
+    if !input.is_release {
+        return None;
+    }
+    let own = input.clouds.first()?;
+    let machine = clip(&input.machine, 30);
+    Some(match &own.link {
+        LinkState::NotLinked => "Not signed in".into(),
+        LinkState::Waiting { .. } => "Waiting for you to approve the sign-in".into(),
+        LinkState::UnlinkedOnTheWebsite => "Sign-in expired".into(),
+        LinkState::Offline | LinkState::Connected => match &input.org {
+            Some(org) => format!("Signed in · {org} · {machine}"),
+            None => format!("Signed in · {machine}"),
+        },
+    })
 }
