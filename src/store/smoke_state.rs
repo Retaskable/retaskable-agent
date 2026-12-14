@@ -26,15 +26,6 @@ pub struct SmokeState {
     pub tail: Option<String>,
 }
 
-impl SmokeState {
-    /// Still mid-way when the agent restarted (`waiting` or `running`): the caller starts it
-    /// again rather than leaving it as it stood (06.3-review.md: "A smoke cut off by a restart
-    /// starts again").
-    pub fn resumable(&self) -> bool {
-        matches!(self.status, SmokeStatus::Waiting | SmokeStatus::Running)
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;

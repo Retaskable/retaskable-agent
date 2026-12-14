@@ -78,11 +78,6 @@ pub fn login(program: &str) -> Option<String> {
         .filter(|u| !u.is_empty())
 }
 
-/// Whether `glab` is signed in (`glab auth status`'s exit code).
-pub fn authenticated(program: &str) -> bool {
-    run(program, None, &["auth", "status"]).is_ok_and(|o| o.status.success())
-}
-
 /// The person's own login, then their groups' full paths.
 pub fn list_owners(program: &str) -> Result<Vec<String>> {
     #[derive(Deserialize)]
@@ -233,14 +228,6 @@ esac"#;
         assert_eq!(login(&fake(dir.path(), r#"echo '{"username":""}'"#)), None);
         assert_eq!(login(&fake(dir.path(), "echo not json")), None);
         assert_eq!(login(&fake(dir.path(), FAKE)).as_deref(), Some("jc"));
-    }
-
-    #[test]
-    fn authenticated_follows_the_exit_code() {
-        let dir = tempfile::tempdir().unwrap();
-        assert!(authenticated(&fake(dir.path(), "exit 0")));
-        assert!(!authenticated(&fake(dir.path(), "exit 1")));
-        assert!(!authenticated("/no/such/glab-program"));
     }
 
     #[test]

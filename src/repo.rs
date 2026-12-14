@@ -189,21 +189,6 @@ pub fn github_login() -> Option<String> {
     (!login.is_empty()).then_some(login)
 }
 
-/// Whether `gh` is signed in (`gh auth status`'s exit code).
-pub fn gh_authenticated() -> bool {
-    gh(None, &["auth", "status"]).is_ok_and(|o| o.status.success())
-}
-
-/// `glab api user`'s `username`, or `None` when `glab` isn't signed in.
-pub fn glab_login() -> Option<String> {
-    crate::repo_gitlab::login("glab")
-}
-
-/// Whether `glab` is signed in (`glab auth status`'s exit code).
-pub fn glab_authenticated() -> bool {
-    crate::repo_gitlab::authenticated("glab")
-}
-
 /// The person's own login and their organisations (GitHub) or groups (GitLab), to list repos for
 /// (`listOwners` in `github.ts`). The login is always first.
 pub fn list_owners(host: CodeHost) -> Result<Vec<String>> {
