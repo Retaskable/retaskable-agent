@@ -64,7 +64,7 @@ fn press(m: &Menu, c: &Cursor, k: Key) -> (Cursor, Option<Outcome>) {
 fn header_tooltip_rules_and_hidden_items() {
     let m = menu();
     let lines = plain(&screen(&m, &cursor("settings"), 80, 40));
-    assert!(lines[0].starts_with("Retaskable"));
+    assert!(lines[0].starts_with("Idle"), "{}", lines[0]);
     assert!(lines[1].contains("Production:"));
     assert!(!lines[1].contains("waiting for you"));
     assert!(lines.iter().skip(2).any(|l| l.contains("Settings")));

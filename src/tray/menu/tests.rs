@@ -249,11 +249,11 @@ fn pause_offers_a_choice_and_resume_replaces_it_while_paused() {
 }
 
 #[test]
-fn the_setup_items_are_on_the_settings_page_and_the_top_has_spend_and_the_account() {
+fn the_top_is_one_grey_line_and_the_setup_items_are_on_the_settings_page() {
     let mut i = input(vec![cloud("Production", LinkState::Connected)]);
     i.is_release = true;
     i.has_window = true;
-    i.org = Some("Retaskable".into());
+    i.sessions = 2;
     i.spend = Some(crate::tray::state::Spend {
         today_cents: 370,
         daily_cents: 1000,
@@ -261,16 +261,31 @@ fn the_setup_items_are_on_the_settings_page_and_the_top_has_spend_and_the_accoun
     let m = tray_menu(&i);
     // Start at login, Keep awake, the log and the computer's name left the tray for the settings page's This computer card.
     let all: Vec<String> = m.flatten().iter().map(|x| x.id.clone()).collect();
-    for gone in ["more", "machine", "start_at_login", "keep_awake", "open_log"] {
+    for gone in [
+        "more",
+        "machine",
+        "start_at_login",
+        "keep_awake",
+        "open_log",
+        "spend",
+        "account",
+    ] {
         assert!(!all.iter().any(|x| x == gone), "{gone} should not be in the tray");
     }
     assert!(all.iter().any(|x| x == "link"));
-    assert_eq!(get(&m, "spend").text, "Today: $3.70 of $10");
-    assert_eq!(get(&m, "account").text, "Signed in · Retaskable · jcnash-pc4");
-    assert!(!get(&m, "spend").hidden && !get(&m, "account").hidden);
-    // Nothing known, no release build: neither line shows.
-    let bare = tray_menu(&input(three()));
-    assert!(get(&bare, "spend").hidden && get(&bare, "account").hidden);
+    assert_eq!(get(&m, "status").text, "Working on 2 things · $3.70 of $10 today");
+    assert!(!get(&m, "status").enabled, "the line is grey");
+    // Add an idea… sits right under Open Retaskable, and runs the window's own box.
+    assert_eq!(get(&m, "add_idea").action, Some(Action::AddIdea));
+    assert!(!get(&m, "add_idea").hidden);
+    let top: Vec<&str> = m.items.iter().map(|x| x.id.as_str()).collect();
+    let at = |id: &str| top.iter().position(|x| *x == id).unwrap();
+    assert!(at("status") < at("open_app") && at("open_app") < at("add_idea") && at("add_idea") < at("sep.actions"));
+    assert!(at("sep.actions") < at("pause") && at("pause") < at("settings") && at("settings") < at("quit"));
+    // No window (a checkout, a server): no Add an idea.
+    let mut bare = input(three());
+    bare.has_window = false;
+    assert!(get(&tray_menu(&bare), "add_idea").hidden);
 }
 
 #[test]
@@ -279,12 +294,12 @@ fn signed_out_and_expired_put_sign_in_first_in_words_that_fit() {
     i.is_release = true;
     i.has_window = true;
     let m = tray_menu(&i);
-    assert_eq!(get(&m, "account").text, "Not signed in");
+    assert_eq!(get(&m, "status").text, "Not signed in");
     assert_eq!(get(&m, "sign_in").text, "Sign in…");
     assert!(!get(&m, "sign_in").hidden);
     i.clouds[0].link = LinkState::UnlinkedOnTheWebsite;
     let m = tray_menu(&i);
-    assert_eq!(get(&m, "account").text, "Sign-in expired");
+    assert_eq!(get(&m, "status").text, "Sign-in expired");
     assert_eq!(get(&m, "sign_in").text, "Sign in again…");
 }
 

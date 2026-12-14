@@ -82,8 +82,6 @@ pub struct TrayInput {
     pub attention: Option<String>,
     /// What this computer has spent today and its daily limit (0 = none set); `None` before anything is known.
     pub spend: Option<Spend>,
-    /// The organisation the projects here belong to, as a person would say it ("Retaskable").
-    pub org: Option<String>,
     /// While a timed pause is on: how long until work resumes by itself.
     pub resumes_in: Option<Duration>,
 }
@@ -178,14 +176,14 @@ pub fn tooltip(input: &TrayInput) -> String {
 
 /// The menu's first line (disabled), following `statusLine`; "restarted at 14:05" ends the running, paused and
 /// idle lines for 10 minutes after a restart.
-pub fn status_line(input: &TrayInput) -> String {
+fn status_what(input: &TrayInput) -> String {
     let s = input.sessions;
     let sessions = format!("{s} thing{}", if s == 1 { "" } else { "s" });
     let restarted = match &input.exit {
         Exit::Restarted { at, ago } if *ago < RESTARTED_SHOWN => format!(" · restarted at {at}"),
         _ => String::new(),
     };
-    let what = if input.exit == Exit::QuittingWhenIdle {
+    if input.exit == Exit::QuittingWhenIdle {
         let n = if s > 0 { format!(" ({sessions})") } else { String::new() };
         format!("quitting when idle{n}")
     } else if input.exit == Exit::RestartingForNewCode {
@@ -205,8 +203,30 @@ pub fn status_line(input: &TrayInput) -> String {
         }
     } else {
         format!("idle{restarted}")
-    };
-    format!("Retaskable · {what}")
+    }
+}
+
+/// The tooltip's line: "Retaskable · working on 2 things".
+pub fn status_line(input: &TrayInput) -> String {
+    format!("Retaskable · {}", status_what(input))
+}
+
+/// The menu's one grey line on top (2026-12-14): what the agent is doing and today's spend, "Working on 2 things · $3.70 of $10
+/// today"; while this install is signed out it says that alone ("Not signed in"), since nothing is working.
+pub fn header_line(input: &TrayInput) -> String {
+    if let Some(out) = signed_out_line(input) {
+        return out.into();
+    }
+    let what = status_what(input);
+    let mut chars = what.chars();
+    let what = chars
+        .next()
+        .map(|c| c.to_uppercase().collect::<String>() + chars.as_str())
+        .unwrap_or_default();
+    match spend_words(input) {
+        Some(spend) => format!("{what} · {spend}"),
+        None => what,
+    }
 }
 
 /// "42 min" or "1 h 5 min": how long, rounded up to a minute.
@@ -221,17 +241,17 @@ pub fn duration_words(d: Duration) -> String {
     }
 }
 
-/// "Today: $3.70 of $10", or "Today: $3.70" with no limit; nothing before any spend is known.
-pub fn spend_line(input: &TrayInput) -> Option<String> {
+/// "$3.70 of $10 today" ("$3.70 today" with no limit): this computer's spend today and its `budget.dailyUsd`; none before any spend.
+pub fn spend_words(input: &TrayInput) -> Option<String> {
     let s = input.spend?;
     if s.today_cents == 0 && s.daily_cents == 0 {
         return None;
     }
     let today = format!("${}.{:02}", s.today_cents / 100, s.today_cents % 100);
     Some(if s.daily_cents > 0 {
-        format!("Today: {today} of {}", dollars(s.daily_cents))
+        format!("{today} of {} today", dollars(s.daily_cents))
     } else {
-        format!("Today: {today}")
+        format!("{today} today")
     })
 }
 
@@ -241,21 +261,15 @@ fn dollars(cents: u64) -> String {
     format!("${}", t.trim_end_matches('0').trim_end_matches('.'))
 }
 
-/// The greyed-out line under the spend: who and where this is, or why it isn't. This install's own cloud decides
-/// it; a checkout (not a release build) has none.
-pub fn account_line(input: &TrayInput) -> Option<String> {
+/// Why this install isn't signed in, when it isn't: its own cloud decides it; a checkout (not a release build) has none.
+pub fn signed_out_line(input: &TrayInput) -> Option<&'static str> {
     if !input.is_release {
         return None;
     }
-    let own = input.clouds.first()?;
-    let machine = clip(&input.machine, 30);
-    Some(match &own.link {
-        LinkState::NotLinked => "Not signed in".into(),
-        LinkState::Waiting { .. } => "Waiting for you to approve the sign-in".into(),
-        LinkState::UnlinkedOnTheWebsite => "Sign-in expired".into(),
-        LinkState::Offline | LinkState::Connected => match &input.org {
-            Some(org) => format!("Signed in · {org} · {machine}"),
-            None => format!("Signed in · {machine}"),
-        },
-    })
+    match input.clouds.first()?.link {
+        LinkState::NotLinked => Some("Not signed in"),
+        LinkState::Waiting { .. } => Some("Waiting for you to approve the sign-in"),
+        LinkState::UnlinkedOnTheWebsite => Some("Sign-in expired"),
+        LinkState::Offline | LinkState::Connected => None,
+    }
 }

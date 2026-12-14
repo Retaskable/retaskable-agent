@@ -24,7 +24,6 @@ pub(crate) fn input(clouds: Vec<CloudInput>) -> TrayInput {
         signing_in: None,
         attention: None,
         spend: None,
-        org: None,
         resumes_in: None,
     }
 }
@@ -236,48 +235,51 @@ fn a_timed_pause_says_when_work_comes_back() {
 }
 
 #[test]
-fn the_spend_line_shows_today_and_the_limit_when_there_is_one() {
+fn the_spend_words_show_today_and_the_limit_when_there_is_one() {
     let mut i = input(vec![]);
-    assert_eq!(spend_line(&i), None);
+    assert_eq!(spend_words(&i), None);
     i.spend = Some(Spend {
         today_cents: 0,
         daily_cents: 0,
     });
-    assert_eq!(spend_line(&i), None);
+    assert_eq!(spend_words(&i), None);
     i.spend = Some(Spend {
         today_cents: 370,
         daily_cents: 1000,
     });
-    assert_eq!(spend_line(&i).as_deref(), Some("Today: $3.70 of $10"));
+    assert_eq!(spend_words(&i).as_deref(), Some("$3.70 of $10 today"));
     i.spend = Some(Spend {
         today_cents: 5,
         daily_cents: 750,
     });
-    assert_eq!(spend_line(&i).as_deref(), Some("Today: $0.05 of $7.5"));
+    assert_eq!(spend_words(&i).as_deref(), Some("$0.05 of $7.5 today"));
     i.spend = Some(Spend {
         today_cents: 1234,
         daily_cents: 0,
     });
-    assert_eq!(spend_line(&i).as_deref(), Some("Today: $12.34"));
+    assert_eq!(spend_words(&i).as_deref(), Some("$12.34 today"));
 }
 
 #[test]
-fn the_account_line_says_who_and_where_or_why_not() {
+fn the_header_line_is_what_it_is_doing_and_the_spend_or_why_it_is_signed_out() {
     let mut i = input(vec![cloud("Production", LinkState::Connected)]);
-    assert_eq!(account_line(&i), None, "a checkout has no account line");
-    i.is_release = true;
-    assert_eq!(account_line(&i).as_deref(), Some("Signed in · jcnash-pc4"));
-    i.org = Some("Retaskable".into());
-    assert_eq!(account_line(&i).as_deref(), Some("Signed in · Retaskable · jcnash-pc4"));
-    i.clouds[0].link = LinkState::Offline;
-    assert!(account_line(&i).unwrap().starts_with("Signed in"));
+    i.sessions = 2;
+    i.spend = Some(Spend {
+        today_cents: 370,
+        daily_cents: 1000,
+    });
+    assert_eq!(header_line(&i), "Working on 2 things · $3.70 of $10 today");
+    i.spend = None;
+    assert_eq!(header_line(&i), "Working on 2 things");
+    // Signed out says that alone, in a release build; a checkout has no account to be out of.
     i.clouds[0].link = LinkState::NotLinked;
-    assert_eq!(account_line(&i).as_deref(), Some("Not signed in"));
+    assert_eq!(header_line(&i), "Working on 2 things", "a checkout has no sign-in");
+    i.is_release = true;
+    assert_eq!(header_line(&i), "Not signed in");
     i.clouds[0].link = LinkState::UnlinkedOnTheWebsite;
-    assert_eq!(account_line(&i).as_deref(), Some("Sign-in expired"));
+    assert_eq!(header_line(&i), "Sign-in expired");
     i.clouds[0].link = waiting();
-    assert_eq!(
-        account_line(&i).as_deref(),
-        Some("Waiting for you to approve the sign-in")
-    );
+    assert_eq!(header_line(&i), "Waiting for you to approve the sign-in");
+    i.clouds[0].link = LinkState::Offline;
+    assert_eq!(header_line(&i), "Working on 2 things");
 }

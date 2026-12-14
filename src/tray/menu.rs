@@ -5,7 +5,7 @@
 #[cfg(test)]
 mod tests;
 
-use super::state::{CloudInput, LinkState, TrayInput, account_line, link_text, spend_line, status_line};
+use super::state::{CloudInput, LinkState, TrayInput, header_line, link_text};
 use crate::text::clip;
 
 /// Link to's slots: Production, Staging, Local and a Custom `cloud.url`.
@@ -25,6 +25,8 @@ pub enum Action {
     OpenUrl(String),
     /// The install's own window (one-install.md section 4a).
     OpenWindow,
+    /// Open the window on its Add an idea box.
+    AddIdea,
     Pause,
     /// Pause, then resume by itself an hour on.
     PauseHour,
@@ -126,15 +128,8 @@ pub fn tray_menu(input: &TrayInput) -> Menu {
     let one = (linked.len() == 1).then(|| linked[0]);
     let busy = input.sessions > 0;
     let all_paused = input.has_project && input.all_paused;
-    let (spend, account) = (spend_line(input), account_line(input));
     let mut items = vec![
-        Item::new("status", status_line(input)).disabled(),
-        Item::new("spend", spend.clone().unwrap_or_default())
-            .disabled()
-            .hidden_if(spend.is_none()),
-        Item::new("account", account.clone().unwrap_or_default())
-            .disabled()
-            .hidden_if(account.is_none()),
+        Item::new("status", header_line(input)).disabled(),
         Item::new("requests", "Waiting for you (1)")
             .disabled()
             .hidden_if(input.backlog.is_none()),
@@ -176,6 +171,13 @@ pub fn tray_menu(input: &TrayInput) -> Menu {
         open = open.does(Action::OpenUrl(format!("{}/", c.url)));
     }
     items.push(open);
+    // A new idea, from the menu: the window opens on its Add an idea box. Only an install with a window has one.
+    items.push(
+        Item::new("add_idea", "Add an idea…")
+            .enabled_if(input.has_window)
+            .hidden_if(!input.has_window)
+            .does(Action::AddIdea),
+    );
     let many = (0..MAX_LINKS)
         .map(|i| match linked.get(i).filter(|_| linked.len() > 1) {
             Some(c) => Item::new(format!("open.{i}"), format!("{} ({})", c.name, c.host))
@@ -190,6 +192,8 @@ pub fn tray_menu(input: &TrayInput) -> Menu {
             .inline()
             .with(many),
     );
+
+    items.push(sep("sep.actions"));
 
     // Pause is a submenu that is always there: its choices while work runs, Resume while it's paused.
     items.push(
