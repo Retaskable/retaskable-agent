@@ -340,7 +340,7 @@ fn quit_when_idle_waits_for_running_work_then_exits_zero() {
     r.sessions.store(2, Ordering::SeqCst);
     r.agent.refresh();
     r.agent.click("quit_when_idle");
-    assert!(last(&r).menu.items[0].text.contains("quitting when idle (2 things)"));
+    assert!(last(&r).menu.items[0].text.contains("Quitting when idle (2 things)"));
     assert!(r.quit.codes.lock().unwrap().is_empty());
     let guard = r.restart.hold("a merge");
     r.sessions.store(0, Ordering::SeqCst);
@@ -407,12 +407,17 @@ fn a_project_paused_by_the_store_counts_as_paused() {
 #[derive(Default)]
 struct FakeWindow {
     opened: AtomicUsize,
+    add_idea: AtomicUsize,
     settings: Mutex<Vec<String>>,
 }
 
 impl AppWindow for FakeWindow {
     fn open(&self) -> Result<()> {
         self.opened.fetch_add(1, Ordering::SeqCst);
+        Ok(())
+    }
+    fn add_idea(&self) -> Result<()> {
+        self.add_idea.fetch_add(1, Ordering::SeqCst);
         Ok(())
     }
     fn settings(&self, url: &str) -> Result<()> {
@@ -495,5 +500,65 @@ fn opening_a_window_that_is_already_open_asks_it_to_come_to_the_front_and_never_
         if let Some(c) = slot.lock().unwrap().as_mut() {
             let _ = c.kill();
         }
+    }
+}
+
+#[test]
+fn add_an_idea_asks_the_window_for_its_box_and_does_nothing_without_a_window() {
+    let w = Arc::new(FakeWindow::default());
+    let r = rig_with(true, Some(w.clone()));
+    r.agent.click("add_idea");
+    assert_eq!(w.add_idea.load(Ordering::SeqCst), 1);
+    assert_eq!(
+        w.opened.load(Ordering::SeqCst),
+        0,
+        "it is its own request, not a plain open"
+    );
+    let bare = rig(true);
+    bare.agent.click("add_idea");
+    assert!(bare.opener.urls.lock().unwrap().is_empty());
+}
+
+#[cfg(unix)]
+#[test]
+fn a_window_already_open_is_told_add_idea_in_its_focus_file_and_a_new_one_is_started_with_it() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = tempfile::tempdir().unwrap();
+    let program = dir.path().join("fake-window");
+    let seen = dir.path().join("start");
+    std::fs::write(
+        &program,
+        format!(
+            "#!/bin/sh\necho \"$RETASKABLE_START\" > '{}'\nexec sleep 30\n",
+            seen.display()
+        ),
+    )
+    .unwrap();
+    std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let w = WindowProcess::new(
+        program,
+        "https://retaskable.com".into(),
+        dir.path().join("pending-link.json"),
+        "pc".into(),
+    );
+    w.add_idea().unwrap();
+    for _ in 0..100 {
+        if seen.exists() {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+    std::thread::sleep(std::time::Duration::from_millis(200));
+    assert_eq!(std::fs::read_to_string(&seen).unwrap().trim(), "add-idea");
+    // The second press goes to the open window, in its file.
+    w.add_idea().unwrap();
+    assert_eq!(
+        std::fs::read_to_string(dir.path().join("focus-window")).unwrap(),
+        "add-idea"
+    );
+    w.open().unwrap();
+    assert_eq!(std::fs::read_to_string(dir.path().join("focus-window")).unwrap(), "");
+    if let Some(c) = w.app.lock().unwrap().as_mut() {
+        let _ = c.kill();
     }
 }
