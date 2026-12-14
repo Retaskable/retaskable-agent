@@ -13,8 +13,8 @@ use std::net::{TcpListener, TcpStream};
 use std::time::Duration;
 
 use retaskable_agent::window_app::{
-    ADD_IDEA_SCRIPT, APP_ORIGIN, SIGNED_IN_PAGE, asset_for, init_script, link_event_script, nav_allowed, pending_link,
-    settings_origin, sign_in_code, sign_in_event_script,
+    APP_ORIGIN, SIGNED_IN_PAGE, asset_for, init_script, link_event_script, nav_allowed, pending_link, settings_origin,
+    sign_in_code, sign_in_event_script,
 };
 use tao::dpi::LogicalSize;
 use tao::event::{Event, WindowEvent};
@@ -102,22 +102,15 @@ enum Msg {
     Link(String),
     /// "Open Retaskable" was pressed while this window is open: bring it to the front and focus it.
     Focus,
-    /// "Add an idea…" was pressed: the same, and the page shows its Add an idea box.
-    AddIdea,
 }
 
 /// Watches the file the agent writes to ask an open window to come forward (`RETASKABLE_FOCUS_FILE`): four times a second, takes the file
 /// away and says so.
 fn watch_focus(file: PathBuf, proxy: EventLoopProxy<Msg>) {
     loop {
-        if let Ok(ask) = std::fs::read_to_string(&file) {
+        if file.exists() {
             let _ = std::fs::remove_file(&file);
-            let msg = if ask.trim() == "add-idea" {
-                Msg::AddIdea
-            } else {
-                Msg::Focus
-            };
-            if proxy.send_event(msg).is_err() {
+            if proxy.send_event(Msg::Focus).is_err() {
                 return;
             }
         }
@@ -220,7 +213,7 @@ fn settings_window() -> anyhow::Result<()> {
                 event: WindowEvent::CloseRequested,
                 ..
             } => *flow = ControlFlow::Exit,
-            Event::UserEvent(Msg::Focus | Msg::AddIdea) => bring_forward(&window),
+            Event::UserEvent(Msg::Focus) => bring_forward(&window),
             _ => {}
         }
     });
@@ -252,12 +245,7 @@ fn main() -> anyhow::Result<()> {
         .with_inner_size(LogicalSize::new(1200.0, 800.0))
         .build(&event_loop)?;
     let builder = WebViewBuilder::new()
-        .with_initialization_script(init_script(
-            port,
-            cloud.as_deref(),
-            machine.as_deref(),
-            std::env::var("RETASKABLE_START").ok().as_deref(),
-        ))
+        .with_initialization_script(init_script(port, cloud.as_deref(), machine.as_deref()))
         .with_custom_protocol("app".into(), move |_, request| answer(&root, request.uri().path()))
         .with_url(format!(
             "{}/",
@@ -312,10 +300,6 @@ fn main() -> anyhow::Result<()> {
                 }
             }
             Event::UserEvent(Msg::Focus) => bring_forward(&window),
-            Event::UserEvent(Msg::AddIdea) => {
-                bring_forward(&window);
-                let _ = webview.evaluate_script(ADD_IDEA_SCRIPT);
-            }
             _ => {}
         }
     });

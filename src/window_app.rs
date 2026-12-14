@@ -123,7 +123,7 @@ pub fn sign_in_code(request_line: &str) -> Option<String> {
 
 /// What the page is told before its own scripts run (`readDesktopShell` in the app checks it): where the system browser sends the
 /// sign-in code, and the cloud when it is an https address. Nothing else, and nothing the page can call.
-pub fn init_script(port: u16, cloud_origin: Option<&str>, machine: Option<&str>, start: Option<&str>) -> String {
+pub fn init_script(port: u16, cloud_origin: Option<&str>, machine: Option<&str>) -> String {
     let cloud = cloud_origin
         .filter(|o| {
             o.strip_prefix("https://").is_some_and(|h| {
@@ -140,19 +140,10 @@ pub fn init_script(port: u16, cloud_origin: Option<&str>, machine: Option<&str>,
         .and_then(|m| serde_json::to_string(m).ok())
         .map(|m| format!(",machine:{m}"))
         .unwrap_or_default();
-    // The one thing the agent can ask a window that is starting to do: show its Add an idea box. Nothing else gets through.
-    let start = if start == Some("add-idea") {
-        ",start:\"add-idea\""
-    } else {
-        ""
-    };
     format!(
-        "window.__retaskableDesktop=Object.freeze({{signInReturn:\"http://127.0.0.1:{port}/auth\"{cloud}{machine}{start}}});"
+        "window.__retaskableDesktop=Object.freeze({{signInReturn:\"http://127.0.0.1:{port}/auth\"{cloud}{machine}}});"
     )
 }
-
-/// The script that asks an open page for its Add an idea box: an event, which the app listens for (`ADD_IDEA_EVENT`).
-pub const ADD_IDEA_SCRIPT: &str = "window.dispatchEvent(new CustomEvent('retaskable-add-idea'));";
 
 /// The script that hands the page a sign-in code: an event, which the app listens for (`SIGN_IN_EVENT`). The code is already checked
 /// by [`sign_in_code`], so it is only ever letters, digits, `-` and `_`.
@@ -197,19 +188,10 @@ mod tests {
 
     #[test]
     fn the_page_is_told_the_computers_name_as_a_quoted_string_and_only_a_code_of_plain_characters() {
-        let s = init_script(
-            5000,
-            Some("https://retaskable.com"),
-            Some("Ann's \"Mac\"</script>"),
-            None,
-        );
+        let s = init_script(5000, Some("https://retaskable.com"), Some("Ann's \"Mac\"</script>"));
         assert!(s.contains(r#"machine:"Ann's \"Mac\"</script>""#), "{s}");
-        assert!(!init_script(5000, None, Some("bad\nname"), None).contains("machine"));
-        assert!(!init_script(5000, None, None, None).contains("machine"));
-        // A starting window is asked for the Add an idea box by one word, and by nothing else.
-        assert!(init_script(5000, None, None, Some("add-idea")).contains(r#"start:"add-idea""#));
-        assert!(!init_script(5000, None, None, Some("x\"});alert(1)//")).contains("start"));
-        assert!(!init_script(5000, None, None, None).contains("start"));
+        assert!(!init_script(5000, None, Some("bad\nname")).contains("machine"));
+        assert!(!init_script(5000, None, None).contains("machine"));
         assert_eq!(
             pending_link(r#"{"code":"ABCD-2345","machine":"m"}"#).as_deref(),
             Some("ABCD-2345")
@@ -408,11 +390,11 @@ mod tests {
     fn the_page_is_told_only_its_return_and_an_https_cloud() {
         use super::{init_script, sign_in_event_script};
         assert_eq!(
-            init_script(54321, None, None, None),
+            init_script(54321, None, None),
             "window.__retaskableDesktop=Object.freeze({signInReturn:\"http://127.0.0.1:54321/auth\"});"
         );
         assert!(
-            init_script(54321, Some("https://staging.retaskable.com"), None, None)
+            init_script(54321, Some("https://staging.retaskable.com"), None)
                 .contains(",cloudOrigin:\"https://staging.retaskable.com\"")
         );
         for bad in [
@@ -421,10 +403,7 @@ mod tests {
             "https://a\"b",
             "https://x.com/\"+alert(1)+\"",
         ] {
-            assert!(
-                !init_script(54321, Some(bad), None, None).contains("cloudOrigin"),
-                "{bad}"
-            );
+            assert!(!init_script(54321, Some(bad), None).contains("cloudOrigin"), "{bad}");
         }
         assert_eq!(
             sign_in_event_script("abc-1_Z").unwrap(),

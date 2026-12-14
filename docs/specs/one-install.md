@@ -110,7 +110,3 @@ When the system browser brings the sign-in code back to the window's loopback ad
 ## Icons in the window (2026-12-13)
 
 The window reads a percent-encoded part of a path as the name it stands for before checking it (`%40expo` is the `@expo` folder the icon fonts are in). An encoded dot, slash, backslash, colon or NUL, or a broken escape, still names nothing.
-
-## Add an idea from the tray (2026-12-14)
-
-The tray's **Add an idea…** opens the window on its Add an idea box. An open window is asked through the same focus file as Open Retaskable (`focus-window`), whose content is then `add-idea` instead of empty: the window comes forward and sends its page a `retaskable-add-idea` event. A window that is not open is started with `RETASKABLE_START=add-idea`, which goes into the page's `__retaskableDesktop` as `start:"add-idea"` (that one word and nothing else is passed on); the page shows its box once, at start. The app (Retaskable.com `AddIdeaModal`) listens for both.

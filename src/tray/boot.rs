@@ -211,17 +211,25 @@ pub async fn boot(b: Boot<'_>) -> Option<Shutdown> {
     } else {
         Arc::new(SystemOpener)
     };
+    let clouds: Vec<CloudSlot> = b
+        .clouds
+        .into_iter()
+        .map(|(url, conn)| CloudSlot {
+            name: crate::link::environment_name(&url).into(),
+            url,
+            conn: Arc::new(conn),
+        })
+        .collect();
+    // **Forget** is on the settings page, not the tray's: it is given the same connections.
+    b.settings.set_clouds(
+        clouds
+            .iter()
+            .map(|c| (c.url.clone(), c.conn.clone() as Arc<dyn super::agent::CloudConn>))
+            .collect(),
+    );
     let deps = TrayDeps {
         view: b.view,
-        clouds: b
-            .clouds
-            .into_iter()
-            .map(|(url, conn)| CloudSlot {
-                name: crate::link::environment_name(&url).into(),
-                url,
-                conn: Arc::new(conn),
-            })
-            .collect(),
+        clouds,
         links: Arc::new(b.links),
         sessions: b.sessions,
         restart: b.restart,
