@@ -104,17 +104,6 @@ impl Quit for FakeQuit {
     }
 }
 
-struct FakeLogin(AtomicBool);
-impl Login for FakeLogin {
-    fn is_on(&self) -> bool {
-        self.0.load(Ordering::SeqCst)
-    }
-    fn set(&self, on: bool) -> Result<()> {
-        self.0.store(on, Ordering::SeqCst);
-        Ok(())
-    }
-}
-
 struct FakeSettings(AtomicUsize);
 impl SettingsLink for FakeSettings {
     fn settings_link(&self) -> String {
@@ -133,7 +122,6 @@ pub(crate) struct Rig {
     pub(crate) links: Arc<FakeLinks>,
     opener: Arc<FakeOpener>,
     pub(crate) quit: Arc<FakeQuit>,
-    login: Arc<FakeLogin>,
     sessions: Arc<AtomicUsize>,
     pub(crate) agent_view: Arc<AgentView>,
     restart: Arc<RestartState>,
@@ -164,7 +152,6 @@ pub(crate) fn rig_with(release: bool, window: Option<Arc<dyn AppWindow>>) -> Rig
         Arc::new(FakeQuit::default()),
         Arc::new(FakeView::default()),
     );
-    let login = Arc::new(FakeLogin(AtomicBool::new(false)));
     let sessions = Arc::new(AtomicUsize::new(0));
     let restart = Arc::new(RestartState::default());
     let backlog_links = Arc::new(AtomicUsize::new(0));
@@ -189,11 +176,8 @@ pub(crate) fn rig_with(release: bool, window: Option<Arc<dyn AppWindow>>) -> Rig
         opener: opener.clone(),
         quit: quit.clone(),
         settings: Arc::new(FakeSettings(AtomicUsize::new(0))),
-        login: release.then(|| login.clone() as Arc<dyn Login>),
-        keep_awake: None,
+        is_release: release,
         window,
-        log_file: release.then(|| PathBuf::from("agent.log")),
-        windows: false,
         link_backlog: Arc::new(move || {
             b.fetch_add(1, Ordering::SeqCst);
         }),
@@ -208,7 +192,6 @@ pub(crate) fn rig_with(release: bool, window: Option<Arc<dyn AppWindow>>) -> Rig
         links,
         opener,
         quit,
-        login,
         sessions,
         agent_view,
         restart,
@@ -329,21 +312,18 @@ fn settings_opens_a_fresh_token_link_each_time() {
 }
 
 #[test]
-fn start_at_login_toggles_and_open_the_log_opens_the_file() {
+fn the_tray_has_no_more_menu_for_start_at_login_keep_awake_or_the_log() {
+    // They are on the settings page's This computer card (agent-settings.md section 4.8).
     let r = rig(true);
+    let frame = last(&r);
+    let all = frame.menu.flatten();
+    for gone in ["more", "machine", "start_at_login", "keep_awake", "open_log"] {
+        assert!(!all.iter().any(|i| i.id == gone), "{gone}");
+    }
+    // A click on one of them does nothing.
     r.agent.click("start_at_login");
-    assert!(r.login.is_on());
-    assert!(
-        last(&r)
-            .menu
-            .flatten()
-            .iter()
-            .any(|i| i.id == "start_at_login" && i.checked)
-    );
-    r.agent.click("start_at_login");
-    assert!(!r.login.is_on());
     r.agent.click("open_log");
-    assert_eq!(*r.opener.files.lock().unwrap(), [PathBuf::from("agent.log")]);
+    assert!(r.opener.files.lock().unwrap().is_empty());
 }
 
 #[test]
@@ -376,8 +356,6 @@ fn quit_when_idle_waits_for_running_work_then_exits_zero() {
 #[test]
 fn a_click_on_a_hidden_or_greyed_item_does_nothing() {
     let r = rig(false); // not a release build: these are hidden
-    r.agent.click("start_at_login");
-    r.agent.click("open_log");
     r.agent.click("open_app");
     r.agent.click("quit_when_idle"); // hidden while nothing runs
     r.agent.click("link.2.do"); // no such cloud

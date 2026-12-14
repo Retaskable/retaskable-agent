@@ -24,7 +24,7 @@ use std::path::{Path, PathBuf};
 /// /api/wizard/claude/login` is the same kind of fixed call (`claude auth login`, which opens the person's browser to sign in): no body, no argument.
 /// `POST /api/wizard/approve` `{ id, version }` is a settings save of this computer's own: the person at it allows the project's
 /// waiting command version here (`CommandGates::approve`). It is not a command from retaskable.com and it runs nothing.
-const ALLOWED: [&str; 30] = [
+const ALLOWED: [&str; 32] = [
     "GET /api/health",
     "GET /settings",
     "POST /api/settings/session",
@@ -35,6 +35,8 @@ const ALLOWED: [&str; 30] = [
     "POST /api/settings/programs/{program}",
     "POST /api/settings/programs/{program}/link",
     "POST /api/settings/restart",
+    "GET /api/computer",
+    "POST /api/computer",
     "GET /api/link",
     "POST /api/link/{target}",
     "GET /api/backlog/link",

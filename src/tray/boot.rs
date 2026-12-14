@@ -194,6 +194,14 @@ pub async fn boot(b: Boot<'_>) -> Option<Shutdown> {
         }
     };
     let (login, log_file) = login(b.build, b.exe, b.env);
+    let is_release = login.is_some();
+    // Start at login, Keep awake and the log are on the settings page's **This computer** card, not the tray's.
+    b.settings.set_computer(crate::settings_server::Computer {
+        login,
+        keep_awake: b.keep_awake,
+        log_file,
+        windows: cfg!(windows),
+    });
     let quit: Arc<dyn Quit> = Arc::new(TrayQuit {
         now: b.quit_now,
         exit: b.exit,
@@ -220,11 +228,8 @@ pub async fn boot(b: Boot<'_>) -> Option<Shutdown> {
         opener,
         quit: quit.clone(),
         settings: b.settings,
-        login,
-        keep_awake: b.keep_awake,
+        is_release,
         window: window_beside(b.build, b.exe, b.env),
-        log_file,
-        windows: cfg!(windows),
         link_backlog: b.link_backlog,
     };
     let Some(bin) = bin else {

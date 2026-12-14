@@ -219,3 +219,13 @@ The computer part:
 The Setup tab, shown first while a step is missing, is [setup-wizard.md](setup-wizard.md). Its routes (`GET /api/wizard`, `POST /api/wizard/github`, `/claude`, `/claude/test`, `/ci`, `/approve`) are settings changes of this page's kind, behind the checks of section 4.3 and from this computer only, and `POST /api/settings/session` takes `{ "firstVisit": true }` from the trusted Docker gateway while setup is incomplete (setup-wizard.md section 3.1). `POST /api/wizard/approve` `{ id, version }` is the person at this computer allowing a project's waiting command version here (`CommandGates::approve`, the path the site's `approve_commands` takes; setup-wizard.md section 3.4 step 5). It is a settings save of this computer's own, not a command from retaskable.com. The CI runner's `GH_TOKEN` is the code agent's when it has none of its own (section 3.3 and setup-wizard.md section 2.3).
 
 **The Now tab's engine card** says what an engine is used for from the config: when every kind of work runs on it, "Used for everything (Smart: opus, Fast: sonnet, Cheap: haiku)" (`usedForAll`, `tiers`: the model each tier runs on under that company, `models.smart/fast/cheap` or the company's default), else the kinds of work and the same tiers.
+
+## 4.8 This computer (2026-12-14)
+
+The tray's **More** menu is gone (2026-12-14, the human: "in the desktop app can we move the 'more' options to the settings?"). What was in it that is a setting of this computer is on the settings page's **Settings** tab, in a **This computer** card:
+
+- **Start at login** ("Start with Windows" on Windows) and **Keep this computer awake**: a tick saves at once. Each is there only where this build or OS has a way to: a release build has Start at login, and Keep awake needs a way to hold the OS awake. The card is hidden when it has nothing to show.
+- **The log's path**, in a release build, as text to copy. (The tray's **Open the log** opened the file; the page never opens a file, so it says where it is.)
+- The computer's name and tags line is gone from the tray: the page's **Who this computer works as** says who it is.
+- `GET /api/computer` gives `{ startAtLogin, startAtLoginLabel, keepAwake, logFile }` (`null` where there is no way to) and needs the session. `POST /api/computer` `{ startAtLogin?, keepAwake? }` changes them and answers the same; it is a settings change like the others: the session, its CSRF token, the Origin and Host, this computer only, a JSON body.
+- **Link to** stays in the tray: it holds **Forget**, which the page doesn't have yet.

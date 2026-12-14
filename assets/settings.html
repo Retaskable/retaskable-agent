@@ -253,6 +253,14 @@
             <p class="hint" id="releasesHint" hidden></p>
             <button type="button" class="btn save" id="saveReleases">Save</button>
           </section>
+          <section class="card" id="computerCard" aria-labelledby="computer-h" hidden>
+            <h2 id="computer-h">This computer</h2>
+            <div class="field group">
+              <div class="check" id="loginRow" hidden><input id="startAtLogin" type="checkbox" /><label for="startAtLogin" id="startAtLoginLabel">Start at login</label></div>
+              <div class="check" id="awakeRow" hidden><input id="keepAwake" type="checkbox" /><label for="keepAwake">Keep this computer awake</label></div>
+              <p class="hint" id="logHint" hidden></p>
+            </div>
+          </section>
           <section class="card">
             <div class="head2 inline"><h2>This page</h2><span class="chip warn">Changes need a restart</span></div>
             <div class="field group" id="portGroup">
@@ -594,8 +602,30 @@
 
   function loadLink() { return api("/api/link").then(renderLink); }
 
+  // ---- This computer (agent-settings.md section 4.8): Start at login, Keep awake and the log; a tick saves at once ----
+  function renderComputer(c) {
+    $("loginRow").hidden = c.startAtLogin === null;
+    $("startAtLogin").checked = c.startAtLogin === true;
+    $("startAtLoginLabel").textContent = c.startAtLoginLabel;
+    $("awakeRow").hidden = c.keepAwake === null;
+    $("keepAwake").checked = c.keepAwake === true;
+    $("logHint").hidden = !c.logFile;
+    $("logHint").textContent = c.logFile ? "The log is at " + c.logFile : "";
+    $("computerCard").hidden = c.startAtLogin === null && c.keepAwake === null && !c.logFile;
+  }
+  function loadComputer() { return api("/api/computer").then(renderComputer); }
+  [["startAtLogin", "startAtLogin"], ["keepAwake", "keepAwake"]].forEach(function (pair) {
+    $(pair[0]).addEventListener("change", function () {
+      var body = {};
+      body[pair[1]] = $(pair[0]).checked;
+      api("/api/computer", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) })
+        .then(function (c) { renderComputer(c); setStatus("Saved."); })
+        .catch(function (err) { setStatus("Couldn't change it: " + err.message, true); return loadComputer().catch(function () {}); });
+    });
+  });
+
   function loadExtras() {
-    return Promise.all([loadLink(), RT.projects.load(), RT.programs.load(true)]);
+    return Promise.all([loadLink(), loadComputer(), RT.projects.load(), RT.programs.load(true)]);
   }
 
   // ---- Now tab (agent-settings.md section 4.5) ----
