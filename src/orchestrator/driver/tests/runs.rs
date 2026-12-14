@@ -604,9 +604,17 @@ async fn a_beat_stop_between_polls_ends_the_run_and_starts_no_more_gh() {
         }
         tokio::time::sleep(Duration::from_millis(25)).await;
     }
+    // A read that was in flight when the stop came registers its `gh` tree after that pass; the loop cuts it on a later
+    // pass (the driver passes every moment). Keep passing until that read is over, then count.
+    for _ in 0..60 {
+        pass(&mut rig, &*starter, t0 + Duration::from_secs(62)).await;
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
     let before = w::calls(dir.path()).len();
-    tokio::time::sleep(Duration::from_millis(2500)).await;
-    pass(&mut rig, &*starter, t0 + Duration::from_secs(62)).await;
+    for _ in 0..50 {
+        pass(&mut rig, &*starter, t0 + Duration::from_secs(62)).await;
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
     assert_eq!(w::calls(dir.path()).len(), before, "no gh after the stop");
     let done = script.lock().unwrap().args("run_done");
     assert_eq!(done.len(), 1, "{done:?}");
