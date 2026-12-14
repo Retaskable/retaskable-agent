@@ -29,6 +29,7 @@ use crate::store::MachineStore;
 use crate::tags;
 use crate::tier_models;
 
+mod computer_routes;
 mod first_run;
 mod link_routes;
 mod project_routes;
@@ -37,6 +38,7 @@ mod secrets;
 mod status;
 mod wizard;
 pub(crate) use crate::page_host::not_found_response;
+pub use computer_routes::Computer;
 use save::{SettingsUpdate, save_error_response};
 pub use status::StatusSource;
 
@@ -83,6 +85,8 @@ pub struct SettingsServer {
     secrets: OnceLock<Arc<crate::secrets::Secrets>>,
     /// **Add project** (`add_project`), given once at start.
     add_project: OnceLock<Arc<crate::add_project::AddProject>>,
+    /// **This computer** (`computer_routes`): Start at login, Keep awake and the log, given once by the tray's start.
+    computer: OnceLock<Arc<Computer>>,
     /// The setup wizard's probes and kept answers (`wizard`).
     wizard: wizard::Wizard,
 }
@@ -148,6 +152,7 @@ impl SettingsServer {
             links: OnceLock::new(),
             secrets: OnceLock::new(),
             add_project: OnceLock::new(),
+            computer: OnceLock::new(),
             wizard: wizard::Wizard::default(),
         }
     }
@@ -167,6 +172,11 @@ impl SettingsServer {
             dir: &self.dir,
             env: &self.env,
         }
+    }
+
+    /// Gives the page its **This computer** card; without one `/api/computer` answers that it can't.
+    pub fn set_computer(&self, computer: Computer) {
+        let _ = self.computer.set(Arc::new(computer));
     }
 
     /// Gives the page its Add project flow; without one `/api/projects` answers that it can't.
@@ -326,6 +336,10 @@ pub fn router(settings: Arc<SettingsServer>) -> Router {
         .route("/api/settings", get(get_settings).post(post_settings))
         .route("/api/settings/status", get(status::get_status))
         .route("/api/settings/restart", post(post_restart))
+        .route(
+            "/api/computer",
+            get(computer_routes::get_computer).post(computer_routes::post_computer),
+        )
         .route("/api/link", get(get_link))
         .route("/api/link/{target}", post(link_routes::post_link))
         .route("/api/backlog/link", get(get_backlog_link))
@@ -507,6 +521,8 @@ use {
     std::sync::Mutex,
 };
 
+#[cfg(test)]
+mod computer_tests;
 #[cfg(test)]
 mod link_tests;
 #[cfg(test)]

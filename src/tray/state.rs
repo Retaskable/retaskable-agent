@@ -7,9 +7,6 @@ use std::time::Duration;
 
 use crate::text::clip;
 
-/// Menu titles are one line: longer ones are cut.
-const TITLE_MAX: usize = 70;
-
 /// How long "restarted at 14:05" stays in the status line.
 const RESTARTED_SHOWN: Duration = Duration::from_secs(10 * 60);
 
@@ -73,18 +70,11 @@ pub struct TrayInput {
     pub exit: Exit,
     /// Set while the shared backlog's approval waits for the person at the machine.
     pub backlog: Option<BacklogWait>,
-    /// A release build: Open Retaskable, Start at login and Open the log.
+    /// A release build: Open Retaskable.
     pub is_release: bool,
     /// The install has a window to open (`retaskable-window` beside the executable): Open Retaskable opens it.
     pub has_window: bool,
-    /// Start at login is on (release build only).
-    pub start_at_login: bool,
-    /// Keep this computer awake: on or off, `None` when there is no way to hold it.
-    pub keep_awake: Option<bool>,
-    /// "Start with Windows" instead of "Start at login".
-    pub windows: bool,
     pub machine: String,
-    pub tags: Vec<String>,
     /// A sign-in from Getting started is running, by the tool's name ("GitHub", "Claude"): the status line says so.
     pub signing_in: Option<String>,
     /// Something has been failing for a while (the shared backlog unreachable for [`ATTENTION_AFTER`]): what, in a
@@ -217,17 +207,6 @@ pub fn status_line(input: &TrayInput) -> String {
         format!("idle{restarted}")
     };
     format!("Retaskable · {what}")
-}
-
-/// The greyed-out line under it: "jcnash-pc4 · tags: windows, gpu, display" ("tags: none" with none), cut to a
-/// menu title.
-pub fn computer_line(input: &TrayInput) -> String {
-    let tags = if input.tags.is_empty() {
-        "none".to_string()
-    } else {
-        input.tags.join(", ")
-    };
-    clip(&format!("{} · tags: {tags}", input.machine), TITLE_MAX)
 }
 
 /// "42 min" or "1 h 5 min": how long, rounded up to a minute.

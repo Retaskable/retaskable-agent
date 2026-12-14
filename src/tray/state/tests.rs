@@ -20,11 +20,7 @@ pub(crate) fn input(clouds: Vec<CloudInput>) -> TrayInput {
         backlog: None,
         is_release: false,
         has_window: false,
-        start_at_login: false,
-        keep_awake: None,
-        windows: false,
         machine: "jcnash-pc4".into(),
-        tags: vec![],
         signing_in: None,
         attention: None,
         spend: None,
@@ -176,23 +172,6 @@ fn restarted_ends_the_line_for_ten_minutes() {
     assert_eq!(status_line(&i), "Retaskable · paused · restarted at 14:05");
     i.exit = at(600);
     assert_eq!(status_line(&i), "Retaskable · paused");
-}
-
-#[test]
-fn computer_line_with_and_without_tags() {
-    let mut i = input(vec![]);
-    assert_eq!(computer_line(&i), "jcnash-pc4 · tags: none");
-    i.tags = vec!["windows".into(), "gpu".into(), "display".into()];
-    assert_eq!(computer_line(&i), "jcnash-pc4 · tags: windows, gpu, display");
-}
-
-#[test]
-fn computer_line_is_cut_to_a_menu_title() {
-    let mut i = input(vec![]);
-    i.tags = vec!["x".repeat(100)];
-    let line = computer_line(&i);
-    assert_eq!(line.chars().count(), 70);
-    assert!(line.ends_with('…'));
 }
 
 #[test]

@@ -147,12 +147,9 @@ fn open_on_with_none_one_and_several() {
 #[test]
 fn release_build_shows_its_environment_and_its_own_items() {
     let m = tray_menu(&input(three()));
-    for id in ["open_app", "start_at_login", "open_log"] {
-        assert!(get(&m, id).hidden, "{id}");
-    }
+    assert!(get(&m, "open_app").hidden);
     let mut i = input(vec![cloud("Staging", LinkState::NotLinked)]);
     i.is_release = true;
-    i.start_at_login = true;
     let m = tray_menu(&i);
     assert!(get(&m, "link.1.state").hidden);
     assert!(!get(&m, "link.0.state").hidden);
@@ -161,11 +158,6 @@ fn release_build_shows_its_environment_and_its_own_items() {
         get(&m, "open_app").action,
         Some(Action::Link("https://staging.retaskable.com".into()))
     );
-    assert!(get(&m, "start_at_login").checked);
-    assert_eq!(get(&m, "start_at_login").text, "Start at login");
-    assert_eq!(get(&m, "open_log").action, Some(Action::OpenLog));
-    i.windows = true;
-    assert_eq!(get(&tray_menu(&i), "start_at_login").text, "Start with Windows");
     i.clouds[0].link = LinkState::Connected;
     assert_eq!(
         get(&tray_menu(&i), "open_app").action,
@@ -257,7 +249,7 @@ fn pause_offers_a_choice_and_resume_replaces_it_while_paused() {
 }
 
 #[test]
-fn the_setup_items_sit_under_more_and_the_top_has_spend_and_the_account() {
+fn the_setup_items_are_on_the_settings_page_and_the_top_has_spend_and_the_account() {
     let mut i = input(vec![cloud("Production", LinkState::Connected)]);
     i.is_release = true;
     i.has_window = true;
@@ -267,15 +259,15 @@ fn the_setup_items_sit_under_more_and_the_top_has_spend_and_the_account() {
         daily_cents: 1000,
     });
     let m = tray_menu(&i);
-    let more: Vec<&str> = get(&m, "more").children.iter().map(|c| c.id.as_str()).collect();
-    for id in ["machine", "start_at_login", "keep_awake", "open_log", "link"] {
-        assert!(more.contains(&id), "{id} should be under More");
+    // Start at login, Keep awake, the log and the computer's name left the tray for the settings page's This computer card.
+    let all: Vec<String> = m.flatten().iter().map(|x| x.id.clone()).collect();
+    for gone in ["more", "machine", "start_at_login", "keep_awake", "open_log"] {
+        assert!(!all.iter().any(|x| x == gone), "{gone} should not be in the tray");
     }
+    assert!(all.iter().any(|x| x == "link"));
     assert_eq!(get(&m, "spend").text, "Today: $3.70 of $10");
     assert_eq!(get(&m, "account").text, "Signed in · Retaskable · jcnash-pc4");
     assert!(!get(&m, "spend").hidden && !get(&m, "account").hidden);
-    let top: Vec<&str> = m.items.iter().map(|x| x.id.as_str()).collect();
-    assert!(!top.contains(&"start_at_login") && !top.contains(&"open_log") && !top.contains(&"link"));
     // Nothing known, no release build: neither line shows.
     let bare = tray_menu(&input(three()));
     assert!(get(&bare, "spend").hidden && get(&bare, "account").hidden);
@@ -310,7 +302,7 @@ fn no_hideable_item_has_a_submenu() {
         // Hidden in at least one state: every item that is hidden here, plus the ones always hideable.
         all.retain(|x| !x.children.is_empty());
         for x in all {
-            if ["link", "pause", "more"].contains(&x.id.as_str()) {
+            if ["link", "pause"].contains(&x.id.as_str()) {
                 continue; // never hidden
             }
             assert!(x.inline, "{} has children but isn't inline", x.id);
@@ -320,8 +312,6 @@ fn no_hideable_item_has_a_submenu() {
         "requests",
         "open",
         "open_app",
-        "start_at_login",
-        "open_log",
         "quit_when_idle",
         "request.backlog",
         "open.many",
@@ -334,18 +324,6 @@ fn no_hideable_item_has_a_submenu() {
             assert!(it.children.is_empty(), "{id}");
         }
     }
-}
-
-#[test]
-fn keep_awake_is_shown_ticked_only_where_the_computer_can_be_held() {
-    let mut i = input(vec![cloud("Staging", LinkState::NotLinked)]);
-    assert!(get(&tray_menu(&i), "keep_awake").hidden);
-    i.keep_awake = Some(false);
-    let m = tray_menu(&i);
-    assert!(!get(&m, "keep_awake").hidden && !get(&m, "keep_awake").checked);
-    assert_eq!(get(&m, "keep_awake").action, Some(Action::ToggleKeepAwake));
-    i.keep_awake = Some(true);
-    assert!(get(&tray_menu(&i), "keep_awake").checked);
 }
 
 #[test]

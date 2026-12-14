@@ -5,7 +5,7 @@
 #[cfg(test)]
 mod tests;
 
-use super::state::{CloudInput, LinkState, TrayInput, account_line, computer_line, link_text, spend_line, status_line};
+use super::state::{CloudInput, LinkState, TrayInput, account_line, link_text, spend_line, status_line};
 use crate::text::clip;
 
 /// Link to's slots: Production, Staging, Local and a Custom `cloud.url`.
@@ -30,9 +30,6 @@ pub enum Action {
     PauseHour,
     Resume,
     Settings,
-    ToggleStartAtLogin,
-    ToggleKeepAwake,
-    OpenLog,
     QuitNow,
     QuitWhenIdle,
 }
@@ -212,39 +209,11 @@ pub fn tray_menu(input: &TrayInput) -> Menu {
     );
     items.push(Item::new("settings", "Settings…").does(Action::Settings));
 
-    // More: this computer and the setup that is rarely touched.
+    // Link to: each cloud's state and Link or Forget. (Start at login, Keep awake and the log are on the settings page.)
     let slots: Vec<Item> = (0..MAX_LINKS)
         .flat_map(|i| link_items(input.clouds.get(i), i))
         .collect();
-    let mut login = Item::new(
-        "start_at_login",
-        if input.windows {
-            "Start with Windows"
-        } else {
-            "Start at login"
-        },
-    )
-    .enabled_if(input.is_release)
-    .hidden_if(!input.is_release)
-    .does(Action::ToggleStartAtLogin);
-    login.checked = input.is_release && input.start_at_login;
-    let mut awake = Item::new("keep_awake", "Keep this computer awake")
-        .enabled_if(input.keep_awake.is_some())
-        .hidden_if(input.keep_awake.is_none())
-        .does(Action::ToggleKeepAwake);
-    awake.checked = input.keep_awake == Some(true);
-    items.push(Item::new("more", "More").with(vec![
-        Item::new("machine", computer_line(input)).disabled(),
-        sep("sep.more"),
-        login,
-        awake,
-        Item::new("open_log", "Open the log")
-            .enabled_if(input.is_release)
-            .hidden_if(!input.is_release)
-            .does(Action::OpenLog),
-        sep("sep.link"),
-        Item::new("link", "Link to").with(slots),
-    ]));
+    items.push(Item::new("link", "Link to").with(slots));
 
     items.push(sep("sep.quit"));
     items.push(

@@ -16,7 +16,6 @@ use anyhow::{Context, Result, bail};
 use super::menu::{Action, Menu, tray_menu};
 use super::state::{BacklogWait, CloudInput, Exit, IconState, LinkState, TrayInput, icon_state, tooltip};
 use crate::connector::{CloudHandle, CloudLink};
-use crate::keep_awake::KeepAwake;
 use crate::link::pending::{BacklogWaiting, Links};
 use crate::restart::RestartState;
 use crate::settings_server::SettingsServer;
@@ -263,14 +262,10 @@ pub struct TrayDeps {
     pub opener: Arc<dyn Opener>,
     pub quit: Arc<dyn Quit>,
     pub settings: Arc<dyn SettingsLink>,
-    /// Release builds only: Start at login, Open the log and Open Retaskable.
-    pub login: Option<Arc<dyn Login>>,
-    /// Keep this computer awake, where the OS has a way to hold it.
-    pub keep_awake: Option<Arc<KeepAwake>>,
-    pub log_file: Option<PathBuf>,
+    /// A release build: Open Retaskable. (Start at login, Keep awake and the log are on the settings page.)
+    pub is_release: bool,
     /// The install's own window, when `retaskable-window` is beside the executable.
     pub window: Option<Arc<dyn AppWindow>>,
-    pub windows: bool,
     /// Link the shared backlog's store again.
     pub link_backlog: Arc<dyn Fn() + Send + Sync>,
 }
@@ -357,16 +352,9 @@ impl TrayAgent {
                 unlinked: b.label.starts_with("Unlinked on"),
                 link_page: Some(b.page_url),
             }),
-            is_release: self.deps.login.is_some(),
+            is_release: self.deps.is_release,
             has_window: self.deps.window.is_some(),
-            start_at_login: self.deps.login.as_ref().is_some_and(|l| l.is_on()),
-            keep_awake: self.deps.keep_awake.as_ref().map(|k| {
-                k.tick();
-                k.is_on()
-            }),
-            windows: self.deps.windows,
             machine: self.deps.view.machine.clone(),
-            tags: self.deps.view.tags.get(),
             signing_in: self
                 .deps
                 .view
@@ -590,21 +578,6 @@ impl TrayAgent {
                 Some(w) => w.settings(&self.deps.settings.settings_link())?,
                 None => self.open(&self.deps.settings.settings_link())?,
             },
-            Action::ToggleStartAtLogin => {
-                if let Some(login) = &self.deps.login {
-                    login.set(!login.is_on())?;
-                }
-            }
-            Action::ToggleKeepAwake => {
-                if let Some(k) = &self.deps.keep_awake {
-                    k.set(!k.is_on())?;
-                }
-            }
-            Action::OpenLog => {
-                if let Some(file) = &self.deps.log_file {
-                    self.deps.opener.open_file(file)?;
-                }
-            }
             Action::QuitWhenIdle => self.quitting.store(true, Ordering::SeqCst),
             Action::QuitNow => {
                 self.view.close();
