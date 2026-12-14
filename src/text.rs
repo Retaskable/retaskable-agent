@@ -199,4 +199,33 @@ mod tests {
         assert_eq!(collapse_and_clip("hello\n  world", 20), "hello world");
         assert_eq!(collapse_and_clip("hello   world", 7), "hello …");
     }
+
+    #[test]
+    fn is_blank_is_true_for_empty_and_whitespace_only_text_of_any_kind() {
+        assert!(is_blank(""));
+        assert!(is_blank(" \t\r\n"));
+        assert!(is_blank("\u{a0}\u{2003}"));
+        assert!(!is_blank(" a "));
+    }
+
+    #[test]
+    fn iso8601_in_and_ago_move_the_clock_the_right_way_and_read_back_as_utc() {
+        use std::time::Duration;
+        use time::{OffsetDateTime, format_description::well_known::Rfc3339};
+        let parse = |s: String| {
+            assert!(s.ends_with('Z'), "{s} is UTC");
+            OffsetDateTime::parse(&s, &Rfc3339).unwrap()
+        };
+        let hour = Duration::from_secs(3600);
+        let before = OffsetDateTime::now_utc();
+        let now = parse(now_iso8601());
+        let later = parse(iso8601_in(hour));
+        let earlier = parse(iso8601_ago(hour));
+        let after = OffsetDateTime::now_utc();
+        // Whole seconds only is not promised; allow the sub-second slack of the calls themselves.
+        let slack = time::Duration::seconds(5);
+        assert!(now >= before - slack && now <= after + slack);
+        assert!((later - now - time::Duration::hours(1)).abs() < slack);
+        assert!((now - earlier - time::Duration::hours(1)).abs() < slack);
+    }
 }
