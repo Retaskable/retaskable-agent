@@ -66,6 +66,10 @@ fn percent_decoded(part: &str) -> Option<String> {
     while i < bytes.len() {
         if bytes[i] == b'%' {
             let hex = part.get(i + 1..i + 3)?;
+            // `from_str_radix` takes a leading `+` ("%+f" is not an escape).
+            if !hex.bytes().all(|b| b.is_ascii_hexdigit()) {
+                return None;
+            }
             out.push(u8::from_str_radix(hex, 16).ok()?);
             i += 3;
         } else {
@@ -319,6 +323,7 @@ mod tests {
             "/a%00b.js",
             "/a%zz.js",
             "/a%4",
+            "/a%+f.js",
             "/%ff.js",
         ] {
             assert_eq!(asset_for(root, bad), None, "{bad}");
