@@ -97,14 +97,6 @@ pub fn command(dir: &Path) -> Command {
     cmd
 }
 
-/// Like [`command`], but for a `base` that already starts [`program`] (e.g. wrapped in `nice`):
-/// sets the same PATH and `MSYSTEM` for Git for Windows' launcher, and the working directory.
-pub fn command_from(mut base: Command, dir: &Path) -> Command {
-    apply_launcher_env(&mut base);
-    base.current_dir(dir);
-    base
-}
-
 fn apply_launcher_env(cmd: &mut Command) {
     if let GitLauncher::Real {
         prepend_path, msystem, ..
