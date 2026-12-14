@@ -40,9 +40,8 @@ impl StoreAccess {
     /// (`realDeps().known`). A store that can't be read leaves the lists empty: the session then can't call
     /// anything a duplicate, which is never wrong, only less.
     pub async fn known_titles(&self) -> Known {
-        let token = match self.token().await {
-            Ok(t) => t,
-            Err(_) => return Known::default(),
+        let Ok(token) = self.token().await else {
+            return Known::default();
         };
         let items = self.client.list(self.repo, token.as_deref()).await.unwrap_or_default();
         let ideas = Ideas {

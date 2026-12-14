@@ -84,9 +84,8 @@ pub fn day_file(dir: &Path, at_ms: i64) -> PathBuf {
 
 /// Deletes the day files older than `keep_days` (by their names). Answers the names deleted.
 pub fn prune(dir: &Path, now_ms: i64, keep_days: i64) -> Vec<String> {
-    let names = match std::fs::read_dir(dir) {
-        Ok(entries) => entries,
-        Err(_) => return Vec::new(),
+    let Ok(names) = std::fs::read_dir(dir) else {
+        return Vec::new();
     };
     let oldest = iso_utc_day(now_ms - (keep_days - 1) * DAY_MS);
     let mut gone = Vec::new();
@@ -136,9 +135,8 @@ pub fn read_events(dir: &Path, since: i64, until: i64) -> Vec<Entry> {
         if day < first.as_str() || day > last.as_str() {
             continue;
         }
-        let text = match std::fs::read_to_string(dir.join(&name)) {
-            Ok(t) => t,
-            Err(_) => continue,
+        let Ok(text) = std::fs::read_to_string(dir.join(&name)) else {
+            continue;
         };
         for line in text.split(['\n', '\r']) {
             let line = line.trim();

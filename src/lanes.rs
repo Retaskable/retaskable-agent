@@ -287,9 +287,8 @@ fn link_outside_deps(repo_path: &Path, worktrees_dir: &Path, dir: &Path) -> Resu
             continue;
         }
         let manifest_path = file.split('/').fold(dir.to_path_buf(), |p, part| p.join(part));
-        let text = match std::fs::read_to_string(&manifest_path) {
-            Ok(t) => t,
-            Err(_) => continue,
+        let Ok(text) = std::fs::read_to_string(&manifest_path) else {
+            continue;
         };
         for rel in outside_paths(&text) {
             let file_dir = Path::new(file).parent().unwrap_or_else(|| Path::new(""));
@@ -501,13 +500,11 @@ pub(crate) fn processes_in(dir: &Path) -> Result<Vec<u32>> {
         if line.is_empty() {
             continue;
         }
-        let (pid_str, rest) = match line.split_once(|c: char| c.is_whitespace()) {
-            Some(pair) => pair,
-            None => continue,
+        let Some((pid_str, rest)) = line.split_once(|c: char| c.is_whitespace()) else {
+            continue;
         };
-        let pid: u32 = match pid_str.parse() {
-            Ok(p) => p,
-            Err(_) => continue,
+        let Ok(pid) = pid_str.parse::<u32>() else {
+            continue;
         };
         if pid == self_pid {
             continue;
