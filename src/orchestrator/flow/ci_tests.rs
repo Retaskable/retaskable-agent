@@ -282,3 +282,12 @@ async fn the_label_goes_on_beside_the_checks_when_the_change_is_there_and_the_la
     ci::start(&r.ctx, &mut flow, &r.lane, &mut notes).await;
     assert_eq!(r.gh_calls().len(), calls);
 }
+
+#[test]
+fn a_length_of_time_is_in_plain_words() {
+    assert_eq!(ci::words(0), "0 minutes");
+    assert_eq!(ci::words(1), "1 minute");
+    assert_eq!(ci::words(10), "10 minutes");
+    assert_eq!(ci::words(60), "1 hour");
+    assert_eq!(ci::words(120), "2 hours");
+}

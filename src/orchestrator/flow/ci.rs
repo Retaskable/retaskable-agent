@@ -25,10 +25,11 @@ const NEW_CHANGE_MS: i64 = 20_000;
 const PUSH_SEEN_MS: u64 = 10_000;
 const PUSH_SEEN_EVERY_MS: u64 = 1_000;
 
-fn words(minutes: u32) -> String {
+/// A length of time in plain words: "1 minute", "90 minutes", "2 hours". Zero is "0 minutes", not "0 hours".
+pub(super) fn words(minutes: u32) -> String {
     match minutes {
         1 => "1 minute".into(),
-        m if m % 60 == 0 => format!("{} hour{}", m / 60, if m == 60 { "" } else { "s" }),
+        m if m > 0 && m % 60 == 0 => format!("{} hour{}", m / 60, if m == 60 { "" } else { "s" }),
         m => format!("{m} minutes"),
     }
 }
