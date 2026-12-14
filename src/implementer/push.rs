@@ -58,9 +58,8 @@ pub fn push_branch(git: &Path, dir: &Path, branch: &str) -> Result<()> {
             .args(["push", "-u", "origin", &format!("HEAD:refs/heads/{branch}")]);
         run(push, None, &format!("git push of {branch}"))
     };
-    let first = match push() {
-        Ok(_) => return Ok(()),
-        Err(e) => e,
+    let Err(first) = push() else {
+        return Ok(());
     };
     if !rejected(&format!("{first:#}")) {
         return Err(first);

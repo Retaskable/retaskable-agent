@@ -278,9 +278,8 @@ impl ProjectLoop {
         let Some(repo) = self.repo else {
             return Err("The shared backlog isn't reachable from here yet. Try again in a minute.".into());
         };
-        let token = match shared.links.store_token().await {
-            Ok(Some(token)) => token,
-            _ => return Err("This computer isn't signed in to the shared backlog.".into()),
+        let Ok(Some(token)) = shared.links.store_token().await else {
+            return Err("This computer isn't signed in to the shared backlog.".into());
         };
         let mut agent = claim_agent(shared.links, &self.project);
         agent.week = self.week_use();

@@ -190,9 +190,8 @@ impl ProjectLoop {
                 "The shared backlog isn't reachable from here yet. Try again in a minute.",
             ));
         };
-        let token = match shared.links.store_token().await {
-            Ok(Some(token)) => token,
-            _ => return Err(refused("This computer isn't signed in to the shared backlog.")),
+        let Ok(Some(token)) = shared.links.store_token().await else {
+            return Err(refused("This computer isn't signed in to the shared backlog."));
         };
         match self.client.list(repo, Some(&token)).await {
             Ok(items) => Ok((main, items)),
