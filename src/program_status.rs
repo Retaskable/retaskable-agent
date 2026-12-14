@@ -111,9 +111,8 @@ pub fn env_set(env: &Env, names: &[&str]) -> Vec<String> {
         .collect()
 }
 
-pub fn now_ms() -> u64 {
-    crate::telemetry::now_ms_u64()
-}
+/// Now, in unsigned epoch milliseconds.
+pub use crate::telemetry::now_ms_u64 as now_ms;
 
 /// Writes one program's file.
 #[derive(Debug, Clone)]
