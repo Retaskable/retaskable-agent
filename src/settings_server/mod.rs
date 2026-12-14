@@ -85,6 +85,8 @@ pub struct SettingsServer {
     secrets: OnceLock<Arc<crate::secrets::Secrets>>,
     /// **Add project** (`add_project`), given once at start.
     add_project: OnceLock<Arc<crate::add_project::AddProject>>,
+    /// Each cloud's connection, by url, so the page can **Forget** one (`link_routes::post_forget`), given once by the tray's start.
+    clouds: OnceLock<Vec<(String, Arc<dyn crate::tray::agent::CloudConn>)>>,
     /// **This computer** (`computer_routes`): Start at login, Keep awake and the log, given once by the tray's start.
     computer: OnceLock<Arc<Computer>>,
     /// The setup wizard's probes and kept answers (`wizard`).
@@ -152,6 +154,7 @@ impl SettingsServer {
             links: OnceLock::new(),
             secrets: OnceLock::new(),
             add_project: OnceLock::new(),
+            clouds: OnceLock::new(),
             computer: OnceLock::new(),
             wizard: wizard::Wizard::default(),
         }
@@ -172,6 +175,11 @@ impl SettingsServer {
             dir: &self.dir,
             env: &self.env,
         }
+    }
+
+    /// Gives the page each cloud's connection, for **Forget**.
+    pub fn set_clouds(&self, clouds: Vec<(String, Arc<dyn crate::tray::agent::CloudConn>)>) {
+        let _ = self.clouds.set(clouds);
     }
 
     /// Gives the page its **This computer** card; without one `/api/computer` answers that it can't.
@@ -342,6 +350,7 @@ pub fn router(settings: Arc<SettingsServer>) -> Router {
         )
         .route("/api/link", get(get_link))
         .route("/api/link/{target}", post(link_routes::post_link))
+        .route("/api/link/{target}/forget", post(link_routes::post_forget))
         .route("/api/backlog/link", get(get_backlog_link))
         .route("/api/profile", get(get_profile))
         .route("/api/wizard", get(wizard::get_wizard))
@@ -523,6 +532,8 @@ use {
 
 #[cfg(test)]
 mod computer_tests;
+#[cfg(test)]
+mod forget_tests;
 #[cfg(test)]
 mod link_tests;
 #[cfg(test)]

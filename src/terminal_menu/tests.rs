@@ -88,7 +88,7 @@ fn header_tooltip_rules_and_hidden_items() {
     assert!(busy[1].contains("1 waiting for you"));
     assert!(lines.iter().any(|l| l.starts_with("───")));
     assert!(lines.iter().any(|l| l.contains("› Settings…")));
-    assert!(lines.iter().any(|l| l.contains("Link to ▸")));
+    assert!(lines.iter().any(|l| l.contains("Pause work ▸")));
     // Hidden: release-only items, Waiting for you, the log, Quit when idle.
     for gone in [
         "Open the log",
@@ -222,8 +222,8 @@ fn scrolls_to_keep_the_cursor_in_sight() {
         assert_eq!(lines.len(), 6);
         assert!(lines.iter().any(|l| l.starts_with('›')), "{on}");
     }
-    let first = plain(&screen(&m, &cursor("link"), 80, 6));
-    assert!(first.iter().any(|l| l.contains("Link to")));
+    let first = plain(&screen(&m, &cursor("settings"), 80, 6));
+    assert!(first.iter().any(|l| l.contains("Settings")));
     assert!(screen(&m, &cursor("quit"), 80, 0).is_empty());
 }
 
@@ -259,7 +259,7 @@ fn cursor_stays_on_its_item_as_the_menu_changes() {
     };
     assert!(rows(&before).is_some() && rows(&after).is_some());
     assert_ne!(rows(&before), rows(&after));
-    assert_eq!(press(&after, &c, Key::Down).0.on.as_deref(), Some("link"));
+    assert_eq!(press(&after, &c, Key::Down).0.on.as_deref(), Some("quit_when_idle"));
     // The item goes: the first choosable takes over. The open submenu goes: back to the list.
     let gone = Cursor {
         path: vec!["open.many".into()],

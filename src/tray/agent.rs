@@ -154,8 +154,6 @@ impl Login for StartAtLogin {
 /// Opens the install's window (one-install.md section 4a). Opening while it is already open brings it to the front and focuses it.
 pub trait AppWindow: Send + Sync {
     fn open(&self) -> Result<()>;
-    /// The window on its Add an idea box: opened if it isn't, else brought forward and asked.
-    fn add_idea(&self) -> Result<()>;
     /// The agent's settings page, at `url` (a one-time link), in a window of its own.
     fn settings(&self, url: &str) -> Result<()>;
 }
@@ -188,19 +186,16 @@ impl WindowProcess {
     }
 
     /// Starts the window unless the one in `slot` is still open, which is asked to come to the front (by the file named `focus`).
-    /// `ask` is what the window is to do once it is in front: nothing (empty), or `add-idea`, its Add an idea box. A window that
-    /// starts now is given it as `RETASKABLE_START`; one already open is given it in the file.
     fn start(
         &self,
         slot: &Mutex<Option<std::process::Child>>,
         focus: &str,
-        ask: &str,
         configure: impl FnOnce(&mut std::process::Command),
     ) -> Result<()> {
         let mut child = slot.lock().unwrap_or_else(|e| e.into_inner());
         let focus_file = self.focus_dir.join(focus);
         if child.as_mut().is_some_and(|c| matches!(c.try_wait(), Ok(None))) {
-            std::fs::write(&focus_file, ask)
+            std::fs::write(&focus_file, b"")
                 .with_context(|| format!("asking the open window to come forward ({})", focus_file.display()))?;
             return Ok(());
         }
@@ -208,9 +203,6 @@ impl WindowProcess {
         let _ = std::fs::remove_file(&focus_file);
         let mut cmd = crate::spawn::command(&self.program);
         cmd.env("RETASKABLE_FOCUS_FILE", &focus_file);
-        if !ask.is_empty() {
-            cmd.env("RETASKABLE_START", ask);
-        }
         cmd.stdin(std::process::Stdio::null())
             .stdout(std::process::Stdio::null())
             .stderr(std::process::Stdio::null());
@@ -223,31 +215,18 @@ impl WindowProcess {
     }
 }
 
-/// What a window is asked to do once it is in front: show its Add an idea box.
-pub const ADD_IDEA: &str = "add-idea";
-
-impl WindowProcess {
-    fn open_asking(&self, ask: &str) -> Result<()> {
-        self.start(&self.app, "focus-window", ask, |c| {
+impl AppWindow for WindowProcess {
+    fn open(&self) -> Result<()> {
+        self.start(&self.app, "focus-window", |c| {
             c.env("RETASKABLE_CLOUD_ORIGIN", &self.cloud_origin)
                 .env("RETASKABLE_LINK_FILE", &self.link_file)
                 .env("RETASKABLE_MACHINE", &self.machine);
         })
     }
-}
-
-impl AppWindow for WindowProcess {
-    fn open(&self) -> Result<()> {
-        self.open_asking("")
-    }
-
-    fn add_idea(&self) -> Result<()> {
-        self.open_asking(ADD_IDEA)
-    }
 
     /// The one-time link goes in the environment, not the arguments, which any program can list.
     fn settings(&self, url: &str) -> Result<()> {
-        self.start(&self.settings, "focus-settings", "", |c| {
+        self.start(&self.settings, "focus-settings", |c| {
             c.arg("--settings").env("RETASKABLE_SETTINGS_URL", url);
         })
     }
@@ -565,25 +544,11 @@ impl TrayAgent {
             Action::Link(url) => {
                 self.deps.links.start(url);
             }
-            Action::Forget(url) => {
-                let slot = self
-                    .deps
-                    .clouds
-                    .iter()
-                    .find(|c| &c.url == url)
-                    .context("no such cloud")?;
-                slot.conn.forget()?;
-            }
             Action::LinkBacklog => (self.deps.link_backlog)(),
             Action::OpenUrl(url) => self.open(url)?,
             Action::OpenWindow => {
                 if let Some(w) = &self.deps.window {
                     w.open()?;
-                }
-            }
-            Action::AddIdea => {
-                if let Some(w) = &self.deps.window {
-                    w.add_idea()?;
                 }
             }
             Action::Pause | Action::PauseHour | Action::Resume => {

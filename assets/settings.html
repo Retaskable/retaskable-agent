@@ -564,6 +564,18 @@
     if (e.connected) {
       if (linkWas[target]) setStatus("Linked to " + e.name + ".");
       linkWas[target] = false;
+      // Forget this computer's link to it (not the shared backlog's); it can be linked again with Link.
+      if (can && target !== "backlog") {
+        var forget = h("button", "btn small", "Forget");
+        forget.type = "button";
+        forget.addEventListener("click", function () {
+          forget.disabled = true;
+          api("/api/link/" + target + "/forget", { method: "POST" })
+            .then(function () { setStatus("Forgot the link to " + e.name + "."); return loadLink(); })
+            .catch(function (err) { forget.disabled = false; setStatus("Couldn't forget it: " + err.message, true); });
+        });
+        li.append(forget);
+      }
       return li;
     }
     if (e.working) {

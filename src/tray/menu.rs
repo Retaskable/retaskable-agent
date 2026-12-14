@@ -5,7 +5,7 @@
 #[cfg(test)]
 mod tests;
 
-use super::state::{CloudInput, LinkState, TrayInput, header_line, link_text};
+use super::state::{CloudInput, LinkState, TrayInput, header_line};
 use crate::text::clip;
 
 /// Link to's slots: Production, Staging, Local and a Custom `cloud.url`.
@@ -19,14 +19,11 @@ pub enum Action {
     /// The device flow against that cloud's URL, opening its link page.
     Link(String),
     /// Delete that cloud's token and close its connection.
-    Forget(String),
     /// Link the shared backlog's store again.
     LinkBacklog,
     OpenUrl(String),
     /// The install's own window (one-install.md section 4a).
     OpenWindow,
-    /// Open the window on its Add an idea box.
-    AddIdea,
     Pause,
     /// Pause, then resume by itself an hour on.
     PauseHour,
@@ -171,13 +168,6 @@ pub fn tray_menu(input: &TrayInput) -> Menu {
         open = open.does(Action::OpenUrl(format!("{}/", c.url)));
     }
     items.push(open);
-    // A new idea, from the menu: the window opens on its Add an idea box. Only an install with a window has one.
-    items.push(
-        Item::new("add_idea", "Add an idea…")
-            .enabled_if(input.has_window)
-            .hidden_if(!input.has_window)
-            .does(Action::AddIdea),
-    );
     let many = (0..MAX_LINKS)
         .map(|i| match linked.get(i).filter(|_| linked.len() > 1) {
             Some(c) => Item::new(format!("open.{i}"), format!("{} ({})", c.name, c.host))
@@ -192,8 +182,6 @@ pub fn tray_menu(input: &TrayInput) -> Menu {
             .inline()
             .with(many),
     );
-
-    items.push(sep("sep.actions"));
 
     // Pause is a submenu that is always there: its choices while work runs, Resume while it's paused.
     items.push(
@@ -211,15 +199,9 @@ pub fn tray_menu(input: &TrayInput) -> Menu {
                     .does(Action::Resume),
             ]),
     );
+    items.push(sep("sep.actions"));
     items.push(Item::new("settings", "Settings…").does(Action::Settings));
 
-    // Link to: each cloud's state and Link or Forget. (Start at login, Keep awake and the log are on the settings page.)
-    let slots: Vec<Item> = (0..MAX_LINKS)
-        .flat_map(|i| link_items(input.clouds.get(i), i))
-        .collect();
-    items.push(Item::new("link", "Link to").with(slots));
-
-    items.push(sep("sep.quit"));
     items.push(
         Item::new("quit_when_idle", "Quit when idle")
             .enabled_if(busy && input.exit != super::state::Exit::QuittingWhenIdle)
@@ -238,31 +220,6 @@ fn open_app_action(c: &CloudInput, has_project: bool) -> Action {
         _ if !is_linked(c) => Action::Link(c.url.clone()),
         _ => Action::OpenUrl(format!("{}/{}", c.url, if has_project { "" } else { "start" })),
     }
-}
-
-/// A cloud's two rows in Link to: its state, then what can be done. An empty slot (no Custom cloud) is hidden.
-fn link_items(c: Option<&CloudInput>, i: usize) -> Vec<Item> {
-    let (state_id, do_id) = (format!("link.{i}.state"), format!("link.{i}.do"));
-    let Some(c) = c else {
-        return vec![Item::empty(state_id), Item::empty(do_id)];
-    };
-    let state = clip(&format!("{} ({}): {}", c.name, c.host, link_text(&c.link)), TITLE_MAX);
-    let act = match (&c.link, &c.link_page) {
-        (LinkState::Waiting { code: Some(code) }, Some(page)) => {
-            Item::new(do_id, format!("Open the link page to approve {code}")).does(Action::OpenUrl(page.clone()))
-        }
-        _ if is_linked(c) => Item::new(do_id, format!("Forget {}", c.name)).does(Action::Forget(c.url.clone())),
-        _ => {
-            let again = c.link == LinkState::UnlinkedOnTheWebsite;
-            Item::new(
-                do_id,
-                format!("Link to {}{}", c.name, if again { " again" } else { "" }),
-            )
-            .enabled_if(again || c.link == LinkState::NotLinked)
-            .does(Action::Link(c.url.clone()))
-        }
-    };
-    vec![Item::new(state_id, state).disabled(), act]
 }
 
 /// The shared backlog's approval under Waiting for you; always there, hidden while nothing waits.

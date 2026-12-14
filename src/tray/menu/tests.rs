@@ -65,59 +65,6 @@ fn same_ids_in_every_state() {
 }
 
 #[test]
-fn custom_slot_shows_only_with_a_fourth_cloud() {
-    let m = tray_menu(&input(three()));
-    assert!(get(&m, "link.3.state").hidden && get(&m, "link.3.do").hidden);
-    assert!(!get(&m, "link.2.state").hidden);
-    let mut four = three();
-    four.push(cloud("Custom", LinkState::NotLinked));
-    let m = tray_menu(&input(four));
-    assert_eq!(
-        get(&m, "link.3.state").text,
-        "Custom (custom.retaskable.com): not linked"
-    );
-    assert!(!get(&m, "link.3.do").hidden);
-    let m = tray_menu(&input(vec![cloud("Production", LinkState::NotLinked)]));
-    assert!(get(&m, "link.1.state").hidden);
-}
-
-#[test]
-fn link_items_per_state() {
-    let mut c = three();
-    c[0].link = LinkState::Connected;
-    c[1].link = LinkState::UnlinkedOnTheWebsite;
-    c[2] = cloud("Local", waiting());
-    let m = tray_menu(&input(c));
-    let (p, s, l) = (get(&m, "link.0.do"), get(&m, "link.1.do"), get(&m, "link.2.do"));
-    assert_eq!(
-        (p.text.as_str(), p.action.clone()),
-        (
-            "Forget Production",
-            Some(Action::Forget("https://production.retaskable.com".into()))
-        )
-    );
-    assert_eq!(s.text, "Link to Staging again");
-    assert!(s.enabled);
-    assert_eq!(s.action, Some(Action::Link("https://staging.retaskable.com".into())));
-    assert_eq!(
-        get(&m, "link.2.state").text,
-        "Local (localhost:8787): waiting: WXYZ-2345"
-    );
-    assert_eq!(l.text, "Open the link page to approve WXYZ-2345");
-    assert_eq!(
-        l.action,
-        Some(Action::OpenUrl("https://localhost:8787/link?code=WXYZ-2345".into()))
-    );
-    assert!(!get(&tray_menu(&input(three())), "link.0.do").text.contains("again"));
-    let m = tray_menu(&input(three()));
-    assert_eq!(get(&m, "link.2.do").text, "Link to Local");
-    assert!(get(&m, "link.2.do").enabled);
-    let mut o = three();
-    o[0].link = LinkState::Offline;
-    assert_eq!(get(&tray_menu(&input(o)), "link.0.do").text, "Forget Production");
-}
-
-#[test]
 fn open_on_with_none_one_and_several() {
     let m = tray_menu(&input(three()));
     let open = get(&m, "open");
@@ -151,8 +98,6 @@ fn release_build_shows_its_environment_and_its_own_items() {
     let mut i = input(vec![cloud("Staging", LinkState::NotLinked)]);
     i.is_release = true;
     let m = tray_menu(&i);
-    assert!(get(&m, "link.1.state").hidden);
-    assert!(!get(&m, "link.0.state").hidden);
     assert!(get(&m, "open").hidden);
     assert_eq!(
         get(&m, "open_app").action,
@@ -272,20 +217,19 @@ fn the_top_is_one_grey_line_and_the_setup_items_are_on_the_settings_page() {
     ] {
         assert!(!all.iter().any(|x| x == gone), "{gone} should not be in the tray");
     }
-    assert!(all.iter().any(|x| x == "link"));
+    // Link to (with Forget) moved to the settings page too, and Add an idea… is not in the tray.
+    for gone in ["link", "link.0.state", "link.0.do", "add_idea"] {
+        assert!(!all.iter().any(|x| x == gone), "{gone} should not be in the tray");
+    }
     assert_eq!(get(&m, "status").text, "Working on 2 things · $3.70 of $10 today");
     assert!(!get(&m, "status").enabled, "the line is grey");
-    // Add an idea… sits right under Open Retaskable, and runs the window's own box.
-    assert_eq!(get(&m, "add_idea").action, Some(Action::AddIdea));
-    assert!(!get(&m, "add_idea").hidden);
+    // Three groups, the 1Password way: the line (with Waiting for you), then Open and Pause, then Settings and Quit.
     let top: Vec<&str> = m.items.iter().map(|x| x.id.as_str()).collect();
     let at = |id: &str| top.iter().position(|x| *x == id).unwrap();
-    assert!(at("status") < at("open_app") && at("open_app") < at("add_idea") && at("add_idea") < at("sep.actions"));
-    assert!(at("sep.actions") < at("pause") && at("pause") < at("settings") && at("settings") < at("quit"));
-    // No window (a checkout, a server): no Add an idea.
-    let mut bare = input(three());
-    bare.has_window = false;
-    assert!(get(&tray_menu(&bare), "add_idea").hidden);
+    assert!(at("status") < at("sep.requests") && at("sep.requests") < at("open_app"));
+    assert!(at("open_app") < at("pause") && at("pause") < at("sep.actions"));
+    assert!(at("sep.actions") < at("settings") && at("settings") < at("quit"));
+    assert!(!top.contains(&"sep.quit"), "Settings and Quit are one group");
 }
 
 #[test]
