@@ -26,6 +26,14 @@ pub fn bind_ip(network_on: bool, env: &Env) -> Ipv4Addr {
     }
 }
 
+/// `s` as a hex `u32`; `from_str_radix` alone also takes a leading `+`, which the kernel never prints.
+fn hex_u32(s: &str) -> Option<u32> {
+    if !s.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return None;
+    }
+    u32::from_str_radix(s, 16).ok()
+}
+
 /// The default route's gateway in a `/proc/net/route` table: the row whose destination is `00000000` with the
 /// `RTF_UP` and `RTF_GATEWAY` flags. Addresses there are the kernel's `u32` printed in hex, so little-endian bytes.
 pub fn parse_default_gateway(table: &str) -> Option<Ipv4Addr> {
@@ -34,11 +42,11 @@ pub fn parse_default_gateway(table: &str) -> Option<Ipv4Addr> {
         let [_iface, dest, gateway, flags, ..] = cols.as_slice() else {
             return None;
         };
-        let flags = u32::from_str_radix(flags, 16).ok()?;
+        let flags = hex_u32(flags)?;
         if *dest != "00000000" || flags & 0x3 != 0x3 {
             return None;
         }
-        let gateway = u32::from_str_radix(gateway, 16).ok()?;
+        let gateway = hex_u32(gateway)?;
         (gateway != 0).then(|| Ipv4Addr::from(gateway.to_le_bytes()))
     })
 }
@@ -97,6 +105,14 @@ mod tests {
         assert_eq!(parse_default_gateway(local_only), None);
         let down = "Iface\tDestination\tGateway\tFlags\neth0\t00000000\t0100A8C0\t0002\n";
         assert_eq!(parse_default_gateway(down), None);
+    }
+
+    #[test]
+    fn a_plus_signed_field_is_not_hex() {
+        let plus_gateway = "Iface\tDestination\tGateway\tFlags\neth0\t00000000\t+100A8C0\t0003\n";
+        assert_eq!(parse_default_gateway(plus_gateway), None);
+        let plus_flags = "Iface\tDestination\tGateway\tFlags\neth0\t00000000\t0100A8C0\t+003\n";
+        assert_eq!(parse_default_gateway(plus_flags), None);
     }
 
     #[test]
