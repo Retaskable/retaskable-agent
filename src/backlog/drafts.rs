@@ -134,6 +134,10 @@ pub struct DraftReport {
     /// The user measures the drafter gave (an empty list when none): the store sends a plan with none back, or gives it the default, when the project has Growth on.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub metrics: Option<Value>,
+    /// How the plan releases a change people would notice (an empty object when the drafter said nothing): the store notes a Live
+    /// project's plan that leaves a part out.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub rollout: Option<Value>,
     /// The item the plan revises: `Some(None)` sends `null`, which clears it (the plan is new work after all).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub revises: Option<Option<String>>,

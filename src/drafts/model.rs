@@ -86,6 +86,10 @@ pub struct DrafterResult {
     /// The user measures the plan promises to watch once it is live (the store's `PlanMetric`, growth.md section 4). As the drafter wrote it; the store checks it.
     #[serde(default)]
     pub metrics: Option<Value>,
+    /// How a change people would notice is released: `{ userFacing, flag, stages, turnOffAt, rollback }` (Retaskable.com's
+    /// idea-plan-done.md section 6). As the drafter wrote it; the store checks it against the project's phase.
+    #[serde(default)]
+    pub rollout: Option<Value>,
     /// Only for a plan that revises an item: what is left of it once the change is in. As the drafter wrote it;
     /// [`super::revision::to_revision`] decides what's kept.
     #[serde(default)]
@@ -165,6 +169,14 @@ pub fn drafter_result_schema() -> Value {
                 },
                 "required": ["feature", "name", "measure", "target", "days"]
             } },
+            "rollout": {
+                "type": "object",
+                "properties": {
+                    "userFacing": { "type": "boolean" }, "flag": { "type": "string" }, "stages": { "type": "string" },
+                    "turnOffAt": { "type": "string" }, "rollback": { "type": "string" }
+                },
+                "required": ["userFacing"]
+            },
             "fixes": { "type": "array", "items": {
                 "type": "object",
                 "properties": {
@@ -308,6 +320,24 @@ mod tests {
         assert_eq!(r.questions[0].options, ["Fix", "Tweak", "Feature"]);
         assert_eq!(r.fixes[0].spec_refs.len(), 1);
         assert!(r.breakdown.is_some());
+    }
+
+    /// The plan's `rollout` is kept as the drafter wrote it, and a result without one still parses.
+    #[test]
+    fn rollout_is_optional_and_kept_as_written() {
+        let with = result(
+            json!({ "status": "pr_opened", "summary": "s", "rollout": { "userFacing": true, "flag": "new search" } }),
+        );
+        assert_eq!(with.rollout.unwrap()["flag"], "new search");
+        assert!(
+            result(json!({ "status": "pr_opened", "summary": "s" }))
+                .rollout
+                .is_none()
+        );
+        assert_eq!(
+            drafter_result_schema()["properties"]["rollout"]["required"],
+            json!(["userFacing"])
+        );
     }
 
     #[test]

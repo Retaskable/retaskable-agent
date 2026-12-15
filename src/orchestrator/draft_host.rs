@@ -106,6 +106,8 @@ impl DraftHost for ClaudeDrafts {
                 titles_text(&draft.titles, &themes),
                 draft.revising.clone().unwrap_or_default(),
                 draft.open_items.clone().unwrap_or_default(),
+                // The project's phase and planning notes, as the store handed them over; none from an older store.
+                crate::drafts::planning::planning_text(&draft.other),
             ]
             .into_iter()
             .filter(|t| !t.is_empty())
