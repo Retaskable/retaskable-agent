@@ -10,6 +10,14 @@ pub const APP_ORIGIN: &str = if cfg!(windows) {
     "app://localhost"
 };
 
+/// The page of the app that holds this computer's settings: the one place the window is asked to open on.
+pub const SETTINGS_PATH: &str = "/settings/device";
+
+/// What a request to open the window on a page may name: only that page, or nothing.
+pub fn open_path(text: &str) -> Option<&'static str> {
+    (text.trim() == SETTINGS_PATH).then_some(SETTINGS_PATH)
+}
+
 /// Whether the window may show `url`: only a page of the app's own origin. Everything else (a link in a spec, a pull
 /// request, a sign-in page) opens in the person's browser. The window has no bridge to the agent, so this is what keeps
 /// it an app and nothing more.
