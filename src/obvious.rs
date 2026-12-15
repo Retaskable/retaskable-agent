@@ -63,7 +63,8 @@ pub fn answers(questions: &[Question]) -> Option<Vec<String>> {
 
 /// "Claude went with <answer>: <why>" (the timeline's words, one-tap-or-none.md section 3 step 4).
 pub fn went_with(question: &Question, answer: &str) -> String {
-    match question.why.trim() {
+    let answer = crate::text::squish(answer);
+    match crate::text::squish(&question.why).as_str() {
         "" => format!("Claude went with {answer}"),
         why => format!("Claude went with {answer}: {why}"),
     }
@@ -122,6 +123,18 @@ mod tests {
         let qs = [q("A?", &["first", "second"], true), q("B?", &["yes", "no"], false)];
         assert_eq!(answers(&qs), Some(vec!["first".into(), "yes".into()]));
         assert_eq!(answers_text(&["first".into(), "yes".into()]), "first\nyes");
+    }
+
+    #[test]
+    fn the_timeline_line_is_one_line_when_the_option_or_the_why_runs_over_several() {
+        let q = Question {
+            why: "the spec\nnames it ".into(),
+            ..Default::default()
+        };
+        assert_eq!(
+            went_with(&q, "Rename it,\nkeep the old name"),
+            "Claude went with Rename it, keep the old name: the spec names it"
+        );
     }
 
     #[test]
