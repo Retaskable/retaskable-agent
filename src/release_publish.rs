@@ -16,6 +16,7 @@ use serde_json::{Value, json};
 
 use crate::kept_facts::{FactStore, KeptFacts, RELEASE_NOTE};
 use crate::link::TokenAnswer;
+use crate::telemetry::events::iso_utc_millis;
 use crate::view::CloudToken;
 
 /// `MAX_PUBLISHED_CHARS` (shared/releaseNote.ts).
@@ -104,12 +105,6 @@ async fn refused(res: reqwest::Response) -> String {
     format!("{status} {}", error.unwrap_or_default()).trim().to_string()
 }
 
-fn iso_now(now_ms: i64) -> String {
-    chrono::DateTime::from_timestamp_millis(now_ms)
-        .unwrap_or_default()
-        .to_rfc3339_opts(chrono::SecondsFormat::Millis, true)
-}
-
 /// **Publish**: the page's address, or why not.
 pub async fn publish(
     store: &dyn FactStore,
@@ -161,7 +156,7 @@ pub async fn publish(
             .ok_or_else(|| "retaskable.com didn't answer the page's address".to_string())
     };
     let url = put.await.map_err(|e| format!("Couldn't publish it: {e}"))?;
-    let published = json!({ "id": id, "url": url, "at": iso_now(now_ms), "markdown": markdown });
+    let published = json!({ "id": id, "url": url, "at": iso_utc_millis(now_ms), "markdown": markdown });
     let generated = note["generatedAt"].as_str().unwrap_or_default();
     facts.keep_published(generated, &id, Some(&published));
     facts.flush(store).await;

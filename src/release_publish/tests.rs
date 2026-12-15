@@ -46,7 +46,7 @@ fn rows(note: Value) -> Rows {
 
 fn ready() -> Value {
     json!({ "from": "2026-11-01T00:00:00.000Z", "to": "2026-11-08T00:00:00.000Z", "state": "ready",
-        "markdown": "# What's new", "generatedAt": iso_now(NOW - 60_000), "edited": false })
+        "markdown": "# What's new", "generatedAt": iso_utc_millis(NOW - 60_000), "edited": false })
 }
 
 fn note_of(rows: &Rows) -> Value {
@@ -162,7 +162,7 @@ async fn a_note_that_is_not_ready_or_is_too_long_or_is_already_publishing_is_ref
     // A build that began over 30 minutes ago is lost, so it is no note ready.
     let mut stale = ready();
     stale["state"] = json!("writing");
-    stale["generatedAt"] = json!(iso_now(NOW - 31 * 60_000));
+    stale["generatedAt"] = json!(iso_utc_millis(NOW - 31 * 60_000));
     assert_eq!(refused(stale).await, "There's no note ready to publish.");
     let mut failed = ready();
     failed["state"] = json!("failed");
