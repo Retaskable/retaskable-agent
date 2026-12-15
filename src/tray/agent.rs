@@ -153,7 +153,9 @@ impl Login for StartAtLogin {
 
 /// Opens the install's window (one-install.md section 4a). Opening while it is already open brings it to the front and focuses it.
 pub trait AppWindow: Send + Sync {
-    fn open(&self) -> Result<()>;
+    /// `agent_link` is a one-time link to the agent's own page: the window uses it to sign in to the agent for the app's
+    /// This computer settings (window_bridge.rs), never to show that page.
+    fn open(&self, agent_link: &str) -> Result<()>;
     /// The agent's settings page, at `url` (a one-time link), in a window of its own.
     fn settings(&self, url: &str) -> Result<()>;
 }
@@ -169,7 +171,6 @@ pub struct WindowProcess {
     /// Where a window already open is asked to come to the front: a file it watches, one per window, in the folder beside `link_file`.
     focus_dir: PathBuf,
     app: Mutex<Option<std::process::Child>>,
-    settings: Mutex<Option<std::process::Child>>,
 }
 
 impl WindowProcess {
@@ -181,7 +182,6 @@ impl WindowProcess {
             link_file,
             machine,
             app: Mutex::new(None),
-            settings: Mutex::new(None),
         }
     }
 
@@ -190,12 +190,13 @@ impl WindowProcess {
         &self,
         slot: &Mutex<Option<std::process::Child>>,
         focus: &str,
+        asked: &str,
         configure: impl FnOnce(&mut std::process::Command),
     ) -> Result<()> {
         let mut child = slot.lock().unwrap_or_else(|e| e.into_inner());
         let focus_file = self.focus_dir.join(focus);
         if child.as_mut().is_some_and(|c| matches!(c.try_wait(), Ok(None))) {
-            std::fs::write(&focus_file, b"")
+            std::fs::write(&focus_file, asked)
                 .with_context(|| format!("asking the open window to come forward ({})", focus_file.display()))?;
             return Ok(());
         }
@@ -216,18 +217,36 @@ impl WindowProcess {
 }
 
 impl AppWindow for WindowProcess {
-    fn open(&self) -> Result<()> {
-        self.start(&self.app, "focus-window", |c| {
+    fn open(&self, agent_link: &str) -> Result<()> {
+        // Left in a file only this user reads, not in the environment or the arguments, which other programs can list; a window
+        // that is already open reads it again when its sign-in to the agent runs out (window_bridge.rs).
+        crate::window_bridge::leave_link(&self.focus_dir.join(crate::window_bridge::LINK_FILE), agent_link)
+            .with_context(|| "leaving the window its way in to this computer's settings")?;
+        self.start(&self.app, "focus-window", "", |c| {
             c.env("RETASKABLE_CLOUD_ORIGIN", &self.cloud_origin)
                 .env("RETASKABLE_LINK_FILE", &self.link_file)
+                .env(
+                    "RETASKABLE_AGENT_LINK_FILE",
+                    self.focus_dir.join(crate::window_bridge::LINK_FILE),
+                )
                 .env("RETASKABLE_MACHINE", &self.machine);
         })
     }
 
-    /// The one-time link goes in the environment, not the arguments, which any program can list.
+    /// This computer's settings are a page of the app (settings-in-app.md): the app's window, opened on it (or turned to it when
+    /// already open). The one-time link is left in a file for the window's bridge, never in the environment or the arguments.
     fn settings(&self, url: &str) -> Result<()> {
-        self.start(&self.settings, "focus-settings", |c| {
-            c.arg("--settings").env("RETASKABLE_SETTINGS_URL", url);
+        crate::window_bridge::leave_link(&self.focus_dir.join(crate::window_bridge::LINK_FILE), url)
+            .with_context(|| "leaving the window its way in to this computer's settings")?;
+        self.start(&self.app, "focus-window", crate::window_app::SETTINGS_PATH, |c| {
+            c.env("RETASKABLE_CLOUD_ORIGIN", &self.cloud_origin)
+                .env("RETASKABLE_LINK_FILE", &self.link_file)
+                .env("RETASKABLE_MACHINE", &self.machine)
+                .env(
+                    "RETASKABLE_AGENT_LINK_FILE",
+                    self.focus_dir.join(crate::window_bridge::LINK_FILE),
+                )
+                .env("RETASKABLE_OPEN_PATH", crate::window_app::SETTINGS_PATH);
         })
     }
 }
@@ -464,7 +483,7 @@ impl TrayAgent {
         if signed_out
             && !self.prompted.swap(true, Ordering::SeqCst)
             && let Some(w) = &self.deps.window
-            && let Err(e) = w.open()
+            && let Err(e) = w.open(&self.deps.settings.settings_link())
         {
             tracing::warn!("tray: couldn't open the sign-in window: {e:#}");
         }
@@ -548,7 +567,7 @@ impl TrayAgent {
             Action::OpenUrl(url) => self.open(url)?,
             Action::OpenWindow => {
                 if let Some(w) = &self.deps.window {
-                    w.open()?;
+                    w.open(&self.deps.settings.settings_link())?;
                 }
             }
             Action::Pause | Action::PauseHour | Action::Resume => {

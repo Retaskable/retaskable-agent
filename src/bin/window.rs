@@ -1,6 +1,7 @@
 //! `retaskable-window`: the app, in a window of its own (docs/specs/one-install.md), a second process of the same install
 //! that the agent's tray opens. It shows the app that ships with the install, from a local origin, never a website: the
-//! app's own sign-in screen when nobody is signed in. No bridge to the agent and no injected script, and any link to
+//! app's own sign-in screen when nobody is signed in. The one way to the agent is the bridge for This computer's settings
+//! (window_bridge.rs), and the injected script only says who the window is; and any link to
 //! elsewhere opens in the person's browser. Closing the window never stops the agent.
 //!
 //! The app's files are the folder `app/` beside this executable (a `.app`'s `Contents/Resources/app`), or `RETASKABLE_APP_DIR`.
@@ -13,9 +14,10 @@ use std::net::{TcpListener, TcpStream};
 use std::time::Duration;
 
 use retaskable_agent::window_app::{
-    APP_ORIGIN, SIGNED_IN_PAGE, asset_for, init_script, link_event_script, nav_allowed, pending_link, settings_origin,
-    sign_in_code, sign_in_event_script,
+    APP_ORIGIN, SIGNED_IN_PAGE, asset_for, init_script, link_event_script, nav_allowed, open_path, pending_link,
+    settings_origin, sign_in_code, sign_in_event_script,
 };
+use retaskable_agent::window_bridge::{Bridge, MORE_SETTINGS, PREFIX};
 use tao::dpi::LogicalSize;
 use tao::event::{Event, WindowEvent};
 use tao::event_loop::{ControlFlow, EventLoopBuilder, EventLoopProxy};
@@ -101,7 +103,7 @@ enum Msg {
     /// The code waiting to link this computer (`pending-link.json`), until the agent takes the file away.
     Link(String),
     /// "Open Retaskable" was pressed while this window is open: bring it to the front and focus it.
-    Focus,
+    Focus(Option<&'static str>),
 }
 
 /// Watches the file the agent writes to ask an open window to come forward (`RETASKABLE_FOCUS_FILE`): four times a second, takes the file
@@ -109,8 +111,12 @@ enum Msg {
 fn watch_focus(file: PathBuf, proxy: EventLoopProxy<Msg>) {
     loop {
         if file.exists() {
+            let asked = std::fs::read_to_string(&file).ok();
             let _ = std::fs::remove_file(&file);
-            if proxy.send_event(Msg::Focus).is_err() {
+            if proxy
+                .send_event(Msg::Focus(asked.as_deref().and_then(open_path)))
+                .is_err()
+            {
                 return;
             }
         }
@@ -213,10 +219,24 @@ fn settings_window() -> anyhow::Result<()> {
                 event: WindowEvent::CloseRequested,
                 ..
             } => *flow = ControlFlow::Exit,
-            Event::UserEvent(Msg::Focus) => bring_forward(&window),
+            Event::UserEvent(Msg::Focus(_)) => bring_forward(&window),
             _ => {}
         }
     });
+}
+
+/// Starts this program again as the agent's own settings page, at `url`: its one-time link goes in the environment, as the tray's did.
+fn open_settings_window(url: &str) -> bool {
+    std::env::current_exe()
+        .ok()
+        .and_then(|exe| {
+            retaskable_agent::spawn::command(exe)
+                .arg("--settings")
+                .env("RETASKABLE_SETTINGS_URL", url)
+                .spawn()
+                .ok()
+        })
+        .is_some()
 }
 
 fn main() -> anyhow::Result<()> {
@@ -240,20 +260,76 @@ fn main() -> anyhow::Result<()> {
         std::thread::spawn(move || watch_focus(PathBuf::from(file), proxy));
     }
     let machine = std::env::var("RETASKABLE_MACHINE").ok();
+    let bridge =
+        std::env::var_os("RETASKABLE_AGENT_LINK_FILE").map(|f| std::sync::Arc::new(Bridge::new(PathBuf::from(f))));
     let window = WindowBuilder::new()
         .with_title("Retaskable")
         .with_inner_size(LogicalSize::new(1200.0, 800.0))
         .build(&event_loop)?;
     let builder = WebViewBuilder::new()
         .with_initialization_script(init_script(port, cloud.as_deref(), machine.as_deref()))
-        .with_custom_protocol("app".into(), move |_, request| answer(&root, request.uri().path()))
-        .with_url(format!(
-            "{}/",
-            if cfg!(windows) {
-                "http://app.localhost"
-            } else {
-                "app://localhost"
+        .with_asynchronous_custom_protocol("app".into(), move |_, request, responder| {
+            let path = request.uri().path().to_string();
+            // The app's This computer settings: asked under /this-computer/, carried to the agent's own port (window_bridge.rs).
+            if let (true, Some(bridge)) = (path.starts_with(PREFIX), &bridge) {
+                let bridge = bridge.clone();
+                // "More settings": the agent's own page, for what the app's pages don't hold yet, in a window of its own.
+                if path == MORE_SETTINGS {
+                    std::thread::spawn(move || {
+                        let ok = bridge
+                            .page_link()
+                            .map(|url| open_settings_window(&url))
+                            .unwrap_or(false);
+                        responder.respond(
+                            Response::builder()
+                                .status(if ok { 200 } else { 502 })
+                                .header(CONTENT_TYPE, "application/json")
+                                .body(Cow::Owned(
+                                    if ok {
+                                        br#"{"opened":true}"#.to_vec()
+                                    } else {
+                                        br#"{"error":"The settings page didn't open. Open Retaskable again from the tray's menu."}"#.to_vec()
+                                    },
+                                ))
+                                .expect("a response"),
+                        );
+                    });
+                    return;
+                }
+                let method = request.method().to_string();
+                let target = request
+                    .uri()
+                    .path_and_query()
+                    .map(|p| p.as_str().to_string())
+                    .unwrap_or(path);
+                let content_type = request
+                    .headers()
+                    .get(CONTENT_TYPE)
+                    .and_then(|v| v.to_str().ok())
+                    .map(str::to_string);
+                let body = request.into_body();
+                std::thread::spawn(move || {
+                    let r = bridge.call(&method, &target, &body, content_type.as_deref());
+                    responder.respond(
+                        Response::builder()
+                            .status(r.status)
+                            .header(CONTENT_TYPE, r.content_type)
+                            .header("Cache-Control", "no-store")
+                            .body(Cow::Owned(r.body))
+                            .expect("a response with a status and a type"),
+                    );
+                });
+                return;
             }
+            responder.respond(answer(&root, &path));
+        })
+        .with_url(format!(
+            "{APP_ORIGIN}{}",
+            std::env::var("RETASKABLE_OPEN_PATH")
+                .ok()
+                .as_deref()
+                .and_then(open_path)
+                .unwrap_or("/")
         ))
         .with_navigation_handler(|u| {
             let ok = nav_allowed(&u, APP_ORIGIN);
@@ -299,7 +375,13 @@ fn main() -> anyhow::Result<()> {
                     let _ = webview.evaluate_script(&script);
                 }
             }
-            Event::UserEvent(Msg::Focus) => bring_forward(&window),
+            Event::UserEvent(Msg::Focus(page)) => {
+                bring_forward(&window);
+                // Settings… while the window is open: turn it to the page (only the one page the agent may ask for).
+                if let Some(page) = page {
+                    let _ = webview.evaluate_script(&format!("window.location.assign(\"{APP_ORIGIN}{page}\")"));
+                }
+            }
             _ => {}
         }
     });

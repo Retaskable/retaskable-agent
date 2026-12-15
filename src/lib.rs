@@ -170,4 +170,5 @@ pub mod unlink;
 pub mod usage_check;
 pub mod view;
 pub mod window_app;
+pub mod window_bridge;
 pub mod work_signal;

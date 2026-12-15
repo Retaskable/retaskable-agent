@@ -752,3 +752,30 @@ async fn the_page_has_the_cursor_may_also_run_box_hidden_until_a_role_is_on_curs
     assert!(body.contains(r#"group.hidden = !rows || s.engine !== "cursor""#));
     assert!(body.contains(r#"JSON.stringify({ cursorAllow: { project: row.project, allow: area.value } })"#));
 }
+
+#[tokio::test]
+async fn a_page_link_is_made_only_for_a_signed_in_session_with_csrf_and_signs_in_once() {
+    let (settings, _dir) = test_server();
+    let app = app(settings.clone());
+    let (cookie, csrf) = sign_in(&app, &settings).await;
+    let post = |cookie: &str, csrf: &str| {
+        request("POST", "/api/settings/page-link")
+            .header("Origin", format!("http://{HOST}"))
+            .header("Cookie", cookie.to_string())
+            .header("X-CSRF-Token", csrf.to_string())
+            .body(Body::empty())
+            .unwrap()
+    };
+    let wrong = app.clone().oneshot(post(&cookie, "nope")).await.unwrap();
+    assert_eq!(wrong.status(), StatusCode::UNAUTHORIZED);
+    let res = app.clone().oneshot(post(&cookie, &csrf)).await.unwrap();
+    assert_eq!(res.status(), StatusCode::OK);
+    let body: Value =
+        serde_json::from_slice(&axum::body::to_bytes(res.into_body(), usize::MAX).await.unwrap()).unwrap();
+    let url = body["url"].as_str().unwrap().to_string();
+    let token = url.split_once('#').unwrap().1;
+    assert!(url.starts_with("http://127.0.0.1:4700/settings#"));
+    let peer: std::net::IpAddr = "127.0.0.1".parse().unwrap();
+    assert!(settings.verify_token(token, peer), "the link works once");
+    assert!(!settings.verify_token(token, peer), "and not twice");
+}

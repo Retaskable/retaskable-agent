@@ -399,7 +399,7 @@ struct FakeWindow {
 }
 
 impl AppWindow for FakeWindow {
-    fn open(&self) -> Result<()> {
+    fn open(&self, _agent_link: &str) -> Result<()> {
         self.opened.fetch_add(1, Ordering::SeqCst);
         Ok(())
     }
@@ -461,10 +461,10 @@ fn opening_a_window_that_is_already_open_asks_it_to_come_to_the_front_and_never_
         "pc".into(),
     );
     let focus = dir.path().join("focus-window");
-    w.open().unwrap();
+    w.open("http://127.0.0.1:4700/settings#abc").unwrap();
     assert!(!focus.exists(), "a window that was just started is already in front");
     // The second press: no second window, and a request to the first.
-    w.open().unwrap();
+    w.open("http://127.0.0.1:4700/settings#abc").unwrap();
     assert!(focus.exists());
     // The one window says it started (a loaded machine can take a moment); a second would say so too.
     for _ in 0..100 {
@@ -475,13 +475,19 @@ fn opening_a_window_that_is_already_open_asks_it_to_come_to_the_front_and_never_
     }
     std::thread::sleep(std::time::Duration::from_millis(300));
     assert_eq!(std::fs::read_to_string(&started).unwrap().lines().count(), 1);
-    // The settings window has its own file.
+    // Settings… while the window is open turns it to the settings page, in the same window, and leaves it its way in.
     w.settings("http://127.0.0.1:4700/settings#x").unwrap();
-    w.settings("http://127.0.0.1:4700/settings#x").unwrap();
-    assert!(dir.path().join("focus-settings").exists());
-    for slot in [&w.app, &w.settings] {
-        if let Some(c) = slot.lock().unwrap().as_mut() {
-            let _ = c.kill();
-        }
+    assert_eq!(
+        std::fs::read_to_string(&focus).unwrap(),
+        crate::window_app::SETTINGS_PATH
+    );
+    assert!(
+        std::fs::read_to_string(dir.path().join(crate::window_bridge::LINK_FILE))
+            .unwrap()
+            .ends_with("#x")
+    );
+    assert_eq!(std::fs::read_to_string(&started).unwrap().lines().count(), 1);
+    if let Some(c) = w.app.lock().unwrap().as_mut() {
+        let _ = c.kill();
     }
 }

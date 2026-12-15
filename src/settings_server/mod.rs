@@ -344,6 +344,7 @@ pub fn router(settings: Arc<SettingsServer>) -> Router {
         .route("/api/settings", get(get_settings).post(post_settings))
         .route("/api/settings/status", get(status::get_status))
         .route("/api/settings/restart", post(post_restart))
+        .route("/api/settings/page-link", post(post_page_link))
         .route(
             "/api/computer",
             get(computer_routes::get_computer).post(computer_routes::post_computer),
@@ -486,6 +487,26 @@ async fn post_restart(State(settings): State<Arc<SettingsServer>>, headers: Head
     }
     (settings.exit)(75);
     Json(json!({ "restarting": true })).into_response()
+}
+
+/// `POST /api/settings/page-link`: a new one-time link to this page, for the app's "More settings", which opens it in a window of its
+/// own for what the app's pages don't hold yet (settings-in-app.md). Session, CSRF and this computer only, as Link is; the link is
+/// the same kind the tray's Settings… makes, and works once from this computer.
+async fn post_page_link(
+    State(settings): State<Arc<SettingsServer>>,
+    ConnectInfo(peer): ConnectInfo<SocketAddr>,
+    headers: HeaderMap,
+) -> Response {
+    let Some(session) = settings.authenticate(&headers) else {
+        return unauthorized("Sign in first.");
+    };
+    if !csrf_ok(&headers, &session.csrf) {
+        return unauthorized("Missing or wrong CSRF token.");
+    }
+    if !settings.is_this_computer(peer.ip(), &headers) {
+        return crate::page_host::json_error(axum::http::StatusCode::FORBIDDEN, "This is done only on this computer.");
+    }
+    Json(json!({ "url": settings.settings_link() })).into_response()
 }
 
 /// Shared by this module's own tests and `api`'s (a `SettingsServer` behind the same port the
