@@ -10,6 +10,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
 use crate::env::Env;
+use crate::telemetry::now_ms_u64 as now_ms;
 
 /// The file's name inside a program's folder.
 pub const FILE: &str = "status.json";
@@ -110,9 +111,6 @@ pub fn env_set(env: &Env, names: &[&str]) -> Vec<String> {
         .map(std::string::ToString::to_string)
         .collect()
 }
-
-/// Now, in unsigned epoch milliseconds.
-pub use crate::telemetry::now_ms_u64 as now_ms;
 
 /// Writes one program's file.
 #[derive(Debug, Clone)]

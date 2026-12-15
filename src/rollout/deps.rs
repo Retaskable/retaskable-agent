@@ -262,7 +262,7 @@ impl Deps for Live {
         };
         // The row is on disk by now; the deploy request loop sends it at the latest on its next pass.
         if let Ok((repo, token)) = self.ready().await {
-            let now = crate::program_status::now_ms();
+            let now = crate::telemetry::now_ms_u64();
             promoter.log.flush(&self.client, repo, &token, now).await;
         }
         pushed.map(|_| ()).map_err(|stop| stop.why().to_string())

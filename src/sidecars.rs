@@ -124,7 +124,7 @@ fn held_by_other(folder: &Path, ours: Option<u32>) -> bool {
         return false;
     };
     let fresh = !matches!(
-        status.state(program_status::now_ms()),
+        status.state(crate::telemetry::now_ms_u64()),
         State::Stopped(_) | State::NotInstalled
     );
     fresh && Some(status.pid) != ours

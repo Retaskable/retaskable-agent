@@ -60,7 +60,7 @@ async fn run(env: &Env) -> Result<()> {
     let log: Arc<dyn Fn(String) + Send + Sync> = Arc::new(|line| tracing::info!("{line}"));
     tracing::info!("{}", backlog_note(&store_url));
     // programs-status.md: a status file in the chat folder, written every few seconds while this runs.
-    let (started, claude) = (program_status::now_ms(), runner_probe.available());
+    let (started, claude) = (retaskable_agent::telemetry::now_ms_u64(), runner_probe.available());
     let projects_running = Arc::new(AtomicUsize::new(0));
     let last_error: Arc<Mutex<Option<String>>> = Arc::default();
     // The saved Claude Code token or API key (encrypted in chat/settings.json) goes in the environment its sessions inherit.
@@ -86,7 +86,7 @@ async fn run(env: &Env) -> Result<()> {
             extra.insert("claudeAvailable".into(), claude.into());
             extra.insert("projectsServed".into(), running_now.load(Ordering::Relaxed).into());
             Report {
-                linked: linked.get(program_status::now_ms()),
+                linked: linked.get(retaskable_agent::telemetry::now_ms_u64()),
                 last_error: error_now.lock().ok().and_then(|e| e.clone()),
                 env_set: env_set.clone(),
                 extra,

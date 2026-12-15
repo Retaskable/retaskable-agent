@@ -177,13 +177,13 @@ fn start(env: &Env, listen: bool) -> Result<(CiLoop, Settings, Arc<Secrets>)> {
             store: matches!(keychain.get(&url), Ok(Some(_))),
             cloud: None,
         });
-        Arc::new(move || cache.get(program_status::now_ms()).store)
+        Arc::new(move || cache.get(retaskable_agent::telemetry::now_ms_u64()).store)
     };
     let status = StatusWriter::new(
         &cfg.data_dir,
         program_status::CI_RUNNER,
         VERSION,
-        program_status::now_ms(),
+        retaskable_agent::telemetry::now_ms_u64(),
     );
     let store = Arc::new(StoreOps::new(url, keychain).keeping(&cfg.data_dir));
     let wake = Arc::new(tokio::sync::Notify::new());

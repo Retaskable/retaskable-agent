@@ -173,12 +173,12 @@ async fn it_is_not_started_while_another_instance_holds_its_status_and_is_when_t
         w.write(now, report).unwrap();
     };
     // The Docker CI container on the same data folder: its status is fresh and isn't a child of this agent.
-    writer(program_status::now_ms());
+    writer(crate::telemetry::now_ms_u64());
     let sc = f.start(spec.clone(), &Env::empty(), wanted(&[]));
     tokio::time::sleep(Duration::from_millis(200)).await;
     assert_eq!(count(&out), 0, "a running instance is left alone");
     // Its file goes stale (it was stopped): now it is started.
-    writer(program_status::now_ms() - 120_000);
+    writer(crate::telemetry::now_ms_u64() - 120_000);
     until("it started after the other went stale", || count(&out) == 1).await;
     sc.stop().await;
 }
