@@ -53,3 +53,23 @@ fn no_page_script_joins_or_spreads_elements_into_text() {
         );
     }
 }
+
+/// The sign-in's own words (2026-12-15: a wrong password looked like a button that did nothing, because the page's status
+/// line sits in the signed-in view, hidden until sign-in): they have a line under the button, in the signed-out view.
+#[test]
+fn the_sign_in_says_why_it_failed_under_its_own_button_in_the_signed_out_view() {
+    let html = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/assets/settings.html")).unwrap();
+    let signed_out = html.split(r#"<div id="app""#).next().unwrap();
+    assert!(
+        signed_out.contains(r#"id="signInStatus""#),
+        "the line is in the view shown before sign-in"
+    );
+    assert!(
+        html.contains("function signInFailed(e) {\n    showSignedOut();\n    signInStatus("),
+        "a failure goes there, not to the hidden status line"
+    );
+    assert!(
+        signed_out.contains("not your Mac's login password"),
+        "and the page says what the password is"
+    );
+}
