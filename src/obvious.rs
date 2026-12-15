@@ -69,9 +69,14 @@ pub fn went_with(question: &Question, answer: &str) -> String {
     }
 }
 
-/// The answers as `piece_answer` takes them: one per question, a line each, as the app's **Go with the recommended** joins them.
+/// The answers as `piece_answer` takes them: one per question, a line each, as the app's **Go with the recommended** joins
+/// them. An option that runs over several lines is made one, or its lines would be read as answers to the questions after it.
 pub fn answers_text(answers: &[String]) -> String {
-    answers.join("\n")
+    answers
+        .iter()
+        .map(|a| crate::text::squish(a))
+        .collect::<Vec<_>>()
+        .join("\n")
 }
 
 #[cfg(test)]
@@ -117,6 +122,13 @@ mod tests {
         let qs = [q("A?", &["first", "second"], true), q("B?", &["yes", "no"], false)];
         assert_eq!(answers(&qs), Some(vec!["first".into(), "yes".into()]));
         assert_eq!(answers_text(&["first".into(), "yes".into()]), "first\nyes");
+    }
+
+    #[test]
+    fn an_option_over_several_lines_is_still_one_line_of_the_answers() {
+        let text = answers_text(&["Rename it,\nkeep the old name".into(), "yes".into()]);
+        assert_eq!(text.lines().count(), 2);
+        assert_eq!(text, "Rename it, keep the old name\nyes");
     }
 
     #[test]
