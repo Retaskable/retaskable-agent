@@ -516,3 +516,91 @@ fn pool_usage(usage: &Value, now_secs: i64) -> Option<PoolUsage> {
         week_resets_at: week_resets.filter(|&t| t > now_secs),
     })
 }
+
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+
+    use super::*;
+
+    const NOW: i64 = 1_700_000_000;
+
+    fn refusal(status: u16, code: Option<&str>) -> BacklogError {
+        BacklogError::BadAnswer {
+            status,
+            code: code.map(String::from),
+            message: String::new(),
+        }
+    }
+
+    #[test]
+    fn only_the_stores_named_refusals_are_for_good() {
+        for code in REFUSED {
+            assert!(refused_for_good(&refusal(409, Some(code))), "{code}");
+        }
+        assert!(!refused_for_good(&refusal(400, Some("bad_request"))));
+        assert!(!refused_for_good(&refusal(500, None)));
+        assert!(!refused_for_good(&BacklogError::Unreachable("down".into())));
+    }
+
+    #[test]
+    fn a_five_hour_reading_is_sent_as_shares_with_its_reset() {
+        let usage = json!({
+            "status": "allowed",
+            "unifiedWindows": {"five_hour": {"utilization": 0.25, "resetsAt": NOW + 600}}
+        });
+        assert_eq!(
+            pool_usage(&usage, NOW),
+            Some(PoolUsage {
+                status: "allowed".into(),
+                utilization: Some(0.25),
+                resets_at: Some(NOW + 600),
+                week_utilization: None,
+                week_resets_at: None,
+            })
+        );
+    }
+
+    #[test]
+    fn a_lone_top_level_window_and_a_percentage_are_read() {
+        let usage = json!({"status": "allowed_warning", "utilization": 80, "resetsAt": NOW + 5});
+        let got = pool_usage(&usage, NOW).unwrap();
+        assert_eq!(got.status, "allowed_warning");
+        assert_eq!(got.utilization, Some(0.8));
+    }
+
+    #[test]
+    fn a_window_that_has_closed_is_unknown() {
+        let past = json!({"utilization": 0.5, "resetsAt": NOW});
+        assert_eq!(pool_usage(&past, NOW), None);
+        assert_eq!(pool_usage(&json!({"utilization": 0.5}), NOW), None);
+    }
+
+    #[test]
+    fn a_share_out_of_range_is_left_out_and_the_status_is_cut() {
+        let usage = json!({
+            "status": "x".repeat(100),
+            "unifiedWindows": {"five_hour": {"utilization": -0.5, "resetsAt": NOW + 1}}
+        });
+        let got = pool_usage(&usage, NOW).unwrap();
+        assert_eq!(got.utilization, None);
+        assert_eq!(got.status.len(), 40);
+        // No status anywhere is "unknown".
+        let bare = json!({"resetsAt": NOW + 1});
+        assert_eq!(pool_usage(&bare, NOW).unwrap().status, "unknown");
+    }
+
+    #[test]
+    fn the_week_rides_along_only_while_its_reset_is_ahead() {
+        let week = |resets| {
+            json!({"unifiedWindows": {
+                "five_hour": {"utilization": 0.1, "resetsAt": NOW + 1},
+                "seven_day": {"utilization": 90, "resetsAt": resets}
+            }})
+        };
+        let got = pool_usage(&week(NOW + 99), NOW).unwrap();
+        assert_eq!((got.week_utilization, got.week_resets_at), (Some(0.9), Some(NOW + 99)));
+        let stale = pool_usage(&week(NOW - 1), NOW).unwrap();
+        assert_eq!((stale.week_utilization, stale.week_resets_at), (Some(0.9), None));
+    }
+}
