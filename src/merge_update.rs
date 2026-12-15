@@ -261,6 +261,20 @@ mod tests {
     }
 
     #[test]
+    fn conflict_instructions_name_the_base_list_every_file_and_ask_for_a_merge() {
+        let files = vec!["a.txt".to_string(), "src/b.rs".to_string()];
+        let plain_text = conflict_instruction("develop", &files);
+        assert!(plain_text.contains("Merge origin/develop into your branch"));
+        assert!(plain_text.ends_with("conflict:\n- a.txt\n- src/b.rs"));
+
+        // A main sync lands with a merge commit, so its instruction says never to rebase.
+        let sync = sync_conflict_instruction("develop", &files);
+        assert!(sync.contains("Merge origin/develop into your branch again"));
+        assert!(sync.contains("never a rebase"));
+        assert!(sync.ends_with("conflict:\n- a.txt\n- src/b.rs"));
+    }
+
+    #[test]
     fn a_failure_part_way_leaves_no_worktree() {
         let root = tempfile::tempdir().unwrap();
         let repo = setup(root.path());
