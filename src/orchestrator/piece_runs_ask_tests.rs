@@ -1,6 +1,6 @@
 //! A run's questions (one-tap-or-none.md, piece 5): without options they go back to the session once and are then asked with
-//! "Follow the brief"; all obvious, the end carries the answers for the loop to send as `piece_answer`; a mixed set, a repeat, the
-//! tiers, a chore and a playtest fix are asked.
+//! "Follow the brief"; with a recommendation on every question the end carries the answers for the loop to send as `piece_answer`
+//! (three times for a piece); a question only a person can answer, a try-first piece, a held one, a chore and a playtest fix are asked.
 use super::*;
 use crate::orchestrator::piece_ask::AUTO_ANSWER;
 
@@ -60,7 +60,10 @@ async fn questions_with_options_are_not_sent_back() {
     let end = run_with(&r, named(json!({}))).await;
     assert_eq!(end.outcome, RunOutcome::Questions);
     assert!(!r.root.join("prompt2.txt").exists());
-    assert!(end.result.get(AUTO_ANSWER).is_none(), "not obvious: a person is asked");
+    assert_eq!(
+        end.result[AUTO_ANSWER]["answers"], "a",
+        "not marked obvious: the recommended is still taken"
+    );
 }
 
 #[tokio::test]
@@ -76,30 +79,38 @@ async fn an_all_obvious_set_carries_the_first_options_as_the_answers_for_the_pie
 }
 
 #[tokio::test]
-async fn a_mixed_set_is_asked() {
+async fn a_set_with_a_question_not_marked_obvious_is_answered_and_one_only_a_person_can_answer_is_asked() {
     let mixed = r#"[{"question":"Which name?","options":["foo","bar"],"obvious":true},{"question":"Which colour?","options":["red","blue"]}]"#;
     let end = run_with(&rig(&["true"], &qs(mixed)), named(json!({}))).await;
+    assert_eq!(end.result[AUTO_ANSWER]["answers"], "foo\nred");
+    let person = r#"[{"question":"Which name?","options":["foo","bar"]},{"question":"Can you add the key?","options":["Add it","Skip it"],"person":true}]"#;
+    let end = run_with(&rig(&["true"], &qs(person)), named(json!({}))).await;
     assert!(end.result.get(AUTO_ANSWER).is_none());
 }
 
 #[tokio::test]
-async fn a_repeat_is_asked() {
+async fn a_repeat_is_answered_again_until_the_third_time() {
     let next =
         json!({ "next": { "kind": "build", "what": "Questions: Which name?\nKeep the old way?\nAnswers: foo\nYes" } });
     let end = run_with(&rig(&["true"], &qs(OBVIOUS)), named(next)).await;
-    assert!(end.result.get(AUTO_ANSWER).is_none());
+    assert_eq!(end.result[AUTO_ANSWER]["answers"], "foo\nYes");
+    let thrice = json!({ "attempts": [{ "kind": "build", "outcome": "questions" }, { "kind": "build", "outcome": "questions" }, { "kind": "build", "outcome": "questions" }] });
+    let end = run_with(&rig(&["true"], &qs(OBVIOUS)), named(thrice)).await;
+    assert!(end.result.get(AUTO_ANSWER).is_none(), "the fourth ask is a person's");
 }
 
 #[tokio::test]
-async fn the_tier_and_chore_exceptions_hold() {
+async fn a_try_first_piece_a_held_one_and_a_playtest_fix_are_a_persons_and_the_other_tiers_are_answered() {
     for extra in [
-        json!({ "tier": "needsyou" }),
         json!({ "tier": "tryfirst" }),
-        json!({ "checking": "manual" }),
         json!({ "held": "touches sign-in" }),
         json!({ "chore": { "kind": "playtest_fix", "title": "t" } }),
     ] {
         let end = run_with(&rig(&["true"], &qs(OBVIOUS)), named(extra.clone())).await;
         assert!(end.result.get(AUTO_ANSWER).is_none(), "{extra}");
+    }
+    for extra in [json!({ "tier": "needsyou" }), json!({ "checking": "manual" })] {
+        let end = run_with(&rig(&["true"], &qs(OBVIOUS)), named(extra.clone())).await;
+        assert!(end.result.get(AUTO_ANSWER).is_some(), "{extra}");
     }
 }
