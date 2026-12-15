@@ -144,7 +144,7 @@ impl Promoter {
             deploy: project.deploy.clone(),
             gh: PathBuf::from("gh"),
             log: DeployLog::shared(&project_dir.join(log::FILE)),
-            now_ms: crate::program_status::now_ms,
+            now_ms: crate::telemetry::now_ms_u64,
         }
     }
 }

@@ -110,7 +110,7 @@ fn emit(j: &Job, state: &str, ms: u128) {
 /// The runner's last finished check, for the setup wizard's CI step (`last-check.json` in the runner's folder: a fact
 /// beside the status file, never a token). Best effort: a check never fails for want of it.
 fn remember(j: &Job, passed: bool, ms: u128) {
-    let at = crate::program_status::now_ms();
+    let at = crate::telemetry::now_ms_u64();
     let record =
         json!({ "at": at, "repo": j.repo.github_repo, "subject": subject(&j.key), "passed": passed, "ms": ms as u64 });
     if let Err(e) = crate::fs_util::write_json_atomic(&j.data_dir.join(LAST_CHECK_FILE), &record, true) {

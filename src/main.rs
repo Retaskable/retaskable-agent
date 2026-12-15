@@ -743,7 +743,7 @@ async fn serve(args: ServeArgs<'_>, env: &Env) -> Result<()> {
             &paths::code_dir(dir),
             program_status::CODE_AGENT,
             version,
-            program_status::now_ms(),
+            retaskable_agent::telemetry::now_ms_u64(),
         );
         let linked = program_status::LinkedCache::new(program_status::LINKED_TTL, move || {
             let held = |url: &str| matches!(keys.get(url), Ok(Some(_)));
@@ -757,7 +757,7 @@ async fn serve(args: ServeArgs<'_>, env: &Env) -> Result<()> {
             extra.insert("port".into(), port.into());
             extra.insert("projects".into(), projects.into());
             Report {
-                linked: linked.get(program_status::now_ms()),
+                linked: linked.get(retaskable_agent::telemetry::now_ms_u64()),
                 env_set: env_set.clone(),
                 extra,
                 ..Report::default()
