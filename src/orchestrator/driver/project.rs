@@ -317,6 +317,9 @@ pub struct ProjectLoop {
     pub(super) owed_wait: std::time::Duration,
     /// The stopped items a triager is looking into or about to (`claudeOnIt`), in memory only.
     pub(super) triaging: std::collections::BTreeSet<String>,
+    /// The stopped items whose triage job has ended, with its task, until the store has taken the job's end (it has
+    /// applied the answer by then): they stay `claudeOnIt` so no report shows them stopped in between.
+    pub(super) triage_ended: std::collections::BTreeMap<String, String>,
     /// Items whose entry in `continuing` or `starting_over` is Claude's decision, not a person's (06.9 bullet 17).
     pub(super) claude_pending: std::collections::BTreeSet<String>,
     /// The chat's asks, waiting and running (`asks.rs`).
@@ -456,6 +459,7 @@ impl ProjectLoop {
             landing: super::land::Landing::with_revisions(revisions),
             triaging: Default::default(),
             claude_pending: Default::default(),
+            triage_ended: Default::default(),
             asks: Default::default(),
             take_overs: Default::default(),
             own_items: Default::default(),
