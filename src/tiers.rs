@@ -372,4 +372,86 @@ mod tests {
     fn a_tier_already_below_opus_is_kept_whatever_the_item_is() {
         assert_eq!(implementer_model(SONNET, &item(true), 0), SONNET);
     }
+
+    #[test]
+    fn a_usage_reading_is_a_five_hour_one_a_rejected_week_or_one_with_no_type() {
+        let five_window = json!({"unifiedWindows": {"five_hour": {"utilization": 0.1}}});
+        assert!(is_usage_reading(&five_window));
+        assert!(is_usage_reading(&json!({"rateLimitType": "five_hour"})));
+        assert!(is_usage_reading(&json!({"status": "allowed"})));
+        assert!(is_usage_reading(
+            &json!({"rateLimitType": "seven_day", "status": "rejected"})
+        ));
+        assert!(!is_usage_reading(
+            &json!({"rateLimitType": "seven_day", "status": "allowed"})
+        ));
+        assert!(!is_usage_reading(&json!({"rateLimitType": "seven_day"})));
+        assert!(!is_usage_reading(&json!({"rateLimitType": "opus"})));
+        // A five-hour window in the reading wins over a weekly type.
+        let both = json!({"rateLimitType": "seven_day", "unifiedWindows": {"five_hour": {}}});
+        assert!(is_usage_reading(&both));
+    }
+
+    #[test]
+    fn a_reading_carries_the_week_by_window_or_by_type() {
+        assert!(carries_week(&json!({"unifiedWindows": {"seven_day": {}}})));
+        assert!(carries_week(&json!({"rateLimitType": "seven_day"})));
+        assert!(!carries_week(&json!({"rateLimitType": "five_hour"})));
+        assert!(!carries_week(&json!({"unifiedWindows": {"five_hour": {}}})));
+        assert!(!carries_week(&json!({})));
+    }
+
+    #[test]
+    fn a_whole_number_over_one_is_a_percentage_and_one_is_full() {
+        assert_eq!(frac(0.5), 0.5);
+        assert_eq!(frac(1.0), 1.0);
+        assert_eq!(frac(50.0), 0.5);
+        assert_eq!(frac(100.0), 1.0);
+        assert!(utilization_full(1.0));
+        assert!(utilization_full(100.0));
+        assert!(!utilization_full(0.99));
+        assert!(!utilization_full(99.0));
+    }
+
+    #[test]
+    fn the_week_reading_has_each_figure_only_when_the_reading_carries_it() {
+        let window = json!({"unifiedWindows": {"seven_day": {"utilization": 40, "resetsAt": 123}}});
+        assert_eq!(week_reading(&window), Some((Some(0.4), Some(123))));
+        let status_only = json!({"unifiedWindows": {"seven_day": {"status": "allowed"}}});
+        assert_eq!(week_reading(&status_only), Some((None, None)));
+        let lone = json!({"rateLimitType": "seven_day", "utilization": 0.2, "resetsAt": 9});
+        assert_eq!(week_reading(&lone), Some((Some(0.2), Some(9))));
+        assert_eq!(
+            week_reading(&json!({"rateLimitType": "five_hour", "utilization": 0.2})),
+            None
+        );
+        assert_eq!(week_reading(&json!({})), None);
+    }
+
+    #[test]
+    fn the_five_hour_reset_comes_from_its_window_or_a_reading_that_is_not_another_type() {
+        let window = json!({"unifiedWindows": {"five_hour": {"resetsAt": 5}}, "resetsAt": 99});
+        assert_eq!(five_hour_resets_at(&window), Some(5));
+        // A window without a reset has none, even when the top level has one.
+        let no_reset = json!({"unifiedWindows": {"five_hour": {}}, "resetsAt": 99});
+        assert_eq!(five_hour_resets_at(&no_reset), None);
+        assert_eq!(
+            five_hour_resets_at(&json!({"rateLimitType": "five_hour", "resetsAt": 7})),
+            Some(7)
+        );
+        assert_eq!(five_hour_resets_at(&json!({"resetsAt": 8})), Some(8));
+        assert_eq!(
+            five_hour_resets_at(&json!({"rateLimitType": "seven_day", "resetsAt": 8})),
+            None
+        );
+        assert_eq!(five_hour_resets_at(&json!({})), None);
+    }
+
+    #[test]
+    fn the_mid_tier_is_never_opus() {
+        assert_eq!(mid_tier(OPUS), SONNET);
+        assert_eq!(mid_tier(SONNET), SONNET);
+        assert_eq!(mid_tier(LOCAL), LOCAL);
+        assert_eq!(chore_tier(), SONNET);
+    }
 }
