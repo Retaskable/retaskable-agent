@@ -81,7 +81,7 @@ impl MachineStore {
 
     /// Records that Cursor hit its limit just now (`cursorLimitAt`, epoch ms) and writes the file.
     pub fn stamp_cursor_limit_at(&mut self) -> Result<()> {
-        let now = chrono::Utc::now().timestamp_millis();
+        let now = crate::telemetry::events::now_ms();
         self.data.insert("cursorLimitAt".to_string(), Value::from(now));
         self.save()
     }
@@ -463,7 +463,7 @@ mod tests {
         .unwrap();
         let mut store = MachineStore::load(dir.path()).unwrap();
         assert_eq!(store.cursor_limit_at(), None);
-        let before = chrono::Utc::now().timestamp_millis();
+        let before = crate::telemetry::events::now_ms();
         store.stamp_cursor_limit_at().unwrap();
         let at = store.cursor_limit_at().unwrap();
         assert!(at >= before);
