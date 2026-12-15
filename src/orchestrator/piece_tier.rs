@@ -110,4 +110,97 @@ mod tests {
             json!({ "unreadable": true })
         );
     }
+
+    use crate::test_support::{git as git_cmd, repo_with_origin, run as run_git};
+
+    fn commit(repo: &Path, file: &str, contents: &str) {
+        let path = repo.join(file);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(&path, contents).unwrap();
+        run_git(git_cmd(repo).args(["add", file]));
+        run_git(git_cmd(repo).args(["commit", "--quiet", "-m", file]));
+    }
+
+    fn package(deps: &str) -> String {
+        format!(r#"{{"name":"x","dependencies":{{{deps}}},"scripts":{{"build":"b"}}}}"#)
+    }
+
+    /// A repo whose `origin/main` has `package.json` as `before`, with `after` committed on top.
+    fn repo_with_package(before: &str, after: &str) -> (tempfile::TempDir, std::path::PathBuf) {
+        let root = tempfile::tempdir().unwrap();
+        let repo = repo_with_origin(root.path());
+        commit(&repo, "package.json", before);
+        run_git(git_cmd(&repo).args(["push", "--quiet", "origin", "main"]));
+        commit(&repo, "package.json", after);
+        (root, repo)
+    }
+
+    #[test]
+    fn only_a_migrations_added_lines_are_sent_as_text_and_a_valid_size_rides_along() {
+        let root = tempfile::tempdir().unwrap();
+        let repo = repo_with_origin(root.path());
+        commit(&repo, "db/migrations/1.sql", "ALTER TABLE a;\nDROP TABLE b;");
+        commit(&repo, "src/lib.rs", "fn a() {}");
+
+        let facts = diff_facts(&repo, "main", "docs/backlog.md", Some("M"));
+
+        assert_eq!(facts["size"], "M");
+        assert_eq!(facts["newDependencies"], false);
+        let files = facts["files"].as_array().unwrap();
+        let sql = files.iter().find(|f| f["path"] == "db/migrations/1.sql").unwrap();
+        assert_eq!(sql["added"], 2);
+        assert_eq!(sql["addedText"], "+ALTER TABLE a;\n+DROP TABLE b;");
+        let rs = files.iter().find(|f| f["path"] == "src/lib.rs").unwrap();
+        assert!(rs.get("addedText").is_none());
+    }
+
+    #[test]
+    fn a_size_that_is_not_s_m_l_or_xl_is_left_off() {
+        let root = tempfile::tempdir().unwrap();
+        let repo = repo_with_origin(root.path());
+        commit(&repo, "a.txt", "a");
+        for size in [Some("XXL"), Some("m"), Some(""), None] {
+            assert!(
+                diff_facts(&repo, "main", "b.md", size).get("size").is_none(),
+                "{size:?}"
+            );
+        }
+        assert_eq!(diff_facts(&repo, "main", "b.md", Some("XL"))["size"], "XL");
+    }
+
+    #[test]
+    fn a_dependency_added_to_package_json_is_new() {
+        let (_root, repo) = repo_with_package(&package(r#""a":"1""#), &package(r#""a":"1","b":"2""#));
+        assert_eq!(diff_facts(&repo, "main", "b.md", None)["newDependencies"], true);
+    }
+
+    #[test]
+    fn a_version_bump_or_a_removed_dependency_is_not_new() {
+        let (_root, repo) = repo_with_package(&package(r#""a":"1","b":"2""#), &package(r#""a":"2""#));
+        assert_eq!(diff_facts(&repo, "main", "b.md", None)["newDependencies"], false);
+    }
+
+    #[test]
+    fn the_same_name_under_another_dependency_kind_is_new() {
+        let before = r#"{"dependencies":{"a":"1"}}"#;
+        let after = r#"{"devDependencies":{"a":"1"}}"#;
+        let (_root, repo) = repo_with_package(before, after);
+        assert_eq!(diff_facts(&repo, "main", "b.md", None)["newDependencies"], true);
+    }
+
+    #[test]
+    fn a_package_json_that_cannot_be_parsed_counts_as_a_new_dependency() {
+        let (_root, repo) = repo_with_package(&package(r#""a":"1""#), "{ not json");
+        assert_eq!(diff_facts(&repo, "main", "b.md", None)["newDependencies"], true);
+    }
+
+    #[test]
+    fn a_new_nested_package_json_with_dependencies_is_new_but_an_empty_one_is_not() {
+        let root = tempfile::tempdir().unwrap();
+        let repo = repo_with_origin(root.path());
+        commit(&repo, "web/package.json", &package(""));
+        assert_eq!(diff_facts(&repo, "main", "b.md", None)["newDependencies"], false);
+        commit(&repo, "app/package.json", &package(r#""a":"1""#));
+        assert_eq!(diff_facts(&repo, "main", "b.md", None)["newDependencies"], true);
+    }
 }
