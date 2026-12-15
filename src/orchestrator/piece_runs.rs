@@ -629,13 +629,12 @@ async fn build(job: &Job, cwd: &Path, branch: &str) -> Result<(RunOutcome, Value
             gated = gate_rounds(&rounds, next, &resume).await?;
             continue;
         }
-        // Still none: asked with "Follow the brief". Every question obvious: the end carries the answers for the loop to send.
+        // Still none: asked with "Follow the brief". Every question with a recommendation a session may take: the end carries the answers for the loop to send.
         let mut auto_answer = None;
         if let Ok(r) = &mut a.answer
             && r.status == "needs_clarification"
         {
-            let max = job.project.tuning.store.as_ref().map(|t| t.max_reasks);
-            auto_answer = super::piece_ask::auto_answer(&job.piece, job.kind, max, &r.questions);
+            auto_answer = super::piece_ask::auto_answer(&job.piece, job.kind, &r.questions);
             crate::obvious::fill_options(&mut r.questions);
         }
         if let Ok(r) = &a.answer

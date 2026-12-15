@@ -5,10 +5,10 @@
 //! - **Every question has options.** 2 to 4, the recommended first. A result whose question has fewer is sent back to its
 //!   session once ([`SEND_BACK`]); if it still has none, the question is asked with the one option [`FOLLOW_THE_BRIEF`]
 //!   ([`fill_options`]), so a person is never shown a blank box.
-//! - **Obvious questions answer themselves.** The asker marks a question `obvious` (with a `why`) when it would stand behind
-//!   the first option with no one asked. When every open question is obvious, has 2 or more options and repeats none already
-//!   asked, the first options are the answers ([`answers`]), recorded as "Go with the recommended" records them.
-use crate::decisions::Decision;
+//! - **The recommended answer is taken** (2026-12-14, the owner). When every open question has 2 or more options and none is
+//!   marked `person` (only a person can give it: access, credentials, a payment), the first options are the answers
+//!   ([`answers`]), recorded as "Go with the recommended" records them, up to [`AUTO_TRIES`] times for a piece. `obvious`
+//!   and `why` are still read: `why` is the reason on the timeline.
 use crate::implementer::Question;
 
 /// What a session is told when a question had no options (one-tap-or-none.md, piece 5).
@@ -46,33 +46,19 @@ pub fn fill_options(questions: &mut [Question]) {
     }
 }
 
-/// A question's text, loosely: case and whitespace insensitive, so the same question in slightly different words matches.
-fn same(s: &str) -> String {
-    crate::text::squish(&s.to_lowercase())
-}
+/// How many times a piece's questions are answered for it before a person is asked (2026-12-14, the owner: "3 tries, then
+/// ask me").
+pub const AUTO_TRIES: usize = 3;
 
-/// The questions already asked of this piece: the decisions' and those in the store's `Questions: ...\nAnswers: ...` text
-/// that `piece_answer` puts in the next run's `next.what`. One per line.
-pub fn prior_asked(decisions: &[Decision], next_what: Option<&str>) -> Vec<String> {
-    let mut asked: Vec<String> = decisions.iter().map(|d| d.question.clone()).collect();
-    if let Some(what) = next_what.and_then(|w| w.strip_prefix("Questions:")) {
-        let block = what.split("\nAnswers:").next().unwrap_or(what);
-        asked.extend(block.lines().map(str::trim).filter(|l| !l.is_empty()).map(String::from));
-    }
-    asked
-}
-
-/// The first options as the answers when every question is `obvious`, has 2 or more options and none repeats one in
-/// `asked`; else `None` (one-tap-or-none.md section 2). Never for an empty set.
-pub fn answers(questions: &[Question], asked: &[String]) -> Option<Vec<String>> {
+/// The first (recommended) options as the answers, whether or not the asker marked them `obvious` (2026-12-14, the owner:
+/// "take every recommendation"): every question has 2 or more options and none says only a `person` can answer. A repeat
+/// of a question already asked is answered again; the caller's [`AUTO_TRIES`] is what ends that. Never for an empty set.
+pub fn answers(questions: &[Question]) -> Option<Vec<String>> {
     if questions.is_empty() {
         return None;
     }
-    let all = questions.iter().all(|q| q.obvious && options_of(q).len() >= 2);
-    let repeats = questions
-        .iter()
-        .any(|q| asked.iter().any(|a| same(a) == same(&q.question)));
-    (all && !repeats).then(|| questions.iter().map(|q| options_of(q)[0].clone()).collect())
+    let all = questions.iter().all(|q| !q.person && options_of(q).len() >= 2);
+    all.then(|| questions.iter().map(|q| options_of(q)[0].clone()).collect())
 }
 
 /// "Claude went with <answer>: <why>" (the timeline's words, one-tap-or-none.md section 3 step 4).
@@ -127,41 +113,20 @@ mod tests {
     }
 
     #[test]
-    fn an_all_obvious_set_answers_with_its_first_options() {
-        let qs = [q("A?", &["first", "second"], true), q("B?", &["yes", "no"], true)];
-        assert_eq!(answers(&qs, &[]), Some(vec!["first".into(), "yes".into()]));
+    fn the_recommended_options_are_the_answers_obvious_or_not() {
+        let qs = [q("A?", &["first", "second"], true), q("B?", &["yes", "no"], false)];
+        assert_eq!(answers(&qs), Some(vec!["first".into(), "yes".into()]));
         assert_eq!(answers_text(&["first".into(), "yes".into()]), "first\nyes");
     }
 
     #[test]
-    fn a_mixed_set_an_empty_one_and_a_one_option_question_are_asked() {
-        assert_eq!(
-            answers(&[q("A?", &["a", "b"], true), q("B?", &["a", "b"], false)], &[]),
-            None
-        );
-        assert_eq!(answers(&[], &[]), None);
-        assert_eq!(answers(&[q("A?", &["only"], true)], &[]), None);
-        assert_eq!(answers(&[q("A?", &[], true)], &[]), None);
-    }
-
-    #[test]
-    fn a_repeat_of_a_question_already_asked_is_asked_again_to_a_person() {
-        let qs = [q("Which  name?", &["a", "b"], true)];
-        assert_eq!(answers(&qs, &["which name?".into()]), None);
-        assert_eq!(answers(&qs, &["Another?".into()]), Some(vec!["a".into()]));
-    }
-
-    #[test]
-    fn what_was_asked_before_is_read_from_the_decisions_and_the_stores_text() {
-        let d = Decision {
-            question: "Squash?".into(),
-            answer: "Yes".into(),
-            at: String::new(),
-        };
-        let asked = prior_asked(&[d], Some("Questions: Which name?\nWhich colour?\nAnswers: foo\nred"));
-        assert_eq!(asked, ["Squash?", "Which name?", "Which colour?"]);
-        assert_eq!(prior_asked(&[], Some("Fix the test")), Vec::<String>::new());
-        assert_eq!(prior_asked(&[], None), Vec::<String>::new());
+    fn an_empty_set_a_question_short_of_options_and_one_only_a_person_can_answer_are_asked() {
+        assert_eq!(answers(&[]), None);
+        assert_eq!(answers(&[q("A?", &["only"], true)]), None);
+        assert_eq!(answers(&[q("A?", &[], true)]), None);
+        let mut needs = q("Which API key?", &["Add it", "Skip"], false);
+        needs.person = true;
+        assert_eq!(answers(&[q("A?", &["a", "b"], true), needs]), None);
     }
 
     #[test]
