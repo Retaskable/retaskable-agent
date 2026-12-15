@@ -971,4 +971,28 @@ mod tests {
         assert_eq!(lane_number(Path::new("lane--1")), None);
         assert_eq!(lane_number(Path::new("")), None);
     }
+
+    #[test]
+    fn is_under_is_true_only_for_a_path_strictly_inside_the_root() {
+        let root = Path::new("worktrees").join("root");
+        assert!(is_under(&root.join("lane-1"), &root));
+        assert!(is_under(&root.join("a").join("b"), &root));
+        // The root itself isn't under itself.
+        assert!(!is_under(&root, &root));
+        // A sibling that merely shares the root's name as a prefix isn't inside it.
+        assert!(!is_under(
+            Path::new("worktrees").join("root-2").join("x").as_path(),
+            &root
+        ));
+        assert!(!is_under(Path::new("worktrees"), &root));
+    }
+
+    #[test]
+    fn lane_path_and_lane_number_round_trip() {
+        let dir = Path::new("worktrees");
+        for lane in [0, 1, 9, 10, 123] {
+            assert_eq!(lane_number(&lane_path(dir, lane)), Some(lane));
+        }
+        assert_eq!(lane_path(dir, 2), dir.join("lane-2"));
+    }
 }
