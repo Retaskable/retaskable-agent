@@ -406,11 +406,9 @@ impl ExpertHost for ClaudeExperts {
         &self,
         project: &ProjectConfig,
         item: &str,
-        session_id: Option<&str>,
         from: Option<&str>,
     ) -> BoxFuture<'static, (Vec<Turn>, Vec<Turn>)> {
-        let own = session_id
-            .map(|id| paths::run_dir(&self.data_dir, &project.id_or_derived(), item).join(format!("{id}.jsonl")));
+        let runs = paths::run_dir(&self.data_dir, &project.id_or_derived(), item);
         let root = from.map(|id| (claude_sessions::projects_root(&self.env), id.to_string()));
         Box::pin(async move {
             let read = tokio::task::spawn_blocking(move || {
@@ -418,8 +416,7 @@ impl ExpertHost for ClaudeExperts {
                     .and_then(|(root, id)| claude_sessions::session_file(&root, &id))
                     .map(|f| history::claude_turns(&f))
                     .unwrap_or_default();
-                let own = own.map(|f| history::read_turns(&f)).unwrap_or_default();
-                (earlier, own)
+                (earlier, history::read_dir_turns(&runs))
             })
             .await;
             read.unwrap_or_default()

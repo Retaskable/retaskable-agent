@@ -95,12 +95,42 @@ async fn a_continued_conversation_is_its_starters_alone() {
 }
 
 #[tokio::test]
-async fn an_unknown_item_is_not_an_expert_session() {
+async fn a_parked_session_still_answers_with_its_turns() {
     let mut x = ex().await;
-    history(&x, "h1", "ada", "nope");
-    let a = x.answer("h1").await;
-    assert_eq!(
-        (a["type"].as_str(), a["reason"].as_str()),
-        (Some("nack"), Some("That's not an expert session."))
-    );
+    x.start("s1", "fix it");
+    x.answer("s1").await;
+    x.until("idle", |x| x.detail(ID).as_deref() == Some("expert_idle"))
+        .await;
+    x.end("e1", ID, "park");
+    x.answer("e1").await;
+    assert_eq!(x.detail(ID).as_deref(), Some("expert_parked"));
+    history(&x, "h1", "ada", ID);
+    assert_eq!(at_of(&x.answer("h1").await), [100, 200]);
+}
+
+#[tokio::test]
+async fn a_session_a_restart_dropped_is_read_from_its_run_files() {
+    let mut x = ex().await;
+    x.host.ran.lock().unwrap().insert(ID.into());
+    history(&x, "h1", "ada", ID);
+    assert_eq!(at_of(&x.answer("h1").await), [100, 200]);
+}
+
+#[tokio::test]
+async fn an_item_with_no_run_files_or_an_unsafe_id_is_not_an_expert_session() {
+    let mut x = ex().await;
+    // Files there or not, an id that isn't a session's is refused before anything is read.
+    for item in ["nope", "expert-../other"] {
+        x.host.ran.lock().unwrap().insert(item.into());
+    }
+    for (n, item) in ["nope", "expert-../other", "expert-never-ran"].iter().enumerate() {
+        let id = format!("h{n}");
+        history(&x, &id, "ada", item);
+        let a = x.answer(&id).await;
+        assert_eq!(
+            (a["type"].as_str(), a["reason"].as_str()),
+            (Some("nack"), Some("That's not an expert session.")),
+            "{item}"
+        );
+    }
 }

@@ -159,3 +159,16 @@ fn the_answer_is_turns_and_more() {
         json!({ "turns": [{ "at": 100, "events": [{ "at": 100, "kind": "text", "text": "100-0" }] }], "more": false })
     );
 }
+
+#[test]
+fn a_parked_sessions_earlier_files_are_read_too_oldest_first() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("a.jsonl"), [meta(100), said("First.")].join("\n")).unwrap();
+    std::thread::sleep(std::time::Duration::from_millis(30));
+    std::fs::write(dir.path().join("b.jsonl"), [meta(200), said("Second.")].join("\n")).unwrap();
+    std::fs::write(dir.path().join("notes.txt"), "ignored").unwrap();
+    let turns = read_dir_turns(dir.path());
+    let shown: Vec<(i64, Vec<&str>)> = turns.iter().map(|t| (t.at, texts(t))).collect();
+    assert_eq!(shown, [(100, vec!["First."]), (200, vec!["Second."])]);
+    assert!(read_dir_turns(&dir.path().join("none")).is_empty());
+}

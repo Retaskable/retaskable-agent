@@ -51,6 +51,28 @@ fn json_lines(file: &Path) -> Vec<Value> {
     text.lines().filter_map(|l| serde_json::from_str(l).ok()).collect()
 }
 
+/// Every run file of an item's folder, oldest file first: a parked session forgets its Claude session id and starts a new
+/// file when it wakes, so its earlier turns are in the files its current id doesn't name.
+pub fn read_dir_turns(dir: &Path) -> Vec<Turn> {
+    let mut files: Vec<(std::time::SystemTime, std::path::PathBuf)> = std::fs::read_dir(dir)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .map(|e| e.path())
+        .filter(|p| p.extension().is_some_and(|x| x == "jsonl"))
+        .map(|p| {
+            (
+                std::fs::metadata(&p)
+                    .and_then(|m| m.modified())
+                    .unwrap_or(std::time::UNIX_EPOCH),
+                p,
+            )
+        })
+        .collect();
+    files.sort();
+    files.iter().flat_map(|(_, f)| read_turns(f)).collect()
+}
+
 /// The run's turns, oldest first: each meta line starts one. Lines before the first meta line make a turn at 0.
 pub fn read_turns(file: &Path) -> Vec<Turn> {
     let mut turns: Vec<Turn> = Vec::new();

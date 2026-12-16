@@ -96,6 +96,15 @@ pub fn is_expert(id: &str, kind: Option<&str>) -> bool {
     kind == Some("expert") || id.starts_with("expert-")
 }
 
+/// Whether `id` has the shape `id_for` gives: safe as a folder name, so a person's `itemId` never reaches another path.
+pub fn is_session_id(id: &str) -> bool {
+    id.strip_prefix("expert-").is_some_and(|s| {
+        !s.is_empty()
+            && s.bytes()
+                .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
+    })
+}
+
 /// Whether the experts module still holds an item, which the item loop then leaves out of what it plans: an expert
 /// session, until its change is open (`detail` `expert_shipped`), when it goes on as any item does.
 pub fn held_by_experts(id: &str, kind: Option<&str>, detail: Option<&str>) -> bool {

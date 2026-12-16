@@ -120,6 +120,8 @@ pub(super) fn expert(cmd: &Command, project: &str, view: &AgentView) -> Value {
         by: cmd.issued_by.clone(),
         action,
     });
+    // The loop answers it on its next pass: wake it now rather than at the minute's tick.
+    view.work.wake(project);
     json!({ "type": PENDING, "id": cmd.id })
 }
 
