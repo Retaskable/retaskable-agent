@@ -10,15 +10,18 @@ use std::process::Command;
 pub const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
 /// A command for `program` that opens no window on Windows.
+#[cfg(windows)]
 pub fn command(program: impl AsRef<OsStr>) -> Command {
-    #[allow(unused_mut)]
+    use std::os::windows::process::CommandExt;
     let mut cmd = Command::new(program);
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        cmd.creation_flags(CREATE_NO_WINDOW);
-    }
+    cmd.creation_flags(CREATE_NO_WINDOW);
     cmd
+}
+
+/// A plain `Command`: only Windows has a console window to hide.
+#[cfg(not(windows))]
+pub fn command(program: impl AsRef<OsStr>) -> Command {
+    Command::new(program)
 }
 
 /// [`command`] for tokio; `kill_on_drop` is the caller's to set.
