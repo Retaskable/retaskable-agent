@@ -28,7 +28,7 @@ pub fn reset_in(said: &str, now: u64) -> Option<u64> {
     RETRY_AFTER
         .captures(said)
         .and_then(|c| c[1].parse::<u64>().ok())
-        .map(|s| now + s)
+        .map(|s| now.saturating_add(s))
 }
 
 /// Unix seconds now.
@@ -67,7 +67,9 @@ pub fn message(reset: Option<u64>) -> String {
 
 /// How long until `reset`, plus a few seconds of slack, if it is still ahead.
 pub fn until(reset: Option<u64>, now: u64) -> Option<Duration> {
-    reset.filter(|&r| r > now).map(|r| Duration::from_secs(r - now + 5))
+    reset
+        .filter(|&r| r > now)
+        .map(|r| Duration::from_secs((r - now).saturating_add(5)))
 }
 
 #[cfg(test)]
@@ -136,5 +138,11 @@ mod tests {
             message(None),
             "an unrepresentable time falls back"
         );
+    }
+
+    #[test]
+    fn absurd_header_values_do_not_overflow() {
+        assert_eq!(reset_in("Retry-After: 18446744073709551615", 1000), Some(u64::MAX));
+        assert_eq!(until(Some(u64::MAX), 0), Some(Duration::from_secs(u64::MAX)));
     }
 }
