@@ -109,4 +109,32 @@ mod tests {
         assert_eq!(until(Some(100), 40), Some(Duration::from_secs(65)));
         assert_eq!(until(Some(30), 40), None);
     }
+
+    #[test]
+    fn the_limit_is_read_whatever_the_case_and_only_a_remaining_of_exactly_zero() {
+        assert!(is_limited("GH: Abuse Detection mechanism triggered"));
+        assert!(is_limited("x-ratelimit-remaining:0"));
+        assert!(!is_limited("X-RateLimit-Remaining: 05"));
+        assert!(!is_limited("X-RateLimit-Remaining: 10"));
+        assert!(!is_limited(""));
+    }
+
+    #[test]
+    fn an_absolute_reset_wins_over_a_retry_after_and_the_header_case_does_not_matter() {
+        let both = "retry-after: 60\nx-ratelimit-reset: 1790000000\n";
+        assert_eq!(reset_in(both, 1000), Some(1790000000));
+        assert_eq!(reset_in("RETRY-AFTER: 0", 1000), Some(1000));
+        assert_eq!(reset_in("Retry-After: soon", 1000), None);
+    }
+
+    #[test]
+    fn nothing_is_waited_for_when_the_reset_is_now_or_unknown() {
+        assert_eq!(until(Some(40), 40), None, "a reset that is exactly now is not ahead");
+        assert_eq!(until(None, 40), None);
+        assert_eq!(
+            message(Some(u64::MAX)),
+            message(None),
+            "an unrepresentable time falls back"
+        );
+    }
 }
