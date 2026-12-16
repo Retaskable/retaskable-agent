@@ -163,7 +163,7 @@ pub fn restart(project: &str, p: &ProjectView) -> Result<(), String> {
 #[cfg(windows)]
 fn shell(command: &str) -> std::process::Command {
     let mut c = std::process::Command::new("cmd");
-    c.args(["/C", command]);
+    crate::spawn::cmd_line(&mut c, command);
     c
 }
 

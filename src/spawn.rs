@@ -13,6 +13,9 @@ pub const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 #[cfg(windows)]
 pub fn command(program: impl AsRef<OsStr>) -> Command {
     use std::os::windows::process::CommandExt;
+    #[cfg(test)]
+    let mut cmd = crate::test_support::script_command(program.as_ref());
+    #[cfg(not(test))]
     let mut cmd = Command::new(program);
     cmd.creation_flags(CREATE_NO_WINDOW);
     cmd
@@ -22,6 +25,14 @@ pub fn command(program: impl AsRef<OsStr>) -> Command {
 #[cfg(not(windows))]
 pub fn command(program: impl AsRef<OsStr>) -> Command {
     Command::new(program)
+}
+
+/// Gives `cmd` (a `cmd.exe`) `line` to run exactly as written. A plain `arg` escapes its quotes as `\"`, which cmd
+/// doesn't read, so a line with a quoted path in it fails; `/S` takes off only the outer pair put on here.
+#[cfg(windows)]
+pub fn cmd_line(cmd: &mut Command, line: &str) {
+    use std::os::windows::process::CommandExt;
+    cmd.args(["/S", "/C"]).raw_arg(format!("\"{line}\""));
 }
 
 /// [`command`] for tokio; `kill_on_drop` is the caller's to set.

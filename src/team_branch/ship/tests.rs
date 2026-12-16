@@ -251,7 +251,11 @@ exit $rc
             spare = fx.spare
         ),
     );
-    run_git(git(&fx.repo).args(["config", "remote.origin.uploadpack", up.to_str().unwrap()]));
+    run_git(git(&fx.repo).args([
+        "config",
+        "remote.origin.uploadpack",
+        &up.to_str().unwrap().replace('\\', "/"),
+    ]));
     fx.step("view2.sh", &format!("touch '{}'\n", fx.at("arm").display()));
     let said = says(fx.ship(&[]));
     assert!(said.starts_with("Couldn't start dev again from main: "), "{said}");

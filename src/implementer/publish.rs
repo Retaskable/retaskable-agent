@@ -194,24 +194,14 @@ mod tests {
     fn fake_gh(dir: &Path, listed: &str) -> PathBuf {
         std::fs::write(dir.join("list.json"), listed).unwrap();
         let (log, list, fail) = (dir.join("calls.log"), dir.join("list.json"), dir.join("fail"));
-        let path = dir.join(if cfg!(windows) { "fake_gh.cmd" } else { "fake_gh.sh" });
-        if cfg!(windows) {
-            let script = format!(
-                "@echo off\r\necho %* >> \"{}\"\r\nif exist \"{}\" (echo boom 1>&2 & exit /b 1)\r\necho %* | findstr /C:\"pr list\" >nul && type \"{}\"\r\n",
-                log.display(),
-                fail.display(),
-                list.display()
-            );
-            std::fs::write(&path, script).unwrap();
-        } else {
-            let script = format!(
-                "#!/bin/sh\necho \"$*\" >> \"{}\"\n[ -e \"{}\" ] && {{ echo boom >&2; exit 1; }}\ncase \"$*\" in \"pr list\"*) cat \"{}\";; esac\n",
-                log.display(),
-                fail.display(),
-                list.display()
-            );
-            crate::test_support::write_executable(&path, &script);
-        }
+        let path = dir.join("fake_gh.sh");
+        let script = format!(
+            "#!/bin/sh\necho \"$*\" >> \"{}\"\n[ -e \"{}\" ] && {{ echo boom >&2; exit 1; }}\ncase \"$*\" in \"pr list\"*) cat \"{}\";; esac\n",
+            log.display(),
+            fail.display(),
+            list.display()
+        );
+        crate::test_support::write_executable(&path, &script);
         path
     }
 

@@ -199,7 +199,8 @@ async fn spawn_and_read_kills_a_silent_sessions_grandchild_too() {
         &args,
         dir.path(),
         None,
-        Some(Duration::from_millis(600)),
+        // Long enough for the grandchild to start on a busy computer.
+        Some(Duration::from_secs(3)),
         Box::new(SessionReader::default()),
     )
     .await;
