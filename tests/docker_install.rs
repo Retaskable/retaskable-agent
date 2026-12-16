@@ -112,12 +112,17 @@ fn run_as_a_plain_user_with_no_dry_run_it_only_runs_the_command() {
     assert_eq!(String::from_utf8_lossy(&out.stdout).trim(), "ran");
 }
 
-/// `docker compose config` on `file` with nothing in the environment but PATH and HOME; `None` when Docker isn't here.
+/// `docker compose config` on `file` with nothing in the environment but PATH and HOME (and, on Windows, the folders
+/// Docker finds its compose plugin through); `None` when Docker isn't here.
 fn render(file: &Path) -> Option<String> {
     let probe = Command::new("docker").args(["compose", "version"]).output().ok()?;
     if !probe.status.success() {
         return None;
     }
+    let windows_folders = ["SystemRoot", "ProgramFiles", "ProgramData", "USERPROFILE"]
+        .into_iter()
+        .filter(|_| cfg!(windows))
+        .filter_map(|name| Some((name, std::env::var_os(name)?)));
     let out = Command::new("docker")
         .args(["compose", "-f"])
         .arg(file)
@@ -125,6 +130,7 @@ fn render(file: &Path) -> Option<String> {
         .env_clear()
         .env("PATH", std::env::var("PATH").unwrap_or_default())
         .env("HOME", std::env::var("HOME").unwrap_or_default())
+        .envs(windows_folders)
         .output()
         .ok()?;
     assert!(
