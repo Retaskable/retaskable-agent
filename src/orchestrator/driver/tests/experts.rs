@@ -14,6 +14,7 @@ use tokio::sync::mpsc::UnboundedReceiver;
 #[derive(Debug, Clone)]
 struct Ran {
     message: String,
+    said: Option<crate::engines::Said>,
     session_id: Option<String>,
     prepare: bool,
     from_branch: bool,
@@ -72,6 +73,7 @@ impl ExpertHost for Host {
     fn turn(&self, mut job: ExpertJob) -> BoxFuture<'static, TurnEnd> {
         self.jobs.lock().unwrap().push(Ran {
             message: job.message.clone(),
+            said: job.said.clone(),
             session_id: job.session_id.clone(),
             prepare: job.prepare,
             from_branch: job.from_branch,
@@ -438,6 +440,19 @@ async fn a_later_message_resumes_the_session_with_just_its_words() {
         (j.message.as_str(), j.session_id.as_deref(), j.prepare),
         ("and the tests", Some("sess-1"), false)
     );
+    let said: Vec<_> = x
+        .jobs()
+        .into_iter()
+        .filter_map(|j| j.said)
+        .map(|s| (s.by, s.text))
+        .collect();
+    assert_eq!(
+        said.len(),
+        2,
+        "each turn keeps what the person said, for the session's history"
+    );
+    assert!(said.iter().all(|(by, _)| by == "ada"), "{said:?}");
+    assert_eq!(said[1].1, x.jobs()[1].message);
 }
 
 #[tokio::test]

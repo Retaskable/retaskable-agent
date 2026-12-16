@@ -43,6 +43,7 @@ use crate::ask::pictures::{self, Pictures};
 use crate::backlog::expert::{ExpertItem, ShipOwed};
 use crate::backlog::{ClaimNextAgent, Client};
 use crate::config::ProjectConfig;
+use crate::engines::Said;
 use crate::expert::claude_sessions::Continued;
 use crate::expert::history;
 use crate::expert::{self, Detail, Question, Reply};
@@ -76,6 +77,8 @@ pub struct ExpertJob {
     pub session_id: Option<String>,
     /// The person's message, the first turn's prompt not included, with its pictures listed after it.
     pub message: String,
+    /// What the person said in it, for the session's history; `None` when the turn is helpers' results.
+    pub said: Option<Said>,
     /// The message's pictures on disk: kept until the turn is over, then removed.
     pub pictures: Pictures,
     /// Whether the lane is set up first (a new session, or one back from a park).
@@ -850,11 +853,11 @@ async fn start_turns(cx: &Cx<'_>, ex: &mut Experts, pool: &mut LanePool) {
             text
         };
         let message = helpers::with_results(s, message);
-        begin_turn(cx, id, s, lane, message, saved, vec![m.id]);
+        begin_turn(cx, id, s, lane, message, saved, Some(m));
     }
 }
 
-/// Runs a turn of `message` in `lane`: the session is working until it ends. `ids` are the queue rows it reads.
+/// Runs a turn of `message` in `lane`: the session is working until it ends. `row` is the person's message it reads.
 fn begin_turn(
     cx: &Cx<'_>,
     id: &str,
@@ -862,7 +865,7 @@ fn begin_turn(
     lane: u32,
     message: String,
     pictures: Pictures,
-    ids: Vec<String>,
+    row: Option<Queued>,
 ) {
     let stop = Arc::new(Notify::new());
     let (steering, input) = steer::open();
@@ -873,6 +876,10 @@ fn begin_turn(
         lane,
         session_id: s.session_id.clone(),
         message,
+        said: row.as_ref().map(|r| Said {
+            by: s.started_by.clone(),
+            text: r.text.clone(),
+        }),
         pictures,
         prepare: !s.prepared,
         from_branch: s.from_branch,
@@ -887,7 +894,7 @@ fn begin_turn(
     s.turn = Some(Turn {
         task: tokio::spawn(cx.host.turn(job)),
         stop,
-        ids,
+        ids: row.into_iter().map(|r| r.id).collect(),
         steering: Some(steering),
     });
 }

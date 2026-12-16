@@ -113,6 +113,7 @@ async fn run_turn(host: &ClaudeExperts, mut job: ExpertJob) -> Result<TurnEnd> {
         path: paths::run_dir(&host.data_dir, &project_id, &job.item).join(format!("{id}.jsonl")),
         lane: Some(job.lane),
         append: true,
+        said: job.said.clone(),
     };
     let engine = engine_of(Some(EngineId::Claude))?;
     let quiet = watch_for(project, EngineId::Claude);
@@ -205,6 +206,7 @@ async fn run_helper(host: &ClaudeExperts, job: HelperJob) -> Result<Ended> {
         path: paths::run_dir(&host.data_dir, &project_id, &job.item).join(format!("{id}.jsonl")),
         lane: Some(job.lane),
         append: false,
+        said: None,
     };
     let engine = engine_of(Some(EngineId::Claude))?;
     let quiet = watch_for(&project, EngineId::Claude);

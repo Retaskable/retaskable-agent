@@ -420,6 +420,7 @@ async fn plan(job: Job, request: RunRequest, cut: Cut) -> Option<(RunOutcome, Va
             .join(format!("plan-{}.jsonl", crate::telemetry::now_ms())),
         lane: None,
         append: false,
+        said: None,
     };
     let (tx, rx) = tokio::sync::oneshot::channel::<Arc<ProcessTree>>();
     let (processes, token, seen) = (request.processes.clone(), request.token.clone(), cut.clone());

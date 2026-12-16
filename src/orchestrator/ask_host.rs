@@ -229,6 +229,7 @@ async fn ask(
         path: paths::run_dir(&data_dir, &project_id, &id).join("assistant.jsonl"),
         lane: None,
         append: false,
+        said: None,
     };
     let engine = match engine_of(spec.engine) {
         Ok(engine) => engine,

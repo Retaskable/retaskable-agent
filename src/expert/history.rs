@@ -20,12 +20,15 @@ pub const NOT_A_SESSION: &str = "That's not an expert session.";
 const SAID_MAX: usize = 20_000;
 
 /// One run of the session: when it started (its `retaskable_meta` line) and its steps. An earlier Claude Code turn
-/// carries the person's message that started it too.
+/// carries the person's message that started it too, and so does a turn of its own, with who sent it (`by`).
 #[derive(Debug, Clone, PartialEq)]
 pub struct Turn {
     pub at: i64,
     pub events: Vec<SessionEvent>,
     pub said: Option<String>,
+    pub by: Option<String>,
+    /// Started by a message sent while the turn before it ran: the same run goes on.
+    pub joined: bool,
 }
 
 impl Turn {
@@ -79,20 +82,44 @@ pub fn read_dir_turns(dir: &Path) -> Vec<Turn> {
 /// The run's turns, oldest first: each meta line starts one. Lines before the first meta line make a turn at 0.
 pub fn read_turns(file: &Path) -> Vec<Turn> {
     let mut turns: Vec<Turn> = Vec::new();
+    let mut prompted = false;
     for ev in json_lines(file) {
         if ev.get("type").and_then(Value::as_str) == Some("retaskable_meta") {
             let at = ev.get("at").and_then(Value::as_i64).unwrap_or(0);
+            let text = |key: &str| ev.get(key).and_then(Value::as_str).map(str::to_string);
             turns.push(Turn {
                 at,
                 events: Vec::new(),
-                said: None,
+                said: text("said").map(|s| clip(&s, SAID_MAX)),
+                by: text("by"),
+                joined: false,
             });
+            prompted = false;
+        } else if is_taken_message(&ev) {
+            // The first is the run's whole prompt, whose message its meta line has; a later one was sent as it worked.
+            if let (true, Some(turn)) = (prompted, turns.last()) {
+                let said = ev.pointer("/message/content").map(message_text).unwrap_or_default();
+                // A millisecond on, so `before` can tell the two apart.
+                let (at, by) = (turn.at + 1, turn.by.clone());
+                if by.is_some() && !said.trim().is_empty() {
+                    turns.push(Turn {
+                        at,
+                        events: Vec::new(),
+                        said: Some(clip(&said, SAID_MAX)),
+                        by,
+                        joined: true,
+                    });
+                }
+            }
+            prompted = true;
         } else {
             if turns.is_empty() {
                 turns.push(Turn {
                     at: 0,
                     events: Vec::new(),
                     said: None,
+                    by: None,
+                    joined: false,
                 });
             }
             let turn = turns.last_mut().expect("a turn was just pushed");
@@ -103,23 +130,33 @@ pub fn read_turns(file: &Path) -> Vec<Turn> {
     turns
 }
 
-/// A background task's notice, as Claude Code writes it into the conversation (`noticeText`): "" when it isn't one.
-fn notice_text(ev: &Value) -> String {
-    let content = |v: &Value| match v.pointer("/message/content") {
-        Some(Value::String(s)) => s.clone(),
-        Some(Value::Array(blocks)) => (blocks.iter())
+/// Whether the line is a message the session took from its input, as it plays it back (`engines::steer`).
+fn is_taken_message(ev: &Value) -> bool {
+    let is = |key: &str| ev.get(key).and_then(Value::as_bool) == Some(true);
+    ev.get("type").and_then(Value::as_str) == Some("user") && is("isReplay") && !is("isSynthetic")
+}
+
+/// A message's text: its string, or its text blocks joined.
+fn message_text(content: &Value) -> String {
+    match content {
+        Value::String(s) => s.clone(),
+        Value::Array(blocks) => (blocks.iter())
             .filter(|b| b.get("type").and_then(Value::as_str) == Some("text"))
             .map(|b| b.get("text").and_then(Value::as_str).unwrap_or(""))
             .collect::<Vec<_>>()
             .join("\n"),
         _ => String::new(),
-    };
+    }
+}
+
+/// A background task's notice, as Claude Code writes it into the conversation (`noticeText`): "" when it isn't one.
+fn notice_text(ev: &Value) -> String {
     if ev.get("type").and_then(Value::as_str) != Some("user")
         || ev.get("isSidechain").and_then(Value::as_bool) == Some(true)
     {
         return String::new();
     }
-    let text = content(ev);
+    let text = ev.pointer("/message/content").map(message_text).unwrap_or_default();
     let is_notice = ev.pointer("/origin/kind").and_then(Value::as_str) == Some("task-notification")
         || text.trim_start().starts_with("<task-notification>");
     if !is_notice {
@@ -170,6 +207,8 @@ pub fn claude_turns(file: &Path) -> Vec<Turn> {
                 at,
                 events: Vec::new(),
                 said: Some(clip(&said, SAID_MAX)),
+                by: None,
+                joined: false,
             });
         } else if !notice.is_empty() {
             turns
@@ -245,8 +284,9 @@ pub struct Held {
 }
 
 /// `session_history`'s answer, or why there is none. Any member may ask, but a continued session's Claude Code
-/// conversation (under `claude`) is its starter's. A session a restart dropped from memory (`held` is `None`) is read
-/// from its run files in `runs`, without that conversation: who started it isn't known.
+/// conversation (under `claude`) is its starter's, and so is what the person said in its own turns. A session a restart
+/// dropped from memory (`held` is `None`) is read from its run files in `runs`, without that conversation: who started
+/// it isn't known, though each turn's own line still says who spoke.
 pub fn session(
     runs: &Path,
     claude: &Path,
@@ -263,7 +303,12 @@ pub fn session(
     // the snapshot, which can be a pass old, still says.
     let finished = |t: &Turn| t.events.iter().any(|e| e.kind == EventKind::Result);
     if held.is_some_and(|h| h.running) && own.last().is_some_and(|t| !finished(t)) {
-        own.pop();
+        while own.pop().is_some_and(|t| t.joined) {}
+    }
+    for t in &mut own {
+        if t.by.as_deref() != Some(by) {
+            t.said = None;
+        }
     }
     let mut all = held
         .filter(|h| h.started_by == by)

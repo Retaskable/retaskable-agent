@@ -484,6 +484,7 @@ async fn session(
             .join(format!("{id}-{}.jsonl", crate::telemetry::now_ms())),
         lane: None,
         append: false,
+        said: None,
     };
     let engine = engine_of(Some(job.engine))?;
     let quiet = watch_for(project, job.engine);

@@ -106,6 +106,7 @@ async fn look(job: Job, request: RunRequest, cut: Cut, bugs: BugReports) -> (Run
             .join(format!("look-{}.jsonl", crate::telemetry::now_ms())),
         lane: None,
         append: false,
+        said: None,
     };
     let (tx, rx) = tokio::sync::oneshot::channel::<Arc<ProcessTree>>();
     let (processes, token) = (request.processes.clone(), request.token.clone());

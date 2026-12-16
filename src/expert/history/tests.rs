@@ -23,6 +23,8 @@ fn turn(at: i64, n: usize) -> Turn {
             })
             .collect(),
         said: None,
+        by: None,
+        joined: false,
     }
 }
 
@@ -171,6 +173,62 @@ fn a_parked_sessions_earlier_files_are_read_too_oldest_first() {
     let shown: Vec<(i64, Vec<&str>)> = turns.iter().map(|t| (t.at, texts(t))).collect();
     assert_eq!(shown, [(100, vec!["First."]), (200, vec!["Second."])]);
     assert!(read_dir_turns(&dir.path().join("none")).is_empty());
+}
+
+fn asked(at: i64, text: &str) -> String {
+    json!({ "type": "retaskable_meta", "engine": "claude", "at": at, "said": text, "by": "ada" }).to_string()
+}
+fn taken(text: &str) -> String {
+    json!({ "type": "user", "isReplay": true, "message": { "role": "user", "content": text } }).to_string()
+}
+
+#[test]
+fn what_the_person_said_is_in_the_turns_for_them_alone() {
+    let dir = tempfile::tempdir().unwrap();
+    let none = dir.path().join("none");
+    let notice = json!({ "type": "user", "isReplay": true, "isSynthetic": true, "message": { "content": "A notice" } });
+    let lines = [
+        asked(10, "Fix the login"),
+        taken("The whole prompt. Fix the login"),
+        said("Looking."),
+        notice.to_string(),
+        taken("And the logout"),
+        said("Both."),
+    ];
+    std::fs::write(dir.path().join("s.jsonl"), lines.join("\n")).unwrap();
+    let read = |by: &str, before: Option<i64>| {
+        let a = session(dir.path(), &none, None, by, before, None).unwrap();
+        (a["turns"].as_array().unwrap().iter())
+            .map(|t| {
+                (
+                    t["said"].as_str().map(str::to_string),
+                    t["events"][0]["text"].as_str().unwrap().to_string(),
+                )
+            })
+            .collect::<Vec<_>>()
+    };
+    let (first, second) = (Some("Fix the login".to_string()), Some("And the logout".to_string()));
+    assert_eq!(
+        read("ada", None),
+        [(first.clone(), "Looking.".to_string()), (second, "Both.".to_string())]
+    );
+    assert_eq!(
+        read("ada", Some(11)),
+        [(first, "Looking.".to_string())],
+        "the page before the later message"
+    );
+    assert_eq!(
+        read("grace", None),
+        [(None, "Looking.".to_string()), (None, "Both.".to_string())]
+    );
+    // Still running: all of it is `watch`'s, the part before the later message too.
+    let held = Held {
+        started_by: "ada".into(),
+        running: true,
+        continues: None,
+    };
+    let a = session(dir.path(), &none, Some(&held), "ada", None, None).unwrap();
+    assert_eq!(a["turns"], json!([]));
 }
 
 #[test]
