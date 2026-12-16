@@ -2,9 +2,7 @@
 //! host whose turns are scripted.
 use super::*;
 use crate::config::ProjectConfig;
-use crate::engines::engine::{EventKind, SessionEvent};
 use crate::expert::claude_sessions::Continued;
-use crate::expert::history::Turn;
 use crate::expert::{Question, Reply};
 use crate::implementer::publish::Published;
 use crate::orchestrator::driver::{ExpertHost, ExpertJob, HelperJob, Opened, ShipJob, TurnEnd, WorkRead};
@@ -181,22 +179,6 @@ impl ExpertHost for Host {
             }
         }
         .boxed()
-    }
-
-    fn history(&self, _: &ProjectConfig, item: &str, from: Option<&str>) -> BoxFuture<'static, (Vec<Turn>, Vec<Turn>)> {
-        let said = |at: i64, text: &str, saying: Option<&str>| Turn {
-            at,
-            events: vec![SessionEvent {
-                at,
-                kind: EventKind::Text,
-                text: text.into(),
-            }],
-            said: saying.map(str::to_string),
-        };
-        let earlier = from.map(|f| vec![said(10, &format!("earlier {f}"), Some("Fix it"))]);
-        let own = (self.ran.lock().unwrap().contains(item))
-            .then(|| vec![said(100, "first", None), said(200, "second", None)]);
-        async move { (earlier.unwrap_or_default(), own.unwrap_or_default()) }.boxed()
     }
 
     fn helper(&self, job: HelperJob) -> BoxFuture<'static, crate::expert::helpers::Ended> {

@@ -20,7 +20,6 @@ use crate::engines::{
 use crate::env::Env;
 use crate::expert::claude_sessions::Continued;
 use crate::expert::helpers::{self, Ended};
-use crate::expert::history::{self, Turn};
 use crate::expert::work;
 use crate::expert::{self, claude_sessions};
 use crate::git_bin::command;
@@ -399,27 +398,6 @@ impl ExpertHost for ClaudeExperts {
                 Ok(end) => end,
                 Err(e) => Ended::Failed(format!("{e:#}")),
             }
-        })
-    }
-
-    fn history(
-        &self,
-        project: &ProjectConfig,
-        item: &str,
-        from: Option<&str>,
-    ) -> BoxFuture<'static, (Vec<Turn>, Vec<Turn>)> {
-        let runs = paths::run_dir(&self.data_dir, &project.id_or_derived(), item);
-        let root = from.map(|id| (claude_sessions::projects_root(&self.env), id.to_string()));
-        Box::pin(async move {
-            let read = tokio::task::spawn_blocking(move || {
-                let earlier = root
-                    .and_then(|(root, id)| claude_sessions::session_file(&root, &id))
-                    .map(|f| history::claude_turns(&f))
-                    .unwrap_or_default();
-                (earlier, history::read_dir_turns(&runs))
-            })
-            .await;
-            read.unwrap_or_default()
         })
     }
 

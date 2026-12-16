@@ -172,3 +172,55 @@ fn a_parked_sessions_earlier_files_are_read_too_oldest_first() {
     assert_eq!(shown, [(100, vec!["First."]), (200, vec!["Second."])]);
     assert!(read_dir_turns(&dir.path().join("none")).is_empty());
 }
+
+#[test]
+fn a_continued_conversation_is_its_starters_alone() {
+    let dir = tempfile::tempdir().unwrap();
+    let (runs, claude) = (dir.path().join("runs"), dir.path().join("projects"));
+    std::fs::create_dir_all(&runs).unwrap();
+    std::fs::create_dir_all(claude.join("p")).unwrap();
+    std::fs::write(
+        runs.join("s.jsonl"),
+        [meta(4_000_000_000_000), said("Mine.")].join("\n"),
+    )
+    .unwrap();
+    let asked = json!({ "type": "user", "timestamp": "2026-10-01T10:00:00.000Z", "message": { "role": "user", "content": "Fix the login" } });
+    std::fs::write(claude.join("p").join("7f3a.jsonl"), asked.to_string()).unwrap();
+    let held = Held {
+        started_by: "ada".into(),
+        running: false,
+        continues: Some("7f3a".into()),
+    };
+    let turns = |held: Option<&Held>, by: &str| {
+        let a = session(&runs, &claude, held, by, None, None).unwrap();
+        a["turns"].as_array().unwrap().len()
+    };
+    assert_eq!(turns(Some(&held), "ada"), 2);
+    assert_eq!(turns(Some(&held), "grace"), 1);
+    assert_eq!(turns(None, "ada"), 1, "after a restart who started it isn't known");
+    // A running turn with no file yet takes nothing from the earlier conversation.
+    let held = Held { running: true, ..held };
+    let empty = dir.path().join("none");
+    let a = session(&empty, &claude, Some(&held), "ada", None, None).unwrap();
+    assert_eq!(a["turns"].as_array().unwrap().len(), 1);
+}
+
+#[test]
+fn a_turn_with_its_result_is_kept_though_the_snapshot_still_says_running() {
+    let dir = tempfile::tempdir().unwrap();
+    let held = Held {
+        started_by: "ada".into(),
+        running: true,
+        continues: None,
+    };
+    let turns = |lines: &[String]| {
+        std::fs::write(dir.path().join("s.jsonl"), lines.join("\n")).unwrap();
+        let a = session(dir.path(), dir.path(), Some(&held), "ada", None, None).unwrap();
+        a["turns"].as_array().unwrap().len()
+    };
+    let result = json!({ "type": "result", "subtype": "success", "result": "Done." }).to_string();
+    let mut lines = vec![meta(100), said("First."), result.clone(), meta(200), said("Second.")];
+    assert_eq!(turns(&lines), 1, "the running turn is watch's");
+    lines.push(result);
+    assert_eq!(turns(&lines), 2);
+}

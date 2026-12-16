@@ -176,9 +176,10 @@ pub fn run(cmd: &Command, project: &str, seen: &mut Seen, view: &AgentView, exit
         "skip" => skip(cmd, project, view),
         "playtest" => playtest(cmd, project, view),
         "play" | "stop" | "stop_play" | "restart_play" => play(cmd, project, view),
-        "expert_start" | "expert_say" | "expert_stop" | "expert_end" | "expert_helper" | "session_history" => {
+        "expert_start" | "expert_say" | "expert_stop" | "expert_end" | "expert_helper" => {
             expert::expert(cmd, project, view)
         }
+        "session_history" => expert::session_history(cmd, project, view, data_dir),
         "claude_sessions" => expert::claude_sessions(cmd, view),
         "link_project" => link::link_project(cmd, project, view),
         "backlog_link" => computer::backlog_link(cmd, view),

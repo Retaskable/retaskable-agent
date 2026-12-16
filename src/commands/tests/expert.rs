@@ -20,7 +20,6 @@ fn the_expert_commands_are_queued_for_the_loop_and_answer_pending() {
         ),
         ("expert_stop", json!({ "itemId": "e" })),
         ("expert_end", json!({ "itemId": "e", "outcome": "park" })),
-        ("session_history", json!({ "itemId": "e", "before": 500, "limit": 40 })),
         (
             "expert_helper",
             json!({ "itemId": "e", "task": " look ", "mode": "lane" }),
@@ -51,11 +50,6 @@ fn the_expert_commands_are_queued_for_the_loop_and_answer_pending() {
             ExpertAction::End {
                 item: "e".into(),
                 outcome: "park".into()
-            },
-            ExpertAction::History {
-                item: "e".into(),
-                before: Some(500),
-                limit: Some(40)
             },
             ExpertAction::Helper {
                 item: "e".into(),
@@ -146,9 +140,88 @@ async fn a_queued_expert_command_wakes_the_project_loop() {
     v.item_commands.set_claim(true);
     let signal = v.work.signal("one");
     let noop = |_: i32| {};
-    run_cmd(&cmd("session_history", json!({ "itemId": "e" })), &v, &noop);
+    run_cmd(&cmd("expert_stop", json!({ "itemId": "e" })), &v, &noop);
     // The wake is kept for the loop's next wait, so it is there however soon it listens.
     tokio::time::timeout(std::time::Duration::from_millis(200), signal.notified())
         .await
         .expect("the loop was woken");
+}
+
+/// `session_history` for `item` asked by `by`, with no loop running, and what it answers.
+async fn history(v: &AgentView, dir: &std::path::Path, by: &str, item: &str) -> Value {
+    let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+    v.item_commands.set_out("one", Some(tx));
+    let mut c = cmd("session_history", json!({ "itemId": item }));
+    c.issued_by = by.into();
+    let first = run(&c, "one", &mut Seen::default(), v, &|_: i32| {}, dir);
+    if first["type"] != "pending" {
+        return first;
+    }
+    tokio::time::timeout(std::time::Duration::from_secs(5), rx.recv())
+        .await
+        .expect("answered without the loop")
+        .unwrap()
+}
+
+#[tokio::test]
+async fn session_history_is_answered_without_the_loop() {
+    let dir = tempfile::tempdir().unwrap();
+    let v = view();
+    assert_eq!(
+        history(&v, dir.path(), "jc", "expert-a").await["type"],
+        "nack",
+        "outside claim mode"
+    );
+    v.item_commands.set_claim(true);
+    let runs = crate::paths::run_dir(dir.path(), "one", "expert-a");
+    std::fs::create_dir_all(&runs).unwrap();
+    let said = json!({ "type": "assistant", "message": { "content": [{ "type": "text", "text": "hello" }] } });
+    let meta = |at: i64| json!({ "type": "retaskable_meta", "at": at });
+    std::fs::write(
+        runs.join("s.jsonl"),
+        format!("{}\n{said}\n{}\n{said}\n", meta(100), meta(200)),
+    )
+    .unwrap();
+    let ats = |a: &Value| -> Vec<i64> {
+        (a["answer"]["turns"].as_array().unwrap().iter())
+            .map(|t| t["at"].as_i64().unwrap())
+            .collect()
+    };
+    // Dropped by a restart: the files are enough.
+    let a = history(&v, dir.path(), "jc", "expert-a").await;
+    assert_eq!((a["type"].as_str(), a["id"].as_str()), (Some("ack"), Some("c1")), "{a}");
+    assert_eq!(ats(&a), [100, 200]);
+    // Held with a turn running: that turn is `watch`'s.
+    let held = crate::expert::history::Held {
+        started_by: "jc".into(),
+        running: true,
+        continues: None,
+    };
+    let item = crate::orchestrator::live::HeldItem {
+        id: "expert-a".into(),
+        held: Some(held),
+        ..Default::default()
+    };
+    v.live.set_items("one", vec![item]);
+    assert_eq!(ats(&history(&v, dir.path(), "jc", "expert-a").await), [100]);
+    assert!(
+        v.item_commands.take_experts("one").is_empty(),
+        "nothing is left for the loop"
+    );
+}
+
+#[tokio::test]
+async fn session_history_of_what_is_not_a_session_is_a_nack() {
+    let dir = tempfile::tempdir().unwrap();
+    let v = view();
+    v.item_commands.set_claim(true);
+    for item in ["nope", "expert-../other", "expert-never-ran"] {
+        let a = history(&v, dir.path(), "jc", item).await;
+        assert_eq!(
+            (a["type"].as_str(), a["reason"].as_str()),
+            (Some("nack"), Some("That's not an expert session.")),
+            "{item}"
+        );
+    }
+    assert_eq!(history(&v, dir.path(), "jc", " ").await["type"], "nack");
 }

@@ -143,14 +143,6 @@ pub trait ExpertHost: Send + Sync {
     /// Saves what the lane left uncommitted, pushes its work as `job.target` and opens the change, or finds the one
     /// already open for it. An `Err` says why, and leaves the session as it was.
     fn ship(&self, job: ShipJob) -> BoxFuture<'static, Result<Opened, String>>;
-    /// The turns of all the item's run files and, for a session that continues one, of the Claude Code conversation it
-    /// carries on: `(earlier, own)`, each oldest first (`session_history`).
-    fn history(
-        &self,
-        project: &ProjectConfig,
-        item: &str,
-        from: Option<&str>,
-    ) -> BoxFuture<'static, (Vec<history::Turn>, Vec<history::Turn>)>;
     /// Reads the session's work: its lane's git (when it has a lane) and its pull requests, for `branch` and the
     /// `helpers` lane helpers' branches. A part the machine can't read is left out.
     fn work(
@@ -377,6 +369,13 @@ impl ProjectLoop {
                     lane: s.lane,
                     branch: s.branch.clone(),
                     expert: Some(expert),
+                    held: Some(history::Held {
+                        started_by: s.started_by.clone(),
+                        running: s.turn.is_some(),
+                        continues: (self.experts.queue.as_ref())
+                            .and_then(|q| q.continued_from(id))
+                            .map(|f| f.session_id),
+                    }),
                     ..Default::default()
                 }
             })
@@ -484,8 +483,6 @@ impl ProjectLoop {
     }
 }
 
-const NOT_A_SESSION: &str = "That's not an expert session.";
-
 async fn command(cx: &Cx<'_>, ex: &mut Experts, pool: &mut LanePool, cmd: &ExpertCommand) -> Result<Value, String> {
     match &cmd.action {
         ExpertAction::Start { request, continue_from } => {
@@ -515,48 +512,7 @@ async fn command(cx: &Cx<'_>, ex: &mut Experts, pool: &mut LanePool, cmd: &Exper
             let helper = helpers::start(cx, item, s, task, *lane).await?;
             Ok(json!({ "helper": helper }))
         }
-        ExpertAction::History { item, before, limit } => session_history(cx, ex, &cmd.by, item, *before, *limit).await,
     }
-}
-
-/// `session_history`: any member may ask, but a continued session's Claude Code conversation is its starter's. A session
-/// a restart dropped from memory is still read from its run files, without that conversation: who started it isn't known.
-async fn session_history(
-    cx: &Cx<'_>,
-    ex: &Experts,
-    by: &str,
-    item: &str,
-    before: Option<i64>,
-    limit: Option<usize>,
-) -> Result<Value, String> {
-    let s = ex.sessions.get(item);
-    if s.is_none() && !expert::is_session_id(item) {
-        return Err(NOT_A_SESSION.into());
-    }
-    let from = cx
-        .queue
-        .continued_from(item)
-        .filter(|_| s.is_some_and(|s| by == s.started_by))
-        .map(|f| f.session_id);
-    let (earlier, own) = cx.host.history(cx.project, item, from.as_deref()).await;
-    if s.is_none() && own.is_empty() {
-        return Err(NOT_A_SESSION.into());
-    }
-    // The running turn is `watch`'s: its meta line is the last, so it goes.
-    let own = if s.is_some_and(|s| s.turn.is_some()) {
-        &own[..own.len().saturating_sub(1)]
-    } else {
-        &own[..]
-    };
-    let all: Vec<history::Turn> = earlier.iter().chain(own).cloned().collect();
-    Ok(history::answer(
-        &all,
-        history::Pick {
-            before,
-            limit,
-            running: false,
-        },
-    ))
 }
 
 /// Queues the person's message for the session; with `now` the running turn is cut and the message goes next.

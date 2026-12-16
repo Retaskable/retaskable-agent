@@ -5,13 +5,16 @@ use std::path::Path;
 
 use serde_json::{Value, json};
 
-use super::claude_sessions::person_text;
+use super::claude_sessions::{self, person_text};
 use crate::engines::engine::{EventKind, SessionEvent};
 use crate::engines::summarize::summarize;
 use crate::text::clip;
 
 /// The most steps one answer carries: whole turns, newest first, the oldest one cut to fit.
 pub const HISTORY_LIMIT: usize = 200;
+
+/// The refusal of an item that isn't an expert session.
+pub const NOT_A_SESSION: &str = "That's not an expert session.";
 
 /// The longest message of the person's an earlier Claude Code turn carries, as `expert_say`'s limit.
 const SAID_MAX: usize = 20_000;
@@ -229,6 +232,47 @@ pub fn pick_turns(turns: &[Turn], pick: Pick) -> (Vec<Turn>, bool) {
 pub fn answer(turns: &[Turn], pick: Pick) -> Value {
     let (turns, more) = pick_turns(turns, pick);
     json!({ "turns": turns.iter().map(Turn::to_json).collect::<Vec<_>>(), "more": more })
+}
+
+/// What the loop's memory knows of a session that its files don't say, as the live snapshot keeps it
+/// (`orchestrator::live::HeldItem`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Held {
+    pub started_by: String,
+    pub running: bool,
+    /// The Claude Code session it continues.
+    pub continues: Option<String>,
+}
+
+/// `session_history`'s answer, or why there is none. Any member may ask, but a continued session's Claude Code
+/// conversation (under `claude`) is its starter's. A session a restart dropped from memory (`held` is `None`) is read
+/// from its run files in `runs`, without that conversation: who started it isn't known.
+pub fn session(
+    runs: &Path,
+    claude: &Path,
+    held: Option<&Held>,
+    by: &str,
+    before: Option<i64>,
+    limit: Option<usize>,
+) -> Result<Value, String> {
+    let mut own = read_dir_turns(runs);
+    if held.is_none() && own.is_empty() {
+        return Err(NOT_A_SESSION.into());
+    }
+    // The running turn is `watch`'s: its meta line is the last, so it goes. One with its result has finished, whatever
+    // the snapshot, which can be a pass old, still says.
+    let finished = |t: &Turn| t.events.iter().any(|e| e.kind == EventKind::Result);
+    if held.is_some_and(|h| h.running) && own.last().is_some_and(|t| !finished(t)) {
+        own.pop();
+    }
+    let mut all = held
+        .filter(|h| h.started_by == by)
+        .and_then(|h| claude_sessions::session_file(claude, h.continues.as_deref()?))
+        .map(|f| claude_turns(&f))
+        .unwrap_or_default();
+    all.extend(own);
+    let running = false;
+    Ok(answer(&all, Pick { before, limit, running }))
 }
 
 #[cfg(test)]

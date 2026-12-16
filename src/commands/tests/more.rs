@@ -352,6 +352,7 @@ fn playtest_is_nacked_for_an_item_held_in_another_state() {
         attempt: 0,
         chore: false,
         expert: None,
+        held: None,
     };
     v.live
         .set_items("one", vec![held("a", "building"), held("b", "awaiting_playtest")]);
