@@ -58,6 +58,7 @@ mod backlog;
 mod carry;
 mod helpers;
 mod limit;
+mod pick_up;
 mod ship;
 mod ship_runs;
 mod specs;
@@ -194,6 +195,8 @@ struct Session {
     /// The Claude Code session this one continues, until a turn has answered: the turn that starts a conversation
     /// opens with its handover.
     handover_from: Option<String>,
+    /// It was had again after a restart, until a turn has answered (`pick_up.rs`).
+    picked_up: bool,
     /// The plan that revises the item, while the session is handed to the backlog.
     plan: Option<String>,
     /// The item as the store added it, and the request the session began with: what a shipped change is made from.
@@ -214,6 +217,51 @@ struct Session {
     tell_now: bool,
     /// While set and in the future, the queue waits for Claude's usage limit to lift (`limit.rs`).
     limit_until: Option<Instant>,
+}
+
+impl Session {
+    /// A session with nothing running and no lane: parked, until it is given one.
+    fn new(
+        started_by: String,
+        id: &str,
+        title: &str,
+        lease: String,
+        item: crate::backlog::Item,
+        request: String,
+    ) -> Self {
+        Self {
+            started_by,
+            title: title.to_string(),
+            branch: expert::branch(id, title),
+            lease,
+            lane: None,
+            session_id: None,
+            prepared: false,
+            from_branch: false,
+            queue: Vec::new(),
+            consumed: BTreeSet::new(),
+            turn: None,
+            detail: Detail::Parked,
+            ask: None,
+            idle_since: Instant::now(),
+            stopped: false,
+            mid_step: false,
+            handover_from: None,
+            picked_up: false,
+            plan: None,
+            item,
+            request,
+            talk: Vec::new(),
+            work: None,
+            reading: None,
+            prs_at: None,
+            helpers: 0,
+            helping: Vec::new(),
+            results: Vec::new(),
+            tell_now: false,
+            limit_until: None,
+        }
+    }
 }
 
 /// A project's expert sessions, by item id.
@@ -497,6 +545,7 @@ async fn command(cx: &Cx<'_>, ex: &mut Experts, pool: &mut LanePool, cmd: &Exper
             pictures,
             now,
         } => {
+            pick_up::pick_up(cx, ex, item, &cmd.by).await?;
             let s = driven(ex, item, &cmd.by)?;
             say(cx, pool, s, item, text, pictures, *now).await?;
             Ok(Value::Null)
@@ -612,41 +661,19 @@ async fn start(
         );
         cx.note(&id, &added.token, &why).await;
     }
-    let mut session = Session {
-        started_by: by.to_string(),
-        title: title.clone(),
-        branch: expert::branch(&id, &title),
-        lease: added.token,
-        lane,
-        session_id: None,
-        prepared: false,
-        from_branch: false,
-        queue,
-        consumed: BTreeSet::new(),
-        turn: None,
-        detail: if lane.is_some() {
-            Detail::Working
-        } else {
-            Detail::Parked
-        },
-        ask: None,
-        idle_since: Instant::now(),
-        stopped: false,
-        mid_step: false,
-        handover_from: None,
-        plan: None,
-        item: added.item.clone(),
-        request: request.to_string(),
-        talk: Vec::new(),
-        work: None,
-        reading: None,
-        prs_at: None,
-        helpers: 0,
-        helping: Vec::new(),
-        results: Vec::new(),
-        tell_now: false,
-        limit_until: None,
-    };
+    let mut session = Session::new(
+        by.to_string(),
+        &id,
+        &title,
+        added.token,
+        added.item,
+        request.to_string(),
+    );
+    session.lane = lane;
+    session.queue = queue;
+    if lane.is_some() {
+        session.detail = Detail::Working;
+    }
     if let Some(from) = &from {
         carry::carry_on(cx, &mut session, &id, from).await;
     }
@@ -665,6 +692,7 @@ async fn end(
     if !matches!(outcome, "ship" | "park" | "discard" | "backlog") {
         return Err(format!("{outcome} isn't a way to end a session."));
     }
+    pick_up::pick_up(cx, ex, item, by).await?;
     let s = driven(ex, item, by)?;
     stop_turn(cx, item, s).await;
     helpers::stop_all(cx, pool, item, s).await;
@@ -746,6 +774,7 @@ async fn finish(cx: &Cx<'_>, item: &str, s: &mut Session, ids: Vec<String>, end:
         TurnEnd::Done { session_id, reply } => {
             s.session_id = Some(session_id);
             s.handover_from = None;
+            s.picked_up = false;
             s.mid_step = false;
             s.from_branch = false;
             let said = expert::answer_line(&reply);
@@ -847,6 +876,8 @@ async fn start_turns(cx: &Cx<'_>, ex: &mut Experts, pool: &mut LanePool) {
         let text = expert::with_images(&m.text, &saved.block());
         let message = if s.handover_from.is_some() && s.session_id.is_none() {
             carry::first_message(cx, s, text).await
+        } else if s.picked_up && s.session_id.is_none() {
+            pick_up::first_message(s, &text)
         } else if s.mid_step {
             format!("{}\n\n{text}", expert::MID_STEP)
         } else {

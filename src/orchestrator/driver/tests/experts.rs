@@ -363,6 +363,7 @@ mod carry;
 mod helpers;
 mod history;
 mod limit;
+mod pick_up;
 mod pictures;
 mod ship;
 mod ship_runs;
