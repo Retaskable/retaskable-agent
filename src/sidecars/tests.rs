@@ -391,3 +391,62 @@ async fn what_the_runners_own_settings_file_sets_is_not_passed() {
     config(&f.data(), Some(3), &[(&a, "o/r", "main")]);
     assert_eq!(keys(planned(&f, Env::empty(), docker(DockerState::Ok)).await).len(), 3);
 }
+
+#[test]
+fn a_binary_beside_the_agent_wins_over_the_data_folders_bin() {
+    let f = Fixture::new();
+    let beside = script(&f.exe_dir(), "retaskable-ci", "exit 0");
+    script(&f.data().join("bin"), "retaskable-ci", "exit 0");
+    let spec = ci_spec(&f.data());
+    let found = find_binary(&spec, &Env::empty(), Some(&f.exe_dir()), &f.data());
+    assert_eq!(found, Some(beside));
+}
+
+#[test]
+fn the_override_variable_names_the_binary_even_when_it_is_missing_and_blank_is_ignored() {
+    let f = Fixture::new();
+    script(&f.data().join("bin"), "retaskable-ci", "exit 0");
+    let spec = ci_spec(&f.data());
+    let missing = f.out("nowhere").display().to_string();
+    let env = Env::from_pairs([(spec.bin_var, missing)]);
+    assert_eq!(
+        find_binary(&spec, &env, None, &f.data()),
+        None,
+        "no fallback past a bad override"
+    );
+    let blank = Env::from_pairs([(spec.bin_var, "  ".to_string())]);
+    assert!(find_binary(&spec, &blank, None, &f.data()).is_some());
+}
+
+#[test]
+fn switched_off_needs_a_non_empty_value() {
+    let f = Fixture::new();
+    let spec = ci_spec(&f.data());
+    assert!(!switched_off(&spec, &Env::empty()));
+    assert!(!switched_off(&spec, &Env::from_pairs([(spec.off_var, String::new())])));
+    assert!(switched_off(&spec, &Env::from_pairs([(spec.off_var, "0".to_string())])));
+}
+
+#[test]
+fn the_log_is_made_with_its_folder_and_appended_to_while_small() {
+    use std::io::Write;
+    let f = Fixture::new();
+    let log = f.out("deep").join("er").join("agent.log");
+    writeln!(open_log(&log).unwrap(), "one").unwrap();
+    writeln!(open_log(&log).unwrap(), "two").unwrap();
+    assert_eq!(std::fs::read_to_string(&log).unwrap(), "one\ntwo\n");
+}
+
+#[test]
+fn a_log_over_the_limit_moves_to_dot_one_replacing_the_last() {
+    let f = Fixture::new();
+    let log = f.out("agent.log");
+    let old = f.out("agent.log.1");
+    std::fs::write(&old, "stale").unwrap();
+    std::fs::File::create(&log).unwrap().set_len(LOG_LIMIT + 1).unwrap();
+    assert_eq!(open_log(&log).unwrap().metadata().unwrap().len(), 0);
+    assert_eq!(std::fs::metadata(&old).unwrap().len(), LOG_LIMIT + 1);
+    // Exactly at the limit stays put.
+    std::fs::File::create(&log).unwrap().set_len(LOG_LIMIT).unwrap();
+    assert_eq!(open_log(&log).unwrap().metadata().unwrap().len(), LOG_LIMIT);
+}
