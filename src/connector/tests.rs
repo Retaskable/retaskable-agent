@@ -20,6 +20,7 @@ mod live;
 mod own_cloud;
 mod release;
 mod smoke;
+mod watch;
 
 /// A connection the fake hub took: the path and query it was asked for, the protocols offered, and the socket.
 struct Accepted {

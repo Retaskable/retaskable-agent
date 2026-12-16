@@ -56,6 +56,24 @@ fn the_runs_file_is_read_back_as_turns_each_meta_line_starting_one() {
 }
 
 #[test]
+fn a_turns_answer_is_a_step_before_its_result_with_what_it_asks() {
+    let result = |output: Value| json!({ "type": "result", "subtype": "success", "structured_output": output });
+    let shown = |output: Value| -> Vec<(EventKind, String)> {
+        steps(&result(output), 5)
+            .into_iter()
+            .map(|e| (e.kind, e.text))
+            .collect()
+    };
+    let done = (EventKind::Result, "Finished: done".to_string());
+    assert_eq!(
+        shown(json!({ "summary": "Did it.", "question": { "question": "Push it?" } })),
+        [(EventKind::Text, "Did it.\nAsks: Push it?".to_string()), done.clone()]
+    );
+    assert_eq!(shown(json!({ "result": "a helper's" })), std::slice::from_ref(&done));
+    assert_eq!(shown(Value::Null), [done]);
+}
+
+#[test]
 fn newest_turns_first_up_to_the_limit_the_running_one_left_to_watch() {
     let turns = [turn(100, 3), turn(200, 2), turn(300, 4), turn(400, 1)];
     let (all, more) = pick_turns(

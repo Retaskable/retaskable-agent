@@ -32,7 +32,7 @@ pub struct Turn {
 }
 
 impl Turn {
-    fn event_json(e: &SessionEvent) -> Value {
+    pub fn event_json(e: &SessionEvent) -> Value {
         let kind = match e.kind {
             EventKind::Tool => "tool",
             EventKind::Text => "text",
@@ -124,10 +124,26 @@ pub fn read_turns(file: &Path) -> Vec<Turn> {
             }
             let turn = turns.last_mut().expect("a turn was just pushed");
             let at = turn.at;
-            turn.events.extend(summarize(&ev, at));
+            turn.events.extend(steps(&ev, at));
         }
     }
     turns
+}
+
+/// What one line of a session's run shows: its steps, and, where the turn ends, the answer it handed over, as the item's
+/// history gets it. That answer is the reply the person waits for, and its tool call shows nothing of it.
+pub fn steps(ev: &Value, at: i64) -> Vec<SessionEvent> {
+    let mut steps = summarize(ev, at);
+    if ev.get("type").and_then(Value::as_str) == Some("result")
+        && let Some(answer) = ev
+            .get("structured_output")
+            .map(|s| super::answer_line(&super::parse(s)))
+        && !answer.is_empty()
+    {
+        let (kind, text) = (EventKind::Text, answer);
+        steps.insert(0, SessionEvent { at, kind, text });
+    }
+    steps
 }
 
 /// Whether the line is a message the session took from its input, as it plays it back (`engines::steer`).
