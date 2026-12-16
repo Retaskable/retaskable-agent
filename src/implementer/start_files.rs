@@ -235,6 +235,7 @@ pub struct StartFiles {
 pub async fn build(git_bin: &Path, root: &Path, base_ref: &str, item: &Item) -> StartFiles {
     let spec_files = item_spec_files(&item.spec_refs, root);
     let mut files = spec_files.clone();
+    files.truncate(MAX_FILES);
 
     for f in slice_changed_files(git_bin, root, base_ref, &item.id).await {
         if files.len() >= MAX_FILES {
@@ -569,6 +570,21 @@ mod tests {
                 "docs/specs/x/local.rs".to_string()
             ]
         );
+    }
+
+    #[tokio::test]
+    async fn build_lists_at_most_the_cap_even_when_the_item_links_more_specs() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(dir.path().join("docs/specs")).unwrap();
+        let refs: Vec<String> = (0..MAX_FILES + 3).map(|i| format!("docs/specs/s{i}.md")).collect();
+        for r in &refs {
+            std::fs::write(dir.path().join(r), "# S\n").unwrap();
+        }
+        let missing = dir.path().join("no_git");
+        let refs: Vec<&str> = refs.iter().map(String::as_str).collect();
+        let start = build(&missing, dir.path(), "origin/main", &item("7", &refs)).await;
+        assert_eq!(start.files.len(), MAX_FILES);
+        assert_eq!(start.files[0], "docs/specs/s0.md");
     }
 
     #[test]
