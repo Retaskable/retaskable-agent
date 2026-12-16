@@ -143,13 +143,12 @@ pub trait ExpertHost: Send + Sync {
     /// Saves what the lane left uncommitted, pushes its work as `job.target` and opens the change, or finds the one
     /// already open for it. An `Err` says why, and leaves the session as it was.
     fn ship(&self, job: ShipJob) -> BoxFuture<'static, Result<Opened, String>>;
-    /// The turns of the session's own run files (`session_id`'s `.jsonl`) and, for a session that continues one, of the
-    /// Claude Code conversation it carries on: `(earlier, own)`, each oldest first (`session_history`).
+    /// The turns of all the item's run files and, for a session that continues one, of the Claude Code conversation it
+    /// carries on: `(earlier, own)`, each oldest first (`session_history`).
     fn history(
         &self,
         project: &ProjectConfig,
         item: &str,
-        session_id: Option<&str>,
         from: Option<&str>,
     ) -> BoxFuture<'static, (Vec<history::Turn>, Vec<history::Turn>)>;
     /// Reads the session's work: its lane's git (when it has a lane) and its pull requests, for `branch` and the
@@ -485,6 +484,8 @@ impl ProjectLoop {
     }
 }
 
+const NOT_A_SESSION: &str = "That's not an expert session.";
+
 async fn command(cx: &Cx<'_>, ex: &mut Experts, pool: &mut LanePool, cmd: &ExpertCommand) -> Result<Value, String> {
     match &cmd.action {
         ExpertAction::Start { request, continue_from } => {
@@ -518,7 +519,8 @@ async fn command(cx: &Cx<'_>, ex: &mut Experts, pool: &mut LanePool, cmd: &Exper
     }
 }
 
-/// `session_history`: any member may ask, but a continued session's Claude Code conversation is its starter's.
+/// `session_history`: any member may ask, but a continued session's Claude Code conversation is its starter's. A session
+/// a restart dropped from memory is still read from its run files, without that conversation: who started it isn't known.
 async fn session_history(
     cx: &Cx<'_>,
     ex: &Experts,
@@ -527,18 +529,21 @@ async fn session_history(
     before: Option<i64>,
     limit: Option<usize>,
 ) -> Result<Value, String> {
-    let s = (ex.sessions.get(item)).ok_or("That's not an expert session.")?;
+    let s = ex.sessions.get(item);
+    if s.is_none() && !expert::is_session_id(item) {
+        return Err(NOT_A_SESSION.into());
+    }
     let from = cx
         .queue
         .continued_from(item)
-        .filter(|_| by == s.started_by)
+        .filter(|_| s.is_some_and(|s| by == s.started_by))
         .map(|f| f.session_id);
-    let (earlier, own) = cx
-        .host
-        .history(cx.project, item, s.session_id.as_deref(), from.as_deref())
-        .await;
+    let (earlier, own) = cx.host.history(cx.project, item, from.as_deref()).await;
+    if s.is_none() && own.is_empty() {
+        return Err(NOT_A_SESSION.into());
+    }
     // The running turn is `watch`'s: its meta line is the last, so it goes.
-    let own = if s.turn.is_some() {
+    let own = if s.is_some_and(|s| s.turn.is_some()) {
         &own[..own.len().saturating_sub(1)]
     } else {
         &own[..]

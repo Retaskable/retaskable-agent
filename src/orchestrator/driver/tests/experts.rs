@@ -9,6 +9,7 @@ use crate::expert::{Question, Reply};
 use crate::implementer::publish::Published;
 use crate::orchestrator::driver::{ExpertHost, ExpertJob, HelperJob, Opened, ShipJob, TurnEnd, WorkRead};
 use crate::view::{ExpertAction, ExpertCommand};
+use std::collections::BTreeSet;
 use tokio::sync::Notify;
 use tokio::sync::mpsc::UnboundedReceiver;
 
@@ -65,6 +66,8 @@ struct Host {
     /// What the work read answers, and each read asked: (lane, helpers).
     read: Mutex<WorkRead>,
     reads: Mutex<Vec<(Option<u32>, u32)>>,
+    /// The items with run files on disk: those a turn has answered.
+    ran: Arc<Mutex<BTreeSet<String>>>,
 }
 
 impl ExpertHost for Host {
@@ -88,6 +91,7 @@ impl ExpertHost for Host {
         );
         let steered = self.steered.clone();
         let steer_turn = self.steer_turn.lock().unwrap().clone();
+        let ran = self.ran.clone();
         async move {
             if steering && let Some(mut input) = job.steer.take() {
                 if closed {
@@ -121,6 +125,7 @@ impl ExpertHost for Host {
             if limited {
                 return TurnEnd::Limited("You've hit your limit".into());
             }
+            ran.lock().unwrap().insert(job.item.clone());
             TurnEnd::Done {
                 session_id: job.session_id.unwrap_or_else(|| "sess-1".into()),
                 reply: Reply {
@@ -178,13 +183,7 @@ impl ExpertHost for Host {
         .boxed()
     }
 
-    fn history(
-        &self,
-        _: &ProjectConfig,
-        _: &str,
-        session_id: Option<&str>,
-        from: Option<&str>,
-    ) -> BoxFuture<'static, (Vec<Turn>, Vec<Turn>)> {
+    fn history(&self, _: &ProjectConfig, item: &str, from: Option<&str>) -> BoxFuture<'static, (Vec<Turn>, Vec<Turn>)> {
         let said = |at: i64, text: &str, saying: Option<&str>| Turn {
             at,
             events: vec![SessionEvent {
@@ -195,7 +194,8 @@ impl ExpertHost for Host {
             said: saying.map(str::to_string),
         };
         let earlier = from.map(|f| vec![said(10, &format!("earlier {f}"), Some("Fix it"))]);
-        let own = session_id.map(|id| vec![said(100, &format!("first {id}"), None), said(200, "second", None)]);
+        let own = (self.ran.lock().unwrap().contains(item))
+            .then(|| vec![said(100, "first", None), said(200, "second", None)]);
         async move { (earlier.unwrap_or_default(), own.unwrap_or_default()) }.boxed()
     }
 
