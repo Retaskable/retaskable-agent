@@ -22,8 +22,8 @@ pub fn is_limited(said: &str) -> bool {
 
 /// When the limit resets, as Unix seconds, if the output says.
 pub fn reset_in(said: &str, now: u64) -> Option<u64> {
-    if let Some(c) = RESET.captures(said) {
-        return c[1].parse().ok();
+    if let Some(reset) = RESET.captures(said).and_then(|c| c[1].parse().ok()) {
+        return Some(reset);
     }
     RETRY_AFTER
         .captures(said)
@@ -144,5 +144,11 @@ mod tests {
     fn absurd_header_values_do_not_overflow() {
         assert_eq!(reset_in("Retry-After: 18446744073709551615", 1000), Some(u64::MAX));
         assert_eq!(until(Some(u64::MAX), 0), Some(Duration::from_secs(u64::MAX)));
+    }
+
+    #[test]
+    fn a_reset_too_big_to_read_leaves_the_retry_after_to_answer() {
+        let said = "X-Ratelimit-Reset: 99999999999999999999999\nRetry-After: 60\n";
+        assert_eq!(reset_in(said, 1000), Some(1060));
     }
 }
