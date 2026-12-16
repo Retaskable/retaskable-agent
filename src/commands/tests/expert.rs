@@ -139,3 +139,16 @@ fn claude_sessions_answers_the_sessions_outside_the_lanes_and_none_of_their_word
             .all(|k| ["id", "title", "folder", "branch", "at"].contains(&k.as_str()))
     );
 }
+
+#[tokio::test]
+async fn a_queued_expert_command_wakes_the_project_loop() {
+    let v = view();
+    v.item_commands.set_claim(true);
+    let signal = v.work.signal("one");
+    let noop = |_: i32| {};
+    run_cmd(&cmd("session_history", json!({ "itemId": "e" })), &v, &noop);
+    // The wake is kept for the loop's next wait, so it is there however soon it listens.
+    tokio::time::timeout(std::time::Duration::from_millis(200), signal.notified())
+        .await
+        .expect("the loop was woken");
+}
