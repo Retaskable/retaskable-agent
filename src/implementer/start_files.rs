@@ -28,6 +28,13 @@ fn is_markdown(path: &str) -> bool {
     path.to_lowercase().ends_with(".md")
 }
 
+/// Whether `candidate` names a place inside the repo: not absolute (`Path::join` would swap the
+/// root for it and read any file on the machine) and with no `..` step out of it.
+fn stays_in_repo(candidate: &str) -> bool {
+    let rooted = candidate.starts_with(['/', '\\']);
+    !rooted && !Path::new(candidate).is_absolute() && !candidate.split(['/', '\\']).any(|part| part == "..")
+}
+
 fn to_forward_slashes(p: &Path) -> String {
     p.components()
         .map(|c| c.as_os_str().to_string_lossy().into_owned())
@@ -41,7 +48,7 @@ pub fn item_spec_files(spec_refs: &[String], root: &Path) -> Vec<String> {
     let mut seen = HashSet::new();
     spec_refs
         .iter()
-        .filter(|r| is_markdown(r) && seen.insert(r.as_str()))
+        .filter(|r| is_markdown(r) && stays_in_repo(r) && seen.insert(r.as_str()))
         .filter(|r| root.join(r).is_file())
         .cloned()
         .collect()
@@ -51,6 +58,9 @@ pub fn item_spec_files(spec_refs: &[String], root: &Path) -> Vec<String> {
 /// short word-character extension (`src/foo.rs`, `Cargo.toml`), ruling out flags (`--max-turns`,
 /// no dot), shell examples (`cargo test`, no dot) and calls (`session.save()`, has `(`).
 fn looks_like_a_path(candidate: &str) -> bool {
+    if !stays_in_repo(candidate) {
+        return false;
+    }
     if candidate.chars().any(|c| "()[]{}<>\"'=,;:!?*|&".contains(c)) {
         return false;
     }
@@ -399,6 +409,22 @@ mod tests {
                         `session.save()` or `docs/specs/missing.rs`.";
         let found = named_code_paths("docs/specs/x.md", content, dir.path());
         assert_eq!(found, vec!["src/a.rs".to_string(), "docs/specs/local.rs".to_string()]);
+    }
+
+    #[test]
+    fn paths_outside_the_repo_are_never_read() {
+        let outside = tempfile::tempdir().unwrap();
+        std::fs::write(outside.path().join("secret.md"), "x").unwrap();
+        std::fs::write(outside.path().join("secret.rs"), "x").unwrap();
+        let abs_md = outside.path().join("secret.md").to_string_lossy().into_owned();
+        let abs_rs = outside.path().join("secret.rs").to_string_lossy().into_owned();
+
+        let repo = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(repo.path().join("docs")).unwrap();
+        std::fs::write(repo.path().join("top.rs"), "x").unwrap();
+        let content = format!("`{abs_rs}` `../top.rs` `docs/../top.rs`");
+        assert!(named_code_paths("docs/x.md", &content, repo.path()).is_empty());
+        assert!(item_spec_files(&[abs_md, "../x.md".to_string()], repo.path()).is_empty());
     }
 
     #[test]
