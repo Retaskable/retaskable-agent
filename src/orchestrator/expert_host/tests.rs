@@ -274,7 +274,12 @@ async fn each_resumed_turn_adds_its_meta_line_to_the_sessions_run_file() {
     let file = paths::run_dir(&root.path().join("data"), &project.id_or_derived(), "expert-x").join("sess-9.jsonl");
     let turns = crate::expert::history::read_turns(&file);
     assert_eq!(turns.len(), 2, "both turns are there to read back");
-    assert!(turns.iter().all(|t| t.events.len() == 1), "{turns:?}");
+    assert!(
+        turns
+            .iter()
+            .all(|t| t.events.len() == 2 && t.events[1].kind == crate::engines::EventKind::Result),
+        "each turn keeps its step and its reply: {turns:?}"
+    );
 }
 
 #[cfg(unix)]
