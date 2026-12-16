@@ -221,6 +221,7 @@ fn snapshot_reporting_lists_the_items_held_and_the_chores_milestone() {
         attempt: 1,
         chore,
         expert: None,
+        held: None,
     };
     let of = |v: &AgentView| {
         let s = v.snapshot("a", Path::new("."))["state"].clone();

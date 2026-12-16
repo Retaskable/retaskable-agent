@@ -349,5 +349,30 @@ pub struct ExpertAdded {
     pub token: String,
 }
 
+/// An expert session's item as the store keeps it, whether or not a computer runs the session.
+#[derive(Debug, Clone, Deserialize)]
+pub struct SavedExpert {
+    #[serde(flatten)]
+    pub item: super::Item,
+    /// The login of the person who started the session; `None` for an item that is no open session.
+    #[serde(default)]
+    pub expert: Option<String>,
+}
+
+impl Client {
+    /// `list { ids: [id] }` for one session's item: `None` when the store has no such item.
+    pub async fn expert_saved(
+        &self,
+        repo_id: u64,
+        token: Option<&str>,
+        id: &str,
+    ) -> Result<Option<SavedExpert>, BacklogError> {
+        let found: Vec<SavedExpert> = self
+            .op(repo_id, token, "list", json!({ "ids": [id] }), "expert session")
+            .await?;
+        Ok(found.into_iter().find(|f| f.item.id == id))
+    }
+}
+
 #[cfg(test)]
 mod tests;

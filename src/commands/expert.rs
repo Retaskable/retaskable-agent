@@ -1,11 +1,13 @@
 //! The expert commands (docs/specs/expert-chat.md section 3, `agent/src/expert/commands.ts`): `expert_start`,
-//! `expert_say`, `expert_stop`, `expert_end`, `expert_helper` and `session_history`. Each is queued for the project's loop, which checks that the sender
+//! `expert_say`, `expert_stop`, `expert_end` and `expert_helper`. Each is queued for the project's loop, which checks that the sender
 //! is the person who started the session, carries it out and answers (`orchestrator::driver::experts`), so each
-//! answers `pending` here. Refused outside `claim` mode, where nothing runs.
+//! answers `pending` here. `session_history` only reads, so it is answered here, off the loop. Refused outside `claim`
+//! mode, where nothing runs.
 use serde_json::{Value, json};
 
 use super::{Command, PENDING, acts_check, nack};
 use crate::backlog::expert::ExpertFrom;
+use crate::expert::{history, is_session_id};
 use crate::view::{AgentView, ExpertAction, ExpertCommand};
 
 /// The longest request or message (`shared/cloudCommands.ts`).
@@ -83,15 +85,6 @@ fn action(cmd: &Command) -> Result<ExpertAction, String> {
                 lane,
             })
         }
-        "session_history" => Ok(ExpertAction::History {
-            item: item_of(cmd)?,
-            before: cmd.args.get("before").and_then(Value::as_i64),
-            limit: cmd
-                .args
-                .get("limit")
-                .and_then(Value::as_u64)
-                .and_then(|n| usize::try_from(n).ok()),
-        }),
         _ => {
             let outcome = cmd.args.get("outcome").and_then(Value::as_str).unwrap_or("");
             if !matches!(outcome, "ship" | "backlog" | "park" | "discard") {
@@ -122,6 +115,39 @@ pub(super) fn expert(cmd: &Command, project: &str, view: &AgentView) -> Value {
     });
     // The loop answers it on its next pass: wake it now rather than at the minute's tick.
     view.work.wake(project);
+    json!({ "type": PENDING, "id": cmd.id })
+}
+
+/// `session_history`: the session's past turns, read from this computer's files by a task of its own. A pass of the
+/// loop can take minutes (it checks every project's code host), and a person has just opened the session.
+pub(super) fn session_history(cmd: &Command, project: &str, view: &AgentView, data_dir: &std::path::Path) -> Value {
+    let item = match item_of(cmd) {
+        Ok(i) => i,
+        Err(reason) => return nack(&cmd.id, reason),
+    };
+    if let Err(reason) = acts_check(view) {
+        return nack(&cmd.id, reason);
+    }
+    let held = (view.live.snapshot().projects.get(project))
+        .and_then(|p| p.items.iter().find(|i| i.id == item))
+        .and_then(|i| i.held.clone());
+    // The id becomes a folder name, so one that isn't a session's is refused before anything is read.
+    if held.is_none() && !is_session_id(&item) {
+        return nack(&cmd.id, history::NOT_A_SESSION.into());
+    }
+    let runs = crate::paths::run_dir(data_dir, project, &item);
+    let claude = crate::expert::claude_sessions::projects_root(&crate::env::Env::from_process());
+    let before = cmd.args.get("before").and_then(Value::as_i64);
+    let limit = (cmd.args.get("limit").and_then(Value::as_u64)).and_then(|n| usize::try_from(n).ok());
+    let (id, by, project) = (cmd.id.clone(), cmd.issued_by.clone(), project.to_string());
+    let commands = view.item_commands.clone();
+    tokio::task::spawn_blocking(move || {
+        let msg = match history::session(&runs, &claude, held.as_ref(), &by, before, limit) {
+            Ok(a) => json!({ "type": "ack", "id": id, "answer": a }),
+            Err(reason) => nack(&id, reason),
+        };
+        commands.answer(&project, msg);
+    });
     json!({ "type": PENDING, "id": cmd.id })
 }
 

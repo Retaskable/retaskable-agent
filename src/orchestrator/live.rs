@@ -39,6 +39,8 @@ pub struct HeldItem {
     pub chore: bool,
     /// An expert session's `{ startedBy, detail, queue?, ask? }` (`expert::`), the person's own conversation.
     pub expert: Option<serde_json::Value>,
+    /// What `session_history` needs of an expert session. Never sent: the snapshot leaves it out.
+    pub held: Option<crate::expert::history::Held>,
 }
 
 /// The backlog could not be reached (or answered something unreadable) on the last pass.

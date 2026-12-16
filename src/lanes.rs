@@ -23,7 +23,7 @@ mod on_branch;
 mod play_checkout;
 pub use build_output::clear_build_output;
 use manifest_scan::{file_or_link_values, path_eq_values, strip_line_comments};
-pub use on_branch::{ensure_on_branch, prepare_on_branch};
+pub use on_branch::{ensure_on_branch, prepare_on_branch, resume_on_branch};
 pub use play_checkout::{play_path, prepare_play_checkout};
 
 /// How recently a fetch of a repo must have begun for the next lane's prepare to skip its own

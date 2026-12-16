@@ -2,9 +2,7 @@
 //! host whose turns are scripted.
 use super::*;
 use crate::config::ProjectConfig;
-use crate::engines::engine::{EventKind, SessionEvent};
 use crate::expert::claude_sessions::Continued;
-use crate::expert::history::Turn;
 use crate::expert::{Question, Reply};
 use crate::implementer::publish::Published;
 use crate::orchestrator::driver::{ExpertHost, ExpertJob, HelperJob, Opened, ShipJob, TurnEnd, WorkRead};
@@ -16,6 +14,7 @@ use tokio::sync::mpsc::UnboundedReceiver;
 #[derive(Debug, Clone)]
 struct Ran {
     message: String,
+    said: Option<crate::engines::Said>,
     session_id: Option<String>,
     prepare: bool,
     from_branch: bool,
@@ -74,6 +73,7 @@ impl ExpertHost for Host {
     fn turn(&self, mut job: ExpertJob) -> BoxFuture<'static, TurnEnd> {
         self.jobs.lock().unwrap().push(Ran {
             message: job.message.clone(),
+            said: job.said.clone(),
             session_id: job.session_id.clone(),
             prepare: job.prepare,
             from_branch: job.from_branch,
@@ -181,22 +181,6 @@ impl ExpertHost for Host {
             }
         }
         .boxed()
-    }
-
-    fn history(&self, _: &ProjectConfig, item: &str, from: Option<&str>) -> BoxFuture<'static, (Vec<Turn>, Vec<Turn>)> {
-        let said = |at: i64, text: &str, saying: Option<&str>| Turn {
-            at,
-            events: vec![SessionEvent {
-                at,
-                kind: EventKind::Text,
-                text: text.into(),
-            }],
-            said: saying.map(str::to_string),
-        };
-        let earlier = from.map(|f| vec![said(10, &format!("earlier {f}"), Some("Fix it"))]);
-        let own = (self.ran.lock().unwrap().contains(item))
-            .then(|| vec![said(100, "first", None), said(200, "second", None)]);
-        async move { (earlier.unwrap_or_default(), own.unwrap_or_default()) }.boxed()
     }
 
     fn helper(&self, job: HelperJob) -> BoxFuture<'static, crate::expert::helpers::Ended> {
@@ -379,6 +363,7 @@ mod carry;
 mod helpers;
 mod history;
 mod limit;
+mod pick_up;
 mod pictures;
 mod ship;
 mod ship_runs;
@@ -456,6 +441,19 @@ async fn a_later_message_resumes_the_session_with_just_its_words() {
         (j.message.as_str(), j.session_id.as_deref(), j.prepare),
         ("and the tests", Some("sess-1"), false)
     );
+    let said: Vec<_> = x
+        .jobs()
+        .into_iter()
+        .filter_map(|j| j.said)
+        .map(|s| (s.by, s.text))
+        .collect();
+    assert_eq!(
+        said.len(),
+        2,
+        "each turn keeps what the person said, for the session's history"
+    );
+    assert!(said.iter().all(|(by, _)| by == "ada"), "{said:?}");
+    assert_eq!(said[1].1, x.jobs()[1].message);
 }
 
 #[tokio::test]

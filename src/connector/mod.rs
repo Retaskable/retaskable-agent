@@ -12,6 +12,7 @@ pub(crate) mod hub_contract;
 mod organisations;
 #[cfg(test)]
 mod tests;
+mod watching;
 
 use std::collections::HashMap;
 use std::collections::hash_map::RandomState;
@@ -29,6 +30,7 @@ use tokio::task::JoinHandle;
 use tokio_tungstenite::tungstenite::{Message, client::IntoClientRequest, http::HeaderValue};
 
 use self::bug_link::BugLink;
+use self::watching::Watching;
 use crate::commands::{self, Seen};
 use crate::link::{CLOUD_TARGET, DeviceTokens, TokenAnswer, TokenStore, cause, environment_name};
 use crate::text::truncate;
@@ -385,12 +387,15 @@ async fn connected(
     if let Some(bugs) = bugs {
         bugs.opened(out_tx.clone());
     }
+    // `run_dir` of no item is the folder of them all.
+    let runs = crate::paths::run_dir(&cloud.dir, project, "");
+    let watching = Watching::new(runs, out_tx.clone());
     cloud.view.item_commands.set_out(project, Some(out_tx));
     cloud.open.fetch_add(1, Ordering::SeqCst);
     cloud.organisations_due.notify_one();
     // A forget drops the socket, which closes it.
     let closed = tokio::select! {
-        closed = session(ws, cloud, project, log, seen, out_rx) => closed,
+        closed = session(ws, cloud, project, log, seen, out_rx, watching) => closed,
         _ = forgotten.changed() => (1000, "forgotten".to_string()),
     };
     cloud.open.fetch_sub(1, Ordering::SeqCst);
@@ -408,6 +413,7 @@ async fn session(
     log: &impl Fn(String),
     seen: &mut Seen,
     mut outbound: mpsc::UnboundedReceiver<Value>,
+    mut watching: Watching,
 ) -> (u16, String) {
     let view = &cloud.view;
     let (mut tx, mut rx) = ws.split();
@@ -460,7 +466,7 @@ async fn session(
     loop {
         let reply = tokio::select! {
             msg = rx.next() => match msg {
-                Some(Ok(Message::Text(text))) => receive(&text, cloud, project, seen, &mut pending, log),
+                Some(Ok(Message::Text(text))) => receive(&text, cloud, project, seen, &mut pending, &mut watching, log),
                 Some(Ok(Message::Close(frame))) => {
                     return frame.map_or((1005, String::new()), |f| (u16::from(f.code), f.reason.to_string()));
                 }
@@ -547,13 +553,14 @@ async fn session(
 }
 
 /// The answer to a message from the hub, if it needs one. A command is checked and run (commands.rs), and said on the console;
-/// `work_available` wakes the project's run loop; `watch` finds no session to send; everything else is nothing to act on yet.
+/// `work_available` wakes the project's run loop; `watch` has a session's live steps sent (watching.rs); everything else is nothing to act on yet.
 fn receive(
     text: &str,
     cloud: &Cloud,
     project: &str,
     seen: &mut Seen,
     pending: &mut HashMap<String, commands::Command>,
+    watching: &mut Watching,
     log: &impl Fn(String),
 ) -> Option<Value> {
     let msg: Value = serde_json::from_str(text).ok()?;
@@ -562,6 +569,15 @@ fn receive(
         Some("work_available") => {
             // Only wakes the project's run loop; nothing runs and nothing is answered.
             cloud.view.work.wake(project);
+            return None;
+        }
+        Some(kind @ ("watch" | "unwatch")) => {
+            let session = msg.get("sessionId").and_then(Value::as_str)?;
+            if kind == "watch" {
+                watching.watch(session);
+            } else {
+                watching.unwatch(session);
+            }
             return None;
         }
         Some("organisations_changed") => {

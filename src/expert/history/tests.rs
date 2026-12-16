@@ -23,6 +23,8 @@ fn turn(at: i64, n: usize) -> Turn {
             })
             .collect(),
         said: None,
+        by: None,
+        joined: false,
     }
 }
 
@@ -51,6 +53,24 @@ fn the_runs_file_is_read_back_as_turns_each_meta_line_starting_one() {
         [(100, vec!["Looking.", "Read: a.ts"]), (200, vec!["Edit: a.ts"])]
     );
     assert!(read_turns(&dir.path().join("missing.jsonl")).is_empty());
+}
+
+#[test]
+fn a_turns_answer_is_a_step_before_its_result_with_what_it_asks() {
+    let result = |output: Value| json!({ "type": "result", "subtype": "success", "structured_output": output });
+    let shown = |output: Value| -> Vec<(EventKind, String)> {
+        steps(&result(output), 5)
+            .into_iter()
+            .map(|e| (e.kind, e.text))
+            .collect()
+    };
+    let done = (EventKind::Result, "Finished: done".to_string());
+    assert_eq!(
+        shown(json!({ "summary": "Did it.", "question": { "question": "Push it?" } })),
+        [(EventKind::Text, "Did it.\nAsks: Push it?".to_string()), done.clone()]
+    );
+    assert_eq!(shown(json!({ "result": "a helper's" })), std::slice::from_ref(&done));
+    assert_eq!(shown(Value::Null), [done]);
 }
 
 #[test]
@@ -171,4 +191,112 @@ fn a_parked_sessions_earlier_files_are_read_too_oldest_first() {
     let shown: Vec<(i64, Vec<&str>)> = turns.iter().map(|t| (t.at, texts(t))).collect();
     assert_eq!(shown, [(100, vec!["First."]), (200, vec!["Second."])]);
     assert!(read_dir_turns(&dir.path().join("none")).is_empty());
+}
+
+fn asked(at: i64, text: &str) -> String {
+    json!({ "type": "retaskable_meta", "engine": "claude", "at": at, "said": text, "by": "ada" }).to_string()
+}
+fn taken(text: &str) -> String {
+    json!({ "type": "user", "isReplay": true, "message": { "role": "user", "content": text } }).to_string()
+}
+
+#[test]
+fn what_the_person_said_is_in_the_turns_for_them_alone() {
+    let dir = tempfile::tempdir().unwrap();
+    let none = dir.path().join("none");
+    let notice = json!({ "type": "user", "isReplay": true, "isSynthetic": true, "message": { "content": "A notice" } });
+    let lines = [
+        asked(10, "Fix the login"),
+        taken("The whole prompt. Fix the login"),
+        said("Looking."),
+        notice.to_string(),
+        taken("And the logout"),
+        said("Both."),
+    ];
+    std::fs::write(dir.path().join("s.jsonl"), lines.join("\n")).unwrap();
+    let read = |by: &str, before: Option<i64>| {
+        let a = session(dir.path(), &none, None, by, before, None).unwrap();
+        (a["turns"].as_array().unwrap().iter())
+            .map(|t| {
+                (
+                    t["said"].as_str().map(str::to_string),
+                    t["events"][0]["text"].as_str().unwrap().to_string(),
+                )
+            })
+            .collect::<Vec<_>>()
+    };
+    let (first, second) = (Some("Fix the login".to_string()), Some("And the logout".to_string()));
+    assert_eq!(
+        read("ada", None),
+        [(first.clone(), "Looking.".to_string()), (second, "Both.".to_string())]
+    );
+    assert_eq!(
+        read("ada", Some(11)),
+        [(first, "Looking.".to_string())],
+        "the page before the later message"
+    );
+    assert_eq!(
+        read("grace", None),
+        [(None, "Looking.".to_string()), (None, "Both.".to_string())]
+    );
+    // Still running: all of it is `watch`'s, the part before the later message too.
+    let held = Held {
+        started_by: "ada".into(),
+        running: true,
+        continues: None,
+    };
+    let a = session(dir.path(), &none, Some(&held), "ada", None, None).unwrap();
+    assert_eq!(a["turns"], json!([]));
+}
+
+#[test]
+fn a_continued_conversation_is_its_starters_alone() {
+    let dir = tempfile::tempdir().unwrap();
+    let (runs, claude) = (dir.path().join("runs"), dir.path().join("projects"));
+    std::fs::create_dir_all(&runs).unwrap();
+    std::fs::create_dir_all(claude.join("p")).unwrap();
+    std::fs::write(
+        runs.join("s.jsonl"),
+        [meta(4_000_000_000_000), said("Mine.")].join("\n"),
+    )
+    .unwrap();
+    let asked = json!({ "type": "user", "timestamp": "2026-10-01T10:00:00.000Z", "message": { "role": "user", "content": "Fix the login" } });
+    std::fs::write(claude.join("p").join("7f3a.jsonl"), asked.to_string()).unwrap();
+    let held = Held {
+        started_by: "ada".into(),
+        running: false,
+        continues: Some("7f3a".into()),
+    };
+    let turns = |held: Option<&Held>, by: &str| {
+        let a = session(&runs, &claude, held, by, None, None).unwrap();
+        a["turns"].as_array().unwrap().len()
+    };
+    assert_eq!(turns(Some(&held), "ada"), 2);
+    assert_eq!(turns(Some(&held), "grace"), 1);
+    assert_eq!(turns(None, "ada"), 1, "after a restart who started it isn't known");
+    // A running turn with no file yet takes nothing from the earlier conversation.
+    let held = Held { running: true, ..held };
+    let empty = dir.path().join("none");
+    let a = session(&empty, &claude, Some(&held), "ada", None, None).unwrap();
+    assert_eq!(a["turns"].as_array().unwrap().len(), 1);
+}
+
+#[test]
+fn a_turn_with_its_result_is_kept_though_the_snapshot_still_says_running() {
+    let dir = tempfile::tempdir().unwrap();
+    let held = Held {
+        started_by: "ada".into(),
+        running: true,
+        continues: None,
+    };
+    let turns = |lines: &[String]| {
+        std::fs::write(dir.path().join("s.jsonl"), lines.join("\n")).unwrap();
+        let a = session(dir.path(), dir.path(), Some(&held), "ada", None, None).unwrap();
+        a["turns"].as_array().unwrap().len()
+    };
+    let result = json!({ "type": "result", "subtype": "success", "result": "Done." }).to_string();
+    let mut lines = vec![meta(100), said("First."), result.clone(), meta(200), said("Second.")];
+    assert_eq!(turns(&lines), 1, "the running turn is watch's");
+    lines.push(result);
+    assert_eq!(turns(&lines), 2);
 }

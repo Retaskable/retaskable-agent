@@ -35,6 +35,13 @@ pub fn engine_of(id: Option<EngineId>) -> Result<Box<dyn Engine>> {
     }
 }
 
+/// What the person said to start a run, and who they are: an expert session's own turns keep it, for its history.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Said {
+    pub by: String,
+    pub text: String,
+}
+
 /// Where a session's raw output lines are teed as they arrive, on top of the reader
 /// (docs/specs/engines/08-live-transcripts.md: "the raw lines go to the run's .jsonl ... after a
 /// retaskable_meta line"). `path` is the run's own `<sessionId>.jsonl` — building it from a
@@ -48,11 +55,13 @@ pub struct TranscriptSink {
     /// its part, which is how an expert session's earlier turns are read back (`expert::history`). Any other start
     /// replaces the file, as does a resumed one without this.
     pub append: bool,
+    /// The person's message this run answers, kept on its meta line (`expert::history`).
+    pub said: Option<Said>,
 }
 
 /// The transcript's own header line, following `transcripts.rs`'s `started_on`/`read_transcripts`:
 /// the engine and model this session started on, its lane when it has one, and when it started.
-fn meta_line(spec: &SessionSpec, lane: Option<u32>) -> String {
+fn meta_line(spec: &SessionSpec, sink: &TranscriptSink) -> String {
     // A Claude session on the local model records `local`, whatever Claude Code model name it was started with.
     let local = spec.local.is_some() && spec.engine.unwrap_or(EngineId::Claude) == EngineId::Claude;
     let mut meta = json!({
@@ -61,8 +70,12 @@ fn meta_line(spec: &SessionSpec, lane: Option<u32>) -> String {
         "engine": spec.engine.unwrap_or(EngineId::Claude).to_string(),
         "at": now_ms(),
     });
-    if let Some(lane) = lane {
+    if let Some(lane) = sink.lane {
         meta["lane"] = json!(lane);
+    }
+    if let Some(said) = &sink.said {
+        meta["said"] = json!(said.text);
+        meta["by"] = json!(said.by);
     }
     meta.to_string()
 }
@@ -80,7 +93,7 @@ fn open_sink(sink: &TranscriptSink, spec: &SessionSpec) -> Result<std::fs::File>
     }
     .with_context(|| format!("creating {}", sink.path.display()))?;
     use std::io::Write as _;
-    writeln!(file, "{}", meta_line(spec, sink.lane)).context("writing the transcript's meta line")?;
+    writeln!(file, "{}", meta_line(spec, sink)).context("writing the transcript's meta line")?;
     Ok(file)
 }
 
