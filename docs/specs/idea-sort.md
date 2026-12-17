@@ -1,10 +1,23 @@
 # Sorting what the plus box sent — Spec
 
-Status: v0.1, draft (2026-11-19). Copies the TypeScript agent's `sortIdea.ts` and `ideaBugSort.ts` (Retaskable.com #3964, `docs/specs/add-and-design-review.md` sections 4 and 5, deleted with that agent in #4161) and replaces the classifier call of [questions-and-triage.md](questions-and-triage.md) "Bug typed as an idea".
+Status: v0.2, draft (2026-12-17; v0.1 2026-11-19). Copies the TypeScript agent's `sortIdea.ts` and `ideaBugSort.ts` (Retaskable.com #3964, `docs/specs/add-and-design-review.md` sections 4 and 5, deleted with that agent in #4161) and replaces the classifier call of [questions-and-triage.md](questions-and-triage.md) "Bug typed as an idea".
 
 Theme: Orchestration
 
 Kind: new
+
+## 0. Update 2026-12-17: the read runs on the idea and answers one or many ideas
+
+Supersedes the parts of sections 1 and 2 below that tie the read to a claimed plan, and the answer's shape. The product rules are Retaskable.com `docs/specs/idea-plan-done.md` section 8 (rules 1 and 2).
+
+- **[Decided]** **When.** On the agent's normal drafting pass (before it claims anything), this computer lists the project's ideas (at most every 15 seconds) and reads each **raw** one: `raw: true`, waiting, with no sort or only `later`. No plan has to be claimed first. At most three per pass; one idea is not tried again for ten minutes. An idea marked `unsure` is left for a person.
+- **[Decided]** **The answer.** The cheap check (`pre_sort`) still settles an obvious single idea or bug, and its result is built as a one-idea answer (the label as `title`, the person's words as `experience`). Otherwise one read-only session answers `{ ideas: [{ title (at most 80 characters), experience (at most 400, the person's ask in plain words), kind: "idea" | "bug" }] (1 to 6), reason (at most 120), unsure? }`. It splits only when the message really holds separate asks; one ask stays one idea. `unsure: true` (with no `ideas`) is the unsure read. `visible` and `split` are gone from the answer (the store decides design review from the plan, and `idea_split` is the split). An answer that fails its check is no answer.
+- **[Decided]** **Sent as `idea_split`** (agents only, answered by the store): `{ "id": string, "ideas": [ { "title", "experience", "kind" } ], "reason"?: string }`. It replaces `idea_sort` for the normal path. The store rewrites the raw row in place with the first idea, adds the rest beside it and queues each one's plan.
+- **[Decided]** **`idea_sort` stays only** for an unsure read (`kind: unsure`, `by: agent`, or `rule` for an idea with a picture; the raw row stays and the person sees "Needs a quick look") and for `later`. A read that cannot run (signed out, no Claude here, budget spent, the session or its check fails, the store unreachable) marks the raw row `later` ("Sorting later") once, and the same pass retries it every ten minutes; only a real answer is written after that.
+- **[Decided]** **Wording.** Titles and experiences are ELI5: the person's experience and the outcome they want, never how it is built.
+- **[Decided]** **Gone from the claim.** Claiming a plan no longer sorts anything and no longer rewrites the claimed request as a fix; the store queues plans for understood ideas itself. Rust: `ideas::bug_sort::sort_raw` (replaces `sort` and `sort_later`; `Tries` per project), `sort_idea::{rule_read, read_answer, read_text, Read, Understood}`, `Ideas::split` (`idea_split`).
+
+Tests: a raw idea is picked up from the list with no plan claimed; one ask is one idea and many are many; the op's JSON shape is exactly the contract above; an unsure read and a picture keep the row (`idea_sort` unsure); a failed read marks `later` once and a failed retry writes nothing; a refused write is left; at most three per pass and no retry within ten minutes.
 
 ## 1. What it is
 

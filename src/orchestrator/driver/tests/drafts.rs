@@ -20,7 +20,7 @@ pub(super) struct Host {
     merges: Mutex<u32>,
     /// While its flag is set, `merge` waits (on its blocking thread) before it counts: the press stays uncarried-out.
     merge_gate: (Mutex<bool>, std::sync::Condvar),
-    /// What the sort session answers: a bug when set, else an idea.
+    /// What the sort session answers: two ideas (a bug and an idea) when set, else one idea.
     bug: AtomicBool,
     requests: Mutex<Vec<Option<String>>>,
     /// The files the draft changed, for the design review's test (`design_files`).
@@ -137,8 +137,15 @@ impl DraftHost for Host {
         _: &ProjectConfig,
         _: String,
     ) -> BoxFuture<'static, Result<Value, crate::design_board::DesignError>> {
-        let kind = if self.bug.load(Ordering::SeqCst) { "bug" } else { "idea" };
-        async move { Ok(json!({ "kind": kind, "reason": "fits one screen", "title": "Save is dead", "visible": true })) }.boxed()
+        let two = self.bug.load(Ordering::SeqCst);
+        async move {
+            let mut ideas = vec![json!({ "title": "Save works", "experience": "Save does nothing", "kind": "bug" })];
+            if two {
+                ideas.push(json!({ "title": "A dark mode", "experience": "I want it dark", "kind": "idea" }));
+            }
+            Ok(json!({ "reason": "fits one screen", "ideas": ideas }))
+        }
+        .boxed()
     }
 }
 
@@ -165,7 +172,7 @@ async fn store_failing(draft: Value, fail: &'static str) -> (String, Asked) {
                     "board_ticket" => json!({ "ticket": "t1" }),
                     "pause_get" => json!({ "paused": null, "log": [] }),
                     "ideas_list" => json!({ "round": null, "ideas": [{
-                        "id": "i1", "title": "Save is dead", "state": "waiting", "at": 0, "planId": "d1",
+                        "id": "i1", "title": "Save is dead", "state": "waiting", "at": 0, "raw": true,
                         "idea": { "experience": "Looks off" }, "addedBy": { "login": "ann", "at": 1 } }] }),
                     "draft_take" => json!({ "token": "lease-t", "draft": {
                         "id": "d1", "status": "needs_person", "detail": "awaiting_approval",
@@ -175,8 +182,8 @@ async fn store_failing(draft: Value, fail: &'static str) -> (String, Asked) {
                         json!({ "draft": draft, "token": "lease-d" })
                     }
                     // The store's decision on a plan's facts (shared/planFacts.ts), as it answers `draft_report`.
-                    // The store keeps the sort with the idea (`idea_sort`) and answers it.
-                    "idea_sort" => json!({ "id": body["args"]["id"] }),
+                    // The store keeps the read with the idea (`idea_split`, `idea_sort`) and answers it.
+                    "idea_sort" | "idea_split" => json!({ "id": body["args"]["id"] }),
                     "draft_report" if body["args"]["plan"].is_object() => decide_plan(&draft, &body["args"]["plan"]),
                     _ => Value::Null,
                 };
@@ -741,35 +748,41 @@ fn idea_plan() -> Value {
     json!({ "id": "d1", "request": "Add charts", "titles": ["Charts"], "intake": { "kinds": ["feature"] } })
 }
 
-#[tokio::test]
-async fn a_bug_typed_as_an_idea_is_marked_and_planned_as_a_fix_on_its_first_claim() {
-    let (mut rig, host, asked) = rig_with(idea_plan(), vec![json!({"status": "failed", "summary": "x"})]).await;
-    host.bug.store(true, Ordering::SeqCst);
-    reports(&mut rig, &asked, 2).await;
-    assert!(ops(&asked).contains(&"idea_sort".to_string()), "{:?}", ops(&asked));
-    assert!(
-        !ops(&asked).contains(&"idea_mark_bug".to_string()),
-        "the store moves it to Bugs from the sort"
-    );
-    let requests = host.requests.lock().unwrap();
-    assert!(
-        requests[0].as_deref().unwrap().contains("Plan it as a fix"),
-        "{requests:?}"
-    );
+/// The first pass of the agent: the raw idea is in the store's list, and no plan has been claimed for it.
+async fn split_sent(rig: &mut Rig, asked: &Asked) -> Value {
+    for _ in 0..200 {
+        rig.machine.pass().await;
+        if let Some((_, a)) = asked.lock().unwrap().iter().find(|(op, _)| op == "idea_split") {
+            return a.clone();
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    panic!("the idea was never split");
 }
 
 #[tokio::test]
-async fn an_idea_the_session_calls_an_idea_is_left_as_it_is() {
+async fn a_raw_idea_with_many_asks_is_split_on_the_agents_pass_without_a_plan_claimed() {
+    let (mut rig, host, asked) = rig_with(idea_plan(), vec![json!({"status": "failed", "summary": "x"})]).await;
+    host.bug.store(true, Ordering::SeqCst);
+    let sent = split_sent(&mut rig, &asked).await;
+    let kinds: Vec<&Value> = sent["ideas"].as_array().unwrap().iter().map(|i| &i["kind"]).collect();
+    assert_eq!(
+        (&sent["id"], kinds),
+        (&json!("i1"), vec![&json!("bug"), &json!("idea")])
+    );
+    assert!(!ops(&asked).contains(&"idea_sort".to_string()), "{:?}", ops(&asked));
+    // Whatever the plan does after, its request is the store's to rewrite, not the claimed copy's.
+    let order = ops(&asked);
+    let at = |name: &str| order.iter().position(|o| o == name).unwrap();
+    assert!(at("idea_split") < at("draft_claim_next"), "{order:?}");
+}
+
+#[tokio::test]
+async fn an_idea_with_one_ask_is_one_idea_and_the_claimed_plan_is_left_as_it_is() {
     let (mut rig, host, asked) = rig_with(idea_plan(), vec![json!({"status": "failed", "summary": "x"})]).await;
     reports(&mut rig, &asked, 2).await;
-    let sorted = (asked.lock().unwrap().iter())
-        .find(|(op, _)| op == "idea_sort")
-        .map(|(_, a)| a.clone())
-        .expect("the sort is sent whatever it is");
-    assert_eq!(
-        (&sorted["kind"], &sorted["visible"], &sorted["by"]),
-        (&json!("idea"), &json!(true), &json!("agent"))
-    );
+    let sent = split_sent(&mut rig, &asked).await;
+    assert_eq!(sent["ideas"].as_array().unwrap().len(), 1);
     assert_eq!(host.requests.lock().unwrap()[0].as_deref(), Some("Add charts"));
 }
 
