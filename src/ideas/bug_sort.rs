@@ -1,42 +1,27 @@
-//! Sorting what the plus box sent (docs/specs/idea-sort.md, `ideaBugSort.ts`; it replaces the bug classifier of
-//! questions-and-triage.md): when this computer first claims the plan queued for a person's idea, the idea's words are sorted
-//! once ([`super::sort_idea`]: the cheap check, then one read-only session) and the sort is written with `idea_sort`. The store
-//! moves a `bug` to Bugs and keeps `visible` for the design review's gate; the claimed copy's request is rewritten as a fix to
-//! match. A computer that can't answer writes `later`, and [`sort_later`] sorts those when a pass has nothing to claim. Never
-//! blocks the draft, and never changes the person's own words.
+//! Understanding what the plus box sent (docs/specs/idea-sort.md section 1; it replaces the bug classifier of
+//! questions-and-triage.md). The read runs on the idea itself: on the agent's normal pass it looks at the store's idea list, and
+//! each raw idea (`raw: true`, not yet understood) is read once ([`super::sort_idea`]: the cheap check, then one read-only
+//! session) and answered with `idea_split`, one or many understood ideas. A read that is unsure writes `idea_sort` `unsure` (the
+//! raw row stays, "Needs a quick look"); a computer that can't answer writes `later` ("Sorting later") and [`sort_raw`] tries
+//! again no oftener than every ten minutes. Never changes the person's own words, and needs no plan claimed first.
 use std::collections::HashMap;
 use std::future::Future;
-use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
 use serde_json::Value;
 
-use crate::backlog::drafts::ClaimedDraft;
 use crate::design_board::DesignError;
 
-use super::accept::person_request;
-use super::sort_idea::{IdeaSort, SortKind, pictured, sort_text};
+use super::sort_idea::{Read, SortKind, pictured, read_text};
 use super::store::{IdeaState, Ideas, StoreIdea};
 
-/// The idea a draft is the plan of, when it is a waiting person's idea no one has sorted (or only as `later`) and that is not
-/// already a bug.
-pub fn sortable<'a>(ideas: &'a [StoreIdea], draft_id: &str) -> Option<&'a StoreIdea> {
-    ideas.iter().find(|i| {
-        i.state == IdeaState::Waiting
-            && i.added_by.is_some()
-            && i.plan_id.as_deref() == Some(draft_id)
-            && !i.bug
-            && i.sort.as_ref().is_none_or(|s| s.kind == "later")
-    })
+/// A raw idea waiting to be read: still as typed, and not sorted by anyone (or only as `later`). An `unsure` one is left for a
+/// person, and one a person sorted is theirs.
+pub fn readable(idea: &StoreIdea) -> bool {
+    idea.state == IdeaState::Waiting && idea.raw && idea.sort.as_ref().is_none_or(|s| s.kind == "later")
 }
 
-/// A first claim: not a hand-off, a move, an answer or a send-back.
-pub fn first_claim(draft: &ClaimedDraft) -> bool {
-    let set = |k: &str| draft.other.get(k).is_some_and(|v| !v.is_null() && v != false);
-    draft.intake.is_some() && draft.answer.is_none() && !["movedFrom", "handedOff", "revise"].iter().any(|k| set(k))
-}
-
-/// The text a sort reads: the title and, when it adds to it, what they'd see.
+/// The text a read uses: the title and, when it adds to it, what they'd see.
 fn text_of(idea: &StoreIdea) -> String {
     let experience = idea.idea.as_ref().map_or("", |b| b.experience.as_str());
     if experience.is_empty() || experience == idea.title {
@@ -46,106 +31,40 @@ fn text_of(idea: &StoreIdea) -> String {
     }
 }
 
-/// Called with a draft just claimed from the store's queue. Sorts the idea's text and writes the sort; when it is a bug the store
-/// accepted, rewrites the claimed copy's request as a fix and answers true. `ask` runs the read-only session (its prompt in, its
-/// structured answer out).
-pub async fn sort<F, Fut>(ideas: &Ideas<'_>, draft: &mut ClaimedDraft, ask: F) -> bool
-where
-    F: FnOnce(String) -> Fut,
-    Fut: Future<Output = Result<Value, DesignError>>,
-{
-    if !first_claim(draft) {
-        return false;
-    }
-    let list = match ideas.list().await {
-        Ok(list) => list,
-        Err(e) => return left(&draft.id, &e.to_string()),
-    };
-    let Some(idea) = sortable(&list.ideas, &draft.id) else {
-        return false;
-    };
-    let sorted = if idea.pictures.is_empty() {
-        sort_text(&text_of(idea), ask).await
-    } else {
-        pictured(&idea.title)
-    };
-    if let Err(e) = ideas.sort(&idea.id, &sorted).await {
-        return left(&draft.id, &e.to_string());
-    }
-    tracing::info!(
-        "ideas: {} sorted: {}{}",
-        idea.id,
-        sorted.kind.name(),
-        if sorted.by_rule { " (by rule)" } else { "" }
-    );
-    if sorted.kind != SortKind::Bug {
-        return false;
-    }
-    let who = idea
-        .added_by
-        .as_ref()
-        .and_then(|a| a.get("login")?.as_str())
-        .unwrap_or_default();
-    let experience = idea.idea.as_ref().map_or("", |b| b.experience.as_str());
-    draft.request = Some(person_request(&idea.title, experience, who, true));
-    if let Some(intake) = draft.intake.as_mut() {
-        intake.kinds = vec!["fix".to_string()];
-    }
-    true
-}
-
-fn left(draft: &str, why: &str) -> bool {
-    tracing::info!("ideas: {draft} left unsorted: {why}");
-    false
-}
-
-/// How often a project's ideas are read for ones marked "Sorting later", and how often one idea is tried again.
+/// How often a project's ideas are listed for raw ones, and how often one idea is tried again.
+pub const LIST_EVERY: Duration = Duration::from_secs(15);
 pub const RESORT_AFTER: Duration = Duration::from_secs(10 * 60);
-/// At most this many are sorted in a pass.
-const LATER_AT_A_TIME: usize = 3;
+/// At most this many are read in a pass.
+const AT_A_TIME: usize = 3;
 
-/// When each project's ideas were last read for `later` ones and each such idea last tried, so a computer that still can't
-/// answer is not asked again at once. Held in memory only.
+/// When the project's ideas were last listed and each idea last tried, so a computer that still can't answer is not asked again
+/// at once. Held in memory only, one per project.
 #[derive(Default)]
-pub struct LaterTries {
-    listed: HashMap<u64, Instant>,
-    tried: HashMap<(u64, String), Instant>,
+pub struct Tries {
+    listed: Option<Instant>,
+    tried: HashMap<String, Instant>,
 }
 
-static TRIES: Mutex<Option<LaterTries>> = Mutex::new(None);
-
-impl LaterTries {
-    /// Whether the project's ideas may be read now; when they may, it is noted.
-    fn listing_due(&mut self, repo: u64, now: Instant) -> bool {
-        if self
-            .listed
-            .get(&repo)
-            .is_some_and(|at| now.duration_since(*at) < RESORT_AFTER)
-        {
+impl Tries {
+    /// Whether the ideas may be listed now; when they may, it is noted.
+    fn listing_due(&mut self, now: Instant) -> bool {
+        if self.listed.is_some_and(|at| now.duration_since(at) < LIST_EVERY) {
             return false;
         }
-        self.listed.insert(repo, now);
+        self.listed = Some(now);
         true
     }
 
-    /// The waiting `later` ideas (no bug mark, no picture) not tried in the last ten minutes, at most three, noted as tried.
-    fn due<'a>(&mut self, repo: u64, ideas: &'a [StoreIdea], now: Instant) -> Vec<&'a StoreIdea> {
+    /// The readable ideas not tried in the last ten minutes, at most three, noted as tried.
+    fn due<'a>(&mut self, ideas: &'a [StoreIdea], now: Instant) -> Vec<&'a StoreIdea> {
         let mut out = Vec::new();
         for i in ideas {
-            let later = i.sort.as_ref().is_some_and(|s| s.kind == "later");
-            let key = (repo, i.id.clone());
             let fresh = self
                 .tried
-                .get(&key)
+                .get(&i.id)
                 .is_none_or(|at| now.duration_since(*at) >= RESORT_AFTER);
-            if i.state == IdeaState::Waiting
-                && !i.bug
-                && i.pictures.is_empty()
-                && later
-                && fresh
-                && out.len() < LATER_AT_A_TIME
-            {
-                self.tried.insert(key, now);
+            if readable(i) && fresh && out.len() < AT_A_TIME {
+                self.tried.insert(i.id.clone(), now);
                 out.push(i);
             }
         }
@@ -153,48 +72,48 @@ impl LaterTries {
     }
 }
 
-/// The computer is back and has nothing to claim: each waiting idea marked "Sorting later" is sorted now, a few at a time, and
-/// only a real answer is written. Reads the project's ideas at most every ten minutes; answers how many were written.
-pub async fn sort_later<F, Fut>(ideas: &Ideas<'_>, mut ask: F) -> usize
+/// The agent's normal pass: each raw idea in the store's list is read and answered, a few at a time. Lists the project's ideas at
+/// most every fifteen seconds; answers how many were written (a split, an unsure, or a first `later`).
+pub async fn sort_raw<F, Fut>(ideas: &Ideas<'_>, tries: &mut Tries, mut ask: F) -> usize
 where
     F: FnMut(String) -> Fut,
     Fut: Future<Output = Result<Value, DesignError>>,
 {
     let now = Instant::now();
-    let listing = TRIES
-        .lock()
-        .unwrap_or_else(|e| e.into_inner())
-        .get_or_insert_with(Default::default)
-        .listing_due(ideas.repo_id, now);
-    if !listing {
+    if !tries.listing_due(now) {
         return 0;
     }
     let Ok(list) = ideas.list().await else { return 0 };
-    let due: Vec<&StoreIdea> = TRIES
-        .lock()
-        .unwrap_or_else(|e| e.into_inner())
-        .get_or_insert_with(Default::default)
-        .due(ideas.repo_id, &list.ideas, now);
-    write_later(ideas, &due, &mut ask).await
-}
-
-async fn write_later<F, Fut>(ideas: &Ideas<'_>, due: &[&StoreIdea], ask: &mut F) -> usize
-where
-    F: FnMut(String) -> Fut,
-    Fut: Future<Output = Result<Value, DesignError>>,
-{
     let mut done = 0;
-    for idea in due {
-        let sorted: IdeaSort = sort_text(&text_of(idea), &mut *ask).await;
-        if sorted.kind == SortKind::Later {
-            continue;
-        }
-        match ideas.sort(&idea.id, &sorted).await {
-            Ok(_) => done += 1,
-            Err(e) => tracing::info!("ideas: {} still not sorted: {e}", idea.id),
+    for idea in tries.due(&list.ideas, now) {
+        let read = if idea.pictures.is_empty() {
+            read_text(&text_of(idea), &mut ask).await
+        } else {
+            Read::Sort(pictured(&idea.title))
+        };
+        let sent = match &read {
+            Read::Split(understood) => ideas.split(&idea.id, understood).await,
+            // An idea already marked "Sorting later" is not marked again.
+            Read::Sort(s) if s.kind == SortKind::Later && idea.sort.is_some() => continue,
+            Read::Sort(s) => ideas.sort(&idea.id, s).await,
+        };
+        match sent {
+            Ok(_) => {
+                done += 1;
+                tracing::info!("ideas: {} read: {}", idea.id, describe(&read));
+            }
+            // A person got there first (`conflict`), or the store is out of reach: left as it is, tried again later.
+            Err(e) => tracing::info!("ideas: {} left unread: {e}", idea.id),
         }
     }
     done
+}
+
+fn describe(read: &Read) -> String {
+    match read {
+        Read::Split(u) => format!("{} idea(s)", u.ideas.len()),
+        Read::Sort(s) => s.kind.name().to_string(),
+    }
 }
 
 #[cfg(test)]
@@ -205,61 +124,22 @@ mod tests {
 
     use super::*;
 
-    type Sent = Arc<StdMutex<Vec<Value>>>;
+    type Sent = Arc<StdMutex<Vec<(String, Value)>>>;
 
-    fn idea(plan: &str) -> StoreIdea {
-        serde_json::from_value(row(plan, json!({}))).unwrap()
-    }
-
-    fn row(plan: &str, extra: Value) -> Value {
+    fn row(id: &str, extra: Value) -> Value {
         let mut r = json!({
-            "id": "i1", "title": "Save button dead", "state": "waiting", "at": 0,
-            "idea": { "experience": "Looks off" },
-            "addedBy": { "login": "ann", "at": 1 }, "planId": plan
+            "id": id, "title": "The save thing", "state": "waiting", "at": 0, "raw": true,
+            "idea": { "experience": "" }, "addedBy": { "login": "ann", "at": 1 }
         });
         r.as_object_mut().unwrap().extend(extra.as_object().unwrap().clone());
         r
     }
 
-    fn draft() -> ClaimedDraft {
-        serde_json::from_value(json!({ "id": "d1", "request": "old", "intake": { "kinds": ["feature"] } })).unwrap()
+    fn idea(v: Value) -> StoreIdea {
+        serde_json::from_value(v).unwrap()
     }
 
-    #[test]
-    fn only_a_waiting_persons_unsorted_idea_is_sortable_and_a_later_one_still_is() {
-        let i = idea("d1");
-        assert!(sortable(std::slice::from_ref(&i), "d1").is_some());
-        assert!(sortable(std::slice::from_ref(&i), "other").is_none());
-        let marked: StoreIdea = serde_json::from_value(row("d1", json!({ "bug": true }))).unwrap();
-        assert!(sortable(&[marked], "d1").is_none());
-        let sorted: StoreIdea =
-            serde_json::from_value(row("d1", json!({ "sort": { "kind": "idea", "by": "person" } }))).unwrap();
-        assert!(sortable(&[sorted], "d1").is_none(), "a sorted idea is left");
-        let later: StoreIdea = serde_json::from_value(row("d1", json!({ "sort": { "kind": "later" } }))).unwrap();
-        assert!(sortable(&[later], "d1").is_some());
-    }
-
-    #[test]
-    fn a_first_claim_is_not_a_hand_off_a_move_an_answer_or_a_send_back() {
-        assert!(first_claim(&draft()));
-        for k in ["movedFrom", "handedOff", "revise"] {
-            let mut d = draft();
-            d.other.insert(k.into(), json!("x"));
-            assert!(!first_claim(&d), "{k}");
-        }
-        let mut d = draft();
-        d.answer = Some(crate::backlog::drafts::DraftAnswer {
-            answers: vec![],
-            by: None,
-        });
-        assert!(!first_claim(&d));
-        d.answer = None;
-        d.intake = None;
-        assert!(!first_claim(&d));
-    }
-
-    /// A store answering `ideas_list` with `list` and `idea_sort` as the real one does: every sort is kept, and `conflict` refuses one
-    /// when `refuse` is set (a person already sorted it).
+    /// A store answering `ideas_list` with `list` and recording every `idea_split` and `idea_sort`; `refuse` makes it say `conflict`.
     async fn store(sent: Sent, list: Value, refuse: bool) -> String {
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let addr = listener.local_addr().unwrap();
@@ -268,8 +148,9 @@ mod tests {
             axum::routing::post(move |axum::Json(req): axum::Json<Value>| {
                 let (sent, list) = (sent.clone(), list.clone());
                 async move {
-                    if req["op"] == "idea_sort" {
-                        sent.lock().unwrap().push(req["args"].clone());
+                    let op = req["op"].as_str().unwrap_or("").to_string();
+                    if op == "idea_sort" || op == "idea_split" {
+                        sent.lock().unwrap().push((op, req["args"].clone()));
                         if refuse {
                             return (
                                 axum::http::StatusCode::CONFLICT,
@@ -292,11 +173,19 @@ mod tests {
         format!("http://{addr}")
     }
 
-    fn answer(kind: &str) -> Result<Value, DesignError> {
-        Ok(json!({ "kind": kind, "reason": "fits the Flags screen", "title": "Save is dead", "visible": true }))
+    fn many() -> Result<Value, DesignError> {
+        Ok(json!({ "reason": "two asks", "ideas": [
+            { "title": "Save works again", "experience": "Pressing save does nothing", "kind": "bug" },
+            { "title": "A dark mode", "experience": "I want it dark at night", "kind": "idea" } ] }))
     }
 
-    async fn run_with(list: Value, ask: Result<Value, DesignError>, refuse: bool) -> (bool, ClaimedDraft, Vec<Value>) {
+    fn one() -> Result<Value, DesignError> {
+        Ok(json!({ "reason": "one ask", "ideas": [
+            { "title": "Save works again", "experience": "Pressing save does nothing", "kind": "bug" } ] }))
+    }
+
+    /// Reads the list with one pass of [`sort_raw`], answering every ask with `ask`; returns what was written.
+    async fn run(list: Value, ask: Result<Value, DesignError>, refuse: bool) -> (usize, Vec<(String, Value)>) {
         let sent: Sent = Default::default();
         let base = store(sent.clone(), list, refuse).await;
         let client = crate::backlog::Client::new(&base);
@@ -305,136 +194,135 @@ mod tests {
             repo_id: 1,
             token: None,
         };
-        let mut d = draft();
-        let moved = sort(&ideas, &mut d, |_| async move { ask }).await;
+        let done = sort_raw(&ideas, &mut Tries::default(), |_| {
+            let ask = ask.clone();
+            async move { ask }
+        })
+        .await;
         let sent = sent.lock().unwrap().clone();
-        (moved, d, sent)
-    }
-
-    #[tokio::test]
-    async fn a_bug_the_session_finds_is_sent_with_visible_and_becomes_a_fix() {
-        // "Save button dead" has no broken or wish word the rule knows, so the session answers.
-        let list = json!([row("d1", json!({ "title": "The save thing" }))]);
-        let (moved, d, sent) = run_with(list, answer("bug"), false).await;
-        assert_eq!(
-            sent,
-            [
-                json!({ "id": "i1", "kind": "bug", "by": "agent", "reason": "fits the Flags screen", "title": "Save is dead", "visible": true })
-            ]
-        );
-        assert!(moved);
-        assert_eq!(d.intake.unwrap().kinds, ["fix"]);
-        assert!(d.request.unwrap().contains("Plan it as a fix"));
-    }
-
-    #[tokio::test]
-    async fn the_rule_sorts_the_obvious_with_no_visible_and_no_session() {
-        let list = json!([row(
-            "d1",
-            json!({ "title": "The save button doesn't work", "idea": { "experience": "" } })
-        )]);
-        let (moved, _, sent) = run_with(list, Err(DesignError::conflict("not asked")), false).await;
-        assert!(moved);
-        assert_eq!(sent[0]["by"], "rule");
-        assert_eq!(sent[0]["kind"], "bug");
-        assert!(sent[0].get("visible").is_none());
-        let list = json!([row(
-            "d1",
-            json!({ "title": "Add a dark mode", "idea": { "experience": "" } })
-        )]);
-        let (moved, d, sent) = run_with(list, Err(DesignError::conflict("not asked")), false).await;
-        assert!(!moved && d.request.as_deref() == Some("old"));
-        assert_eq!(sent[0]["kind"], "idea");
-    }
-
-    #[tokio::test]
-    async fn an_idea_an_unsure_one_a_picture_and_a_failed_session_are_sent_as_such_with_no_rewrite() {
-        let plain = row("d1", json!({ "title": "The save thing" }));
-        let (moved, d, sent) = run_with(json!([plain.clone()]), answer("unsure"), false).await;
-        assert!(!moved && d.request.as_deref() == Some("old"));
-        assert_eq!(sent[0]["kind"], "unsure");
-        let (moved, _, sent) = run_with(json!([plain.clone()]), Err(DesignError::conflict("signed out")), false).await;
-        assert!(!moved);
-        assert_eq!(sent, [json!({ "id": "i1", "kind": "later", "by": "rule" })]);
-        let mut pic = plain;
-        pic["pictures"] = json!(["a.png"]);
-        let (moved, _, sent) = run_with(json!([pic]), answer("bug"), false).await;
-        assert!(!moved, "a picture is never settled by its words");
-        assert_eq!(
-            (sent[0]["kind"].as_str(), sent[0]["by"].as_str()),
-            (Some("unsure"), Some("rule"))
-        );
-    }
-
-    #[tokio::test]
-    async fn a_sort_the_store_refuses_leaves_the_plan_as_it_was() {
-        let list = json!([row("d1", json!({ "title": "The save thing" }))]);
-        let (moved, d, sent) = run_with(list, answer("bug"), true).await;
-        assert!(!moved && sent.len() == 1);
-        assert_eq!(d.request.as_deref(), Some("old"));
+        (done, sent)
     }
 
     #[test]
-    fn later_ideas_are_due_three_at_a_time_and_not_again_for_ten_minutes() {
-        let later = |id: &str, extra: Value| -> StoreIdea {
-            let mut r = row("p", json!({ "id": id, "sort": { "kind": "later" } }));
-            r.as_object_mut().unwrap().extend(extra.as_object().unwrap().clone());
-            serde_json::from_value(r).unwrap()
-        };
-        let list = vec![
-            later("a", json!({})),
-            later("b", json!({})),
-            later("pic", json!({ "pictures": ["x"] })),
-            later("bug", json!({ "bug": true })),
-            later("c", json!({})),
-            later("d", json!({})),
-            idea("p"),
-        ];
-        let mut t = LaterTries::default();
-        let now = Instant::now();
-        let ids = |v: Vec<&StoreIdea>| v.iter().map(|i| i.id.clone()).collect::<Vec<_>>();
-        assert_eq!(ids(t.due(1, &list, now)), ["a", "b", "c"]);
-        assert_eq!(ids(t.due(1, &list, now + Duration::from_secs(60))), ["d"]);
-        assert_eq!(
-            ids(t.due(1, &list, now + RESORT_AFTER + Duration::from_secs(1))),
-            ["a", "b", "c"]
+    fn a_raw_idea_is_readable_with_no_plan_and_a_sorted_one_is_not() {
+        // No `planId` anywhere: the read does not wait for a plan to be claimed.
+        assert!(readable(&idea(row("a", json!({})))));
+        assert!(readable(&idea(row("a", json!({ "sort": { "kind": "later" } })))));
+        assert!(
+            !readable(&idea(row("a", json!({ "sort": { "kind": "unsure" } })))),
+            "unsure waits for a person"
         );
-        assert!(t.listing_due(1, now));
-        assert!(!t.listing_due(1, now + Duration::from_secs(5)));
-        assert!(t.listing_due(2, now), "another project");
-        assert!(t.listing_due(1, now + RESORT_AFTER));
+        assert!(!readable(&idea(row(
+            "a",
+            json!({ "sort": { "kind": "idea", "by": "person" } })
+        ))));
+        assert!(
+            !readable(&idea(row("a", json!({ "raw": false })))),
+            "already understood"
+        );
+        assert!(!readable(&idea(row("a", json!({ "state": "accepted" })))));
+        let bare: StoreIdea =
+            serde_json::from_value(json!({ "id": "a", "title": "T", "state": "waiting", "at": 0 })).unwrap();
+        assert!(!readable(&bare), "an old row with no raw mark is left alone");
     }
 
     #[tokio::test]
-    async fn sorting_later_writes_only_a_real_answer() {
-        let list = json!([
-            row(
-                "p",
-                json!({ "id": "a", "title": "The save thing", "sort": { "kind": "later" } })
-            ),
-            row(
-                "p",
-                json!({ "id": "b", "title": "Add a dark mode", "idea": { "experience": "" }, "sort": { "kind": "later" } })
-            ),
-        ]);
-        let sent: Sent = Default::default();
-        let base = store(sent.clone(), list, false).await;
-        let client = crate::backlog::Client::new(&base);
-        let ideas = Ideas {
-            client: &client,
-            repo_id: 77,
-            token: None,
-        };
-        // The session fails: "a" stays later and is not written; "b" is settled by rule.
-        let done = sort_later(&ideas, |_| async { Err(DesignError::conflict("offline")) }).await;
+    async fn a_raw_idea_is_picked_up_from_the_list_with_no_plan_claimed_and_split_into_many() {
+        let (done, sent) = run(json!([row("i1", json!({}))]), many(), false).await;
         assert_eq!(done, 1);
-        let sent = sent.lock().unwrap().clone();
         assert_eq!(sent.len(), 1);
+        assert_eq!(sent[0].0, "idea_split");
         assert_eq!(
-            (sent[0]["id"].as_str(), sent[0]["kind"].as_str()),
-            (Some("b"), Some("idea"))
+            sent[0].1,
+            json!({ "id": "i1", "reason": "two asks", "ideas": [
+                { "title": "Save works again", "experience": "Pressing save does nothing", "kind": "bug" },
+                { "title": "A dark mode", "experience": "I want it dark at night", "kind": "idea" } ] })
         );
-        // Read again at once: nothing, the project was just read.
-        assert_eq!(sort_later(&ideas, |_| async { answer("bug") }).await, 0);
+    }
+
+    #[tokio::test]
+    async fn one_ask_is_one_idea_and_the_rule_settles_the_obvious_without_a_session() {
+        let (_, sent) = run(json!([row("i1", json!({}))]), one(), false).await;
+        assert_eq!(
+            (sent[0].0.as_str(), sent[0].1["ideas"].as_array().unwrap().len()),
+            ("idea_split", 1)
+        );
+        let list = json!([row("i1", json!({ "title": "Add a dark mode" }))]);
+        let (done, sent) = run(list, Err(DesignError::conflict("not asked")), false).await;
+        assert_eq!(done, 1);
+        assert_eq!(
+            sent[0].1,
+            json!({ "id": "i1", "reason": "it asks for something new",
+                "ideas": [{ "title": "Add a dark mode", "experience": "Add a dark mode", "kind": "idea" }] })
+        );
+    }
+
+    #[tokio::test]
+    async fn an_unsure_read_and_a_picture_keep_the_row_as_an_unsure_sort() {
+        let unsure = Ok(json!({ "reason": "could be either", "unsure": true }));
+        let (_, sent) = run(json!([row("i1", json!({}))]), unsure, false).await;
+        assert_eq!(sent[0].0, "idea_sort");
+        assert_eq!(
+            (&sent[0].1["kind"], &sent[0].1["by"]),
+            (&json!("unsure"), &json!("agent"))
+        );
+        let pic = row("i1", json!({ "pictures": ["a.png"] }));
+        let (_, sent) = run(json!([pic]), many(), false).await;
+        assert_eq!(sent[0].0, "idea_sort");
+        assert_eq!(
+            (&sent[0].1["kind"], &sent[0].1["by"]),
+            (&json!("unsure"), &json!("rule"))
+        );
+    }
+
+    #[tokio::test]
+    async fn a_failed_read_marks_it_later_once_and_a_retry_that_fails_again_writes_nothing() {
+        let (done, sent) = run(
+            json!([row("i1", json!({}))]),
+            Err(DesignError::conflict("offline")),
+            false,
+        )
+        .await;
+        assert_eq!(done, 1);
+        assert_eq!(
+            sent,
+            [(
+                "idea_sort".to_string(),
+                json!({ "id": "i1", "kind": "later", "by": "rule" })
+            )]
+        );
+        let marked = row("i1", json!({ "sort": { "kind": "later" } }));
+        let (done, sent) = run(json!([marked.clone()]), Err(DesignError::conflict("offline")), false).await;
+        assert_eq!((done, sent.len()), (0, 0));
+        // And when the computer is back, the later one is understood.
+        let (done, sent) = run(json!([marked]), one(), false).await;
+        assert_eq!((done, sent[0].0.as_str()), (1, "idea_split"));
+    }
+
+    #[tokio::test]
+    async fn a_refused_write_is_left_and_not_counted() {
+        let (done, sent) = run(json!([row("i1", json!({}))]), many(), true).await;
+        assert_eq!((done, sent.len()), (0, 1));
+    }
+
+    #[test]
+    fn ideas_are_due_three_at_a_time_and_not_again_for_ten_minutes() {
+        let list: Vec<StoreIdea> = ["a", "b", "c", "d"]
+            .iter()
+            .map(|id| idea(row(id, json!({}))))
+            .chain([idea(row("x", json!({ "raw": false })))])
+            .collect();
+        let mut t = Tries::default();
+        let now = Instant::now();
+        let ids = |v: Vec<&StoreIdea>| v.iter().map(|i| i.id.clone()).collect::<Vec<_>>();
+        assert_eq!(ids(t.due(&list, now)), ["a", "b", "c"]);
+        assert_eq!(ids(t.due(&list, now + Duration::from_secs(60))), ["d"]);
+        assert_eq!(
+            ids(t.due(&list, now + RESORT_AFTER + Duration::from_secs(1))),
+            ["a", "b", "c"]
+        );
+        assert!(t.listing_due(now));
+        assert!(!t.listing_due(now + Duration::from_secs(5)));
+        assert!(t.listing_due(now + LIST_EVERY));
     }
 }

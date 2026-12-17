@@ -42,7 +42,7 @@ use crate::drafts::session::{Outcome, sort_fixes};
 use crate::drafts::{DrafterResult, DrafterStatus};
 use crate::engines::Role;
 use crate::ideas::Ideas;
-use crate::ideas::bug_sort::{sort, sort_later};
+use crate::ideas::bug_sort::sort_raw;
 use crate::implementer::Interrupted;
 use crate::implementer::publish::Published;
 use crate::implementer::session::new_session_id;
@@ -245,28 +245,9 @@ impl ProjectLoop {
         };
         let mut agent = claim_agent(shared.links, &self.project);
         agent.week = self.week_use();
-        let claim = match self.client.draft_claim_next(repo, Some(&token), &agent, &[]).await {
-            Ok(Some(claim)) => claim,
-            Ok(None) => {
-                // Nothing to claim: sort the ideas a computer that couldn't answer left "Sorting later" (idea-sort.md).
-                if !signed_out(shared) {
-                    let ideas = Ideas {
-                        client: &self.client,
-                        repo_id: repo,
-                        token: Some(&token),
-                    };
-                    let project = self.project.clone();
-                    let host = host.clone();
-                    sort_later(&ideas, |prompt| host.sort_idea(&project, prompt)).await;
-                }
-                return;
-            }
-            Err(e) => return self.store_error("draft_claim_next", &e),
-        };
-        let mut claim = claim;
-        let resume = claim.draft.session_id.is_some();
-        // A person's idea is sorted (a bug moves to Bugs and is planned as a fix); never blocks the draft.
-        if !resume && !signed_out(shared) {
+        // The agent's normal pass reads the store's idea list: each raw idea is understood and answered with `idea_split`, with no
+        // plan claimed first (idea-sort.md). Never blocks the draft.
+        if !signed_out(shared) {
             let ideas = Ideas {
                 client: &self.client,
                 repo_id: repo,
@@ -274,8 +255,14 @@ impl ProjectLoop {
             };
             let project = self.project.clone();
             let host = host.clone();
-            sort(&ideas, &mut claim.draft, |prompt| host.sort_idea(&project, prompt)).await;
+            sort_raw(&ideas, &mut self.sort_tries, |prompt| host.sort_idea(&project, prompt)).await;
         }
+        let claim = match self.client.draft_claim_next(repo, Some(&token), &agent, &[]).await {
+            Ok(Some(claim)) => claim,
+            Ok(None) => return,
+            Err(e) => return self.store_error("draft_claim_next", &e),
+        };
+        let resume = claim.draft.session_id.is_some();
         // A resume keeps the engine its session ran on: it waits while that one is out, whatever else may start.
         let engine = if resume { None } else { engine };
         if resume && gate.role_start(self, shared, Role::Drafter, false).is_none() {

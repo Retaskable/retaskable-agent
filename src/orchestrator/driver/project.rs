@@ -295,6 +295,8 @@ pub struct ProjectLoop {
     pub(super) draft: Option<super::drafts::RunningDraft>,
     /// Waits out a draft the store keeps refusing (draft_backoff.rs).
     pub(super) draft_backoff: super::draft_backoff::DraftBackoff,
+    /// When this project's ideas were last listed for raw ones and each last read (ideas/bug_sort.rs).
+    pub(super) sort_tries: crate::ideas::bug_sort::Tries,
     /// Store failures of the draft and ask tasks, written to the event log by [`Self::drain_failures`].
     pub(super) failures: crate::backlog::failures::Failures,
     /// Approve and Merge presses being carried out, and the items of drafts merged since the store last took headers.
@@ -452,6 +454,7 @@ impl ProjectLoop {
             build_play: Default::default(),
             draft: None,
             draft_backoff: Default::default(),
+            sort_tries: Default::default(),
             failures: Default::default(),
             landing: super::land::Landing::with_revisions(revisions),
             triaging: Default::default(),
