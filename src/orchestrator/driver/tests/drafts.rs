@@ -302,6 +302,27 @@ async fn a_claimed_draft_runs_and_its_pr_is_reported_with_the_link() {
 }
 
 #[tokio::test]
+async fn a_plan_of_fixes_only_ends_merged_naming_the_fixes_it_queued() {
+    let answer = json!({"status": "pr_opened", "summary": "Fixes",
+        "pieces": [{"title": "Crash", "kind": "fix"}, {"title": "Typo", "kind": "fix"}],
+        "fixes": [{ "id": "fix-crash", "title": "Crash", "remaining": "It crashes" },
+                  { "id": "fix-typo", "title": "Typo", "remaining": "A typo" }] });
+    let (mut rig, _host, asked) = rig_with(claimed(), vec![answer]).await;
+    let sent = reports(&mut rig, &asked, 2).await;
+    let done = &sent[1];
+    assert_eq!(
+        (done["status"].as_str(), done["detail"].as_str()),
+        (Some("merged"), Some("merged"))
+    );
+    assert_eq!(done["itemIds"], json!(["fix-crash", "fix-typo"]));
+    let added: Vec<_> = (asked.lock().unwrap().iter())
+        .filter(|(op, _)| op == "add")
+        .map(|(_, a)| a["items"][0]["id"].clone())
+        .collect();
+    assert_eq!(added, [json!("fix-crash"), json!("fix-typo")]);
+}
+
+#[tokio::test]
 async fn a_revision_that_names_no_items_leaves_the_earlier_ones() {
     let answer = json!({"status": "pr_opened", "changeTitle": "Spec: Charts", "summary": "Fixed",
         "pieces": [{"title": "Charts", "kind": "tweak"}]});

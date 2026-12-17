@@ -12,7 +12,7 @@ use serde_json::{Map, Value, json};
 use crate::design_board::DesignError;
 use crate::engines::engine::{EngineId, LocalTarget, SessionSpec, ephemeral_readonly_spec};
 use crate::prompt::render_prompt;
-use crate::text::truncate;
+use crate::text::truncate_utf16;
 
 const TEMPLATE: &str = include_str!("../../prompts/sort-idea.md");
 
@@ -20,6 +20,7 @@ const TEMPLATE: &str = include_str!("../../prompts/sort-idea.md");
 pub const IDEAS_MAX: usize = 6;
 const TITLE_MAX: usize = 80;
 const EXPERIENCE_MAX: usize = 400;
+const REASON_MAX: usize = 120;
 
 /// The side an idea is sorted to; `Later` is an idea no computer could read yet.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -140,25 +141,26 @@ pub fn pre_sort(text: &str) -> Option<(SortKind, &'static str)> {
     }
 }
 
-/// A short label from the person's own words: the first line, cut at a word, 80 characters at most.
+/// A short label from the person's own words: the first line, cut at a word, 80 UTF-16 units at most.
 pub fn label_of(text: &str) -> String {
     let first = text.trim().lines().next().unwrap_or("");
     let first = first.split_whitespace().collect::<Vec<_>>().join(" ");
-    if first.chars().count() <= 80 {
+    if first.encode_utf16().count() <= TITLE_MAX {
         return first;
     }
-    let head = crate::text::truncate(&first, 79);
+    // The ellipsis is one unit, so the words get one fewer than the limit.
+    let head = truncate_utf16(&first, TITLE_MAX - 1);
     let cut = match head.rfind(' ') {
-        Some(at) if head[..at].chars().count() > 20 => &head[..at],
+        Some(at) if head[..at].encode_utf16().count() > 20 => &head[..at],
         _ => head.as_str(),
     };
     format!("{}…", cut.trim())
 }
 
-/// The person's own words as an experience: one line, at most 400 characters.
+/// The person's own words as an experience: one line, at most 400 UTF-16 units.
 fn experience_of(text: &str) -> String {
     let one = text.split_whitespace().collect::<Vec<_>>().join(" ");
-    truncate(&one, EXPERIENCE_MAX)
+    truncate_utf16(&one, EXPERIENCE_MAX)
 }
 
 /// What the cheap check settles, as a one-idea answer: the label as its title, the person's words as its experience.
@@ -193,7 +195,7 @@ pub fn pictured(title: &str) -> IdeaSort {
     }
 }
 
-/// One line of words: no line breaks, trimmed, 1 to `max` characters.
+/// One line of words: no line breaks, trimmed, 1 to `max` UTF-16 units (as the store counts).
 fn line(v: &Value, max: usize) -> Option<String> {
     let s = v.as_str()?.trim();
     (!s.is_empty() && s.encode_utf16().count() <= max && !s.contains(['\r', '\n'])).then(|| s.to_string())
@@ -206,7 +208,7 @@ pub fn read_answer(raw: &Value, text: &str) -> Option<Read> {
     if o.keys().any(|k| !matches!(k.as_str(), "ideas" | "reason" | "unsure")) {
         return None;
     }
-    let reason = line(o.get("reason")?, 120)?;
+    let reason = line(o.get("reason")?, REASON_MAX)?;
     let ideas = match o.get("ideas") {
         None | Some(Value::Null) => &[][..],
         Some(v) => v.as_array()?.as_slice(),
@@ -286,7 +288,7 @@ pub fn schema() -> Value {
 
 /// The prompt: the person's words, cut at 4000 characters.
 pub fn prompt(text: &str) -> anyhow::Result<String> {
-    render_prompt(TEMPLATE, &[("text", truncate(text, 4000))])
+    render_prompt(TEMPLATE, &[("text", crate::text::truncate(text, 4000))])
 }
 
 /// The session's `SessionSpec`: the design board's kind (read-only, fresh, no shell, a scratch directory), answering [`schema`].
@@ -365,13 +367,50 @@ mod tests {
         assert!(rule_read("The header looks nice").is_none());
     }
 
+    fn units(s: &str) -> usize {
+        s.encode_utf16().count()
+    }
+
+    #[test]
+    fn emoji_text_is_cut_to_the_stores_utf16_limits_and_checked_against_them() {
+        // 200 emoji = 400 units: exactly the experience limit; 201 is cut back to 200.
+        let at = "😀".repeat(200);
+        assert_eq!(units(&at), EXPERIENCE_MAX);
+        assert_eq!(experience_of(&at), at);
+        let over = "😀".repeat(201);
+        assert_eq!(experience_of(&over), at);
+        // An emoji the limit falls inside is dropped, so odd limits never split one.
+        let odd = format!("a{}", "😀".repeat(200));
+        assert_eq!(units(&experience_of(&odd)), 399);
+        // A label of 40 emoji is exactly 80 units and kept whole; 41 is cut with an ellipsis, in 80 units or less.
+        let forty = "😀".repeat(40);
+        assert_eq!(label_of(&forty), forty);
+        let l = label_of(&"😀".repeat(41));
+        assert!(units(&l) <= TITLE_MAX && l.ends_with('…'), "{l}");
+        // Words of emoji: cut at a word within the limit.
+        let l = label_of(&"😀😀😀😀 ".repeat(20));
+        assert!(units(&l) <= TITLE_MAX && l.ends_with('…'), "{l}");
+        // A rule read of such a message is within the limits the store checks.
+        let u = rule_read(&format!("It is broken {}", "😀".repeat(300))).unwrap();
+        assert!(units(&u.ideas[0].title) <= TITLE_MAX && units(&u.ideas[0].experience) <= EXPERIENCE_MAX);
+        // The model's answer is held to the same units: 40 emoji title and 200 emoji experience pass, one more does not.
+        let answer = |t: &str, e: &str, r: &str| json!({ "reason": r, "ideas": [{ "title": t, "experience": e, "kind": "idea" }] });
+        let reason = "😀".repeat(60);
+        assert!(read_answer(&answer(&forty, &at, &reason), "x").is_some());
+        assert!(read_answer(&answer(&"😀".repeat(41), &at, &reason), "x").is_none());
+        assert!(read_answer(&answer(&forty, &over, &reason), "x").is_none());
+        assert!(read_answer(&answer(&forty, &at, &"😀".repeat(61)), "x").is_none());
+        // 80 emoji is 80 characters but 160 units: refused, as the store would.
+        assert!(read_answer(&answer(&"😀".repeat(80), "e", "r"), "x").is_none());
+    }
+
     #[test]
     fn the_label_is_the_first_line_cut_at_a_word() {
         assert_eq!(label_of("  one\ntwo "), "one");
         let long = "word ".repeat(30);
         let l = label_of(&long);
         assert!(
-            l.chars().count() <= 80 && l.ends_with('…') && !l.contains("wor…"),
+            l.encode_utf16().count() <= 80 && l.ends_with('…') && !l.contains("wor…"),
             "{l}"
         );
     }
