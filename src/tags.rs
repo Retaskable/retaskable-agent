@@ -41,6 +41,13 @@ impl TagOverrides {
 /// The tags in `list` that are tags, lowercased, each once, at most `MAX_TAGS`; anything else is
 /// left out.
 pub fn clean_tags(list: Value) -> Vec<String> {
+    let mut out = valid_tags(&list);
+    out.truncate(MAX_TAGS);
+    out
+}
+
+/// [`clean_tags`] without the cap: a list of removed tags is matched whole, so one past the cap still removes.
+fn valid_tags(list: &Value) -> Vec<String> {
     let Value::Array(items) = list else {
         return Vec::new();
     };
@@ -50,9 +57,6 @@ pub fn clean_tags(list: Value) -> Vec<String> {
         let tag = s.trim().to_ascii_lowercase();
         if is_tag(&tag) && !out.contains(&tag) {
             out.push(tag);
-        }
-        if out.len() >= MAX_TAGS {
-            break;
         }
     }
     out
@@ -67,7 +71,7 @@ fn is_tag(s: &str) -> bool {
 /// stays, so removal has to happen before the cap, not after).
 pub fn computer_tags(found: &[String], overrides: Option<&TagOverrides>) -> Vec<String> {
     let removed: Vec<String> = overrides
-        .map(|o| clean_tags(Value::Array(o.removed.iter().cloned().map(Value::String).collect())))
+        .map(|o| valid_tags(&Value::Array(o.removed.iter().cloned().map(Value::String).collect())))
         .unwrap_or_default();
     let added = overrides
         .map(|o| clean_tags(Value::Array(o.added.iter().cloned().map(Value::String).collect())))
@@ -86,7 +90,7 @@ pub fn computer_tags(found: &[String], overrides: Option<&TagOverrides>) -> Vec<
 /// one it did. Used when the settings page or setup saves a typed list.
 pub fn tag_overrides(found: &[String], overrides: Option<&TagOverrides>) -> TagOverrides {
     let removed = overrides
-        .map(|o| clean_tags(Value::Array(o.removed.iter().cloned().map(Value::String).collect())))
+        .map(|o| valid_tags(&Value::Array(o.removed.iter().cloned().map(Value::String).collect())))
         .unwrap_or_default()
         .into_iter()
         .filter(|t| found.contains(t))
@@ -292,6 +296,19 @@ mod tests {
         assert_eq!(result.len(), MAX_TAGS);
         assert!(!result.contains(&"gpu".to_string()));
         assert!(result.contains(&"a17".to_string()));
+    }
+
+    #[test]
+    fn a_removed_tag_past_the_cap_in_the_list_is_still_removed() {
+        let found = vec!["windows".into(), "gpu".into()];
+        let mut removed: Vec<String> = (1..=MAX_TAGS).map(|i| format!("r{i}")).collect();
+        removed.push("gpu".into());
+        let over = TagOverrides {
+            added: Vec::new(),
+            removed,
+        };
+        assert_eq!(computer_tags(&found, Some(&over)), vec!["windows"]);
+        assert_eq!(tag_overrides(&found, Some(&over)).removed, vec!["gpu"]);
     }
 
     #[test]
