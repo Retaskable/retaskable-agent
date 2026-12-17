@@ -338,7 +338,7 @@ pub async fn probes_job<D: ProbeDeps>(input: &ProbesInput<'_>, deps: &D) -> Outc
         .filter(|r| r.status == Status::NotMet)
         .map(|r| Seen1 {
             probe: r.probe,
-            detail: r.detail.chars().take(300).collect(),
+            detail: crate::text::truncate(&r.detail, 300),
         })
         .collect();
     Outcome::Done {

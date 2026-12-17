@@ -810,7 +810,7 @@ fn not_the_change_end(r: &crate::implementer::ImplementerResult) -> (RunOutcome,
     let failing: Vec<String> = r
         .failing
         .iter()
-        .map(|f| f.trim().chars().take(FAILING_LEN).collect::<String>())
+        .map(|f| crate::text::truncate(f.trim(), FAILING_LEN))
         .filter(|f| !f.is_empty())
         .take(FAILING_MAX)
         .collect();

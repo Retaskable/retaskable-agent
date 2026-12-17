@@ -153,7 +153,7 @@ pub fn read_log(path: &Path) -> String {
 pub fn start_log(log_dir: &Path, sha: &str, event: &str, header: &str) -> Result<PathBuf> {
     std::fs::create_dir_all(log_dir).context("creating the CI log folder")?;
     prune_logs(log_dir, SystemTime::now());
-    let short: String = sha.chars().take(12).collect();
+    let short: String = crate::text::truncate(sha, 12);
     let path = log_dir.join(format!("{short}-{event}.log"));
     std::fs::write(
         &path,

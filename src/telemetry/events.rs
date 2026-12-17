@@ -382,7 +382,7 @@ pub(crate) fn parse_iso_ms(s: &str) -> Option<i64> {
         if frac.is_empty() || !frac.bytes().all(|b| b.is_ascii_digit()) {
             return None;
         }
-        let digits: String = frac.chars().take(3).collect();
+        let digits: String = crate::text::truncate(frac, 3);
         let padded = format!("{digits:0<3}");
         millis = padded.parse().ok()?;
     }

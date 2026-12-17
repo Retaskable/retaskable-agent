@@ -266,7 +266,7 @@ async fn finish(j: &Job, done: &Done) {
     // A failed run says why: the failing step and the log's last lines, and for a merge conflict `reason: "conflict"`, the
     // marker the store reads. (`ci_finish` ignores fields it doesn't know yet: Retaskable.com `backlogCiOps.ts`.)
     if let Some(f) = &done.failure {
-        args["step"] = json!(f.step.chars().take(200).collect::<String>());
+        args["step"] = json!(crate::text::truncate(&f.step, 200));
         args["excerpt"] = json!(f.excerpt);
         if let Some(reason) = f.reason {
             args["reason"] = json!(reason);

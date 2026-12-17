@@ -115,7 +115,7 @@ pub fn label_of(text: &str) -> String {
     if first.chars().count() <= 80 {
         return first;
     }
-    let head: String = first.chars().take(79).collect();
+    let head = crate::text::truncate(&first, 79);
     let cut = match head.rfind(' ') {
         Some(at) if head[..at].chars().count() > 20 => &head[..at],
         _ => head.as_str(),

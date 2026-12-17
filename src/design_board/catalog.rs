@@ -180,7 +180,7 @@ pub fn pages_text() -> String {
                     format!(
                         "  - `{id}` ({kind}, on {}): {}",
                         on.join(" and "),
-                        label.chars().take(70).collect::<String>()
+                        crate::text::truncate(&label, 70)
                     )
                 })
                 .collect();

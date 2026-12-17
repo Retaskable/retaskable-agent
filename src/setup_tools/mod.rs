@@ -243,9 +243,9 @@ pub fn parse_os_release(text: Option<&str>) -> Option<(String, Vec<String>)> {
         .unwrap_or_default()
         .split_whitespace()
         .take(10)
-        .map(|s| s.chars().take(50).collect())
+        .map(|s| crate::text::truncate(s, 50))
         .collect();
-    Some((id.chars().take(50).collect(), like))
+    Some((crate::text::truncate(&id, 50), like))
 }
 
 /// The one command that installs git on this Linux, which needs sudo, so the person copies it.

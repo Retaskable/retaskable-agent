@@ -156,7 +156,7 @@ impl StatusWriter {
             started_at: self.started_at,
             updated_at: now,
             linked: report.linked,
-            last_error: report.last_error.map(|e| e.chars().take(MAX_ERROR_CHARS).collect()),
+            last_error: report.last_error.map(|e| crate::text::truncate(&e, MAX_ERROR_CHARS)),
             env_set: report.env_set,
             extra,
         }

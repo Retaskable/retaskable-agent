@@ -366,7 +366,7 @@ pub fn tokens_from(texts: &[String]) -> Tokens {
                 let raw = KEY_SEP
                     .replace_all(&c[1], |m: &regex::Captures| m[1].to_uppercase())
                     .into_owned();
-                let mut key: String = raw.chars().take(23).collect();
+                let mut key: String = crate::text::truncate(&raw, 23);
                 if let Some(f) = key.chars().next().filter(|f| f.is_ascii_uppercase()) {
                     key.replace_range(0..1, &f.to_ascii_lowercase().to_string());
                 }
@@ -688,12 +688,12 @@ pub fn scan(root: &Path) -> Found {
         .chain(signals.iter().map(|s| format!("sig:{s}")))
         .chain(pieces.iter().map(|p| format!("piece:{}:{}", p.name, p.kind)))
         .chain(pages.iter().map(|p| format!("page:{}:{}", p.name, p.kind)))
-        .chain(token_rels.iter().zip(&token_texts).map(|(r, t)| {
-            format!(
-                "token:{r}:{}",
-                sha(std::slice::from_ref(t)).chars().take(8).collect::<String>()
-            )
-        }))
+        .chain(
+            token_rels
+                .iter()
+                .zip(&token_texts)
+                .map(|(r, t)| format!("token:{r}:{}", crate::text::truncate(&sha(std::slice::from_ref(t)), 8))),
+        )
         .collect();
     if library {
         inputs.push("library".into());
@@ -772,7 +772,7 @@ pub fn digest_of(found: &Found) -> String {
         "Signals: {signals}\n\nPieces found:\n{pieces}\n\nColours: {}",
         if colors.is_empty() { "none".into() } else { colors }
     );
-    text.chars().take(6000).collect()
+    crate::text::truncate(&text, 6000)
 }
 
 /// How the kit was come by.

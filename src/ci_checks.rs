@@ -330,7 +330,7 @@ pub fn keep_end(log: &str, max: usize) -> String {
         let room = max.saturating_sub(m.chars().count());
         let last: Vec<char> = lines[kept - 1].chars().collect();
         let tail: String = last[last.len().saturating_sub(room)..].iter().collect();
-        return format!("{m}{tail}").chars().take(max).collect();
+        return crate::text::truncate(&format!("{m}{tail}"), max);
     }
     format!("{}{}", mark(kept), lines[kept..].join("\n"))
 }

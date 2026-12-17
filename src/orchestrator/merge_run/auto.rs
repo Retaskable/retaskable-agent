@@ -18,7 +18,7 @@ fn refusal(stderr: &str) -> Option<String> {
     if said.to_lowercase().contains("already") {
         return None;
     }
-    Some(said.trim().chars().take(200).collect())
+    Some(crate::text::truncate(said.trim(), 200))
 }
 
 /// Whether the refusal says the repository has auto-merge turned off (Settings, Allow auto-merge), which trying again
