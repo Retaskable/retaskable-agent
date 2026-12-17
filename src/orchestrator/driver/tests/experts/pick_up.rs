@@ -92,3 +92,30 @@ async fn a_forgotten_session_can_be_discarded() {
     assert_eq!(x.st.args("release")[0], json!({ "id": ID, "token": "lease-again" }));
     assert_eq!(x.host.discards.lock().unwrap()[0].1, "retaskable/expert-fix-it-fix-it");
 }
+
+#[tokio::test]
+async fn a_second_discard_of_a_session_already_skipped_is_done() {
+    let mut x = forgotten().await;
+    x.st.saved.lock().unwrap()[0]["status"] = json!("skipped");
+    x.end("e1", ID, "discard");
+    assert_eq!(x.answer("e1").await["type"], "ack");
+    assert_eq!((x.st.count("claim"), x.st.count("release")), (0, 0));
+    assert!(x.host.discards.lock().unwrap().is_empty());
+    assert!(x.expert(ID).is_none());
+}
+
+#[tokio::test]
+async fn a_skipped_session_answers_only_its_own_persons_discard() {
+    let mut x = forgotten().await;
+    x.st.saved.lock().unwrap()[0]["status"] = json!("skipped");
+    x.st.held_elsewhere.store(true, Ordering::SeqCst);
+    let end = |outcome: &str| ExpertAction::End {
+        item: ID.into(),
+        outcome: outcome.into(),
+    };
+    x.send("bobs", "bob", end("discard"));
+    assert_eq!(x.answer("bobs").await["type"], "nack");
+    // Anything else asks for work that is gone.
+    x.send("ship", "ada", end("ship"));
+    assert_eq!(x.answer("ship").await["type"], "nack");
+}
