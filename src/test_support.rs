@@ -279,6 +279,19 @@ pub(crate) fn grandchild_tick_shell_command(dir: &Path) -> (String, PathBuf) {
     (command, ticks)
 }
 
+/// Waits for `path` to exist and be non-empty, so a test only starts timing a kill once the
+/// grandchild it's watching has actually ticked at least once.
+pub(crate) fn wait_for_first_tick(path: &Path) {
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    loop {
+        if std::fs::metadata(path).map(|m| m.len() > 0).unwrap_or(false) {
+            return;
+        }
+        assert!(std::time::Instant::now() < deadline, "the grandchild never ticked");
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+}
+
 pub(crate) fn git(dir: &Path) -> Command {
     crate::git_bin::command(dir)
 }
