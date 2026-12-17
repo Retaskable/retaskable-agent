@@ -106,14 +106,14 @@ fn a_cut_that_lands_on_a_line_start_keeps_that_whole_line() {
     // MAX_CHARS + 6 characters: the cut starts 6 in, exactly at the start of the `d` line.
     let d = "d".repeat(MAX_CHARS - 5);
     let log = format!("ccccc\n{d}\ntail");
-    let out = clip(&log);
+    let out = keep_tail(&log);
     assert_eq!(out, format!("... (earlier lines left out)\n{d}\ntail"));
 }
 
 #[test]
 fn a_cut_through_a_line_drops_only_that_partial_line() {
     let log = format!("ccccc\n{}\ntail", "d".repeat(MAX_CHARS - 4));
-    assert_eq!(clip(&log), "... (earlier lines left out)\ntail");
+    assert_eq!(keep_tail(&log), "... (earlier lines left out)\ntail");
 }
 
 #[test]

@@ -47,7 +47,7 @@ pub fn excerpt(text: &str, max: usize) -> String {
     let text = text.replace('\r', "");
     let lines: Vec<&str> = text.trim_end().split('\n').collect();
     if lines.len() <= max {
-        return clip(&lines.join("\n"));
+        return keep_tail(&lines.join("\n"));
     }
     let tail_from = lines.len().saturating_sub(TAIL);
     // Kept lines and the gap markers between them share the budget, which also holds the last marker and the tail.
@@ -70,7 +70,7 @@ pub fn excerpt(text: &str, max: usize) -> String {
         out.push(format!("... ({} lines left out)", tail_from as isize - prev - 1));
     }
     out.extend(lines[tail_from..].iter().map(std::string::ToString::to_string));
-    clip(&out.join("\n"))
+    keep_tail(&out.join("\n"))
 }
 
 /// A failed test's own line: TAP's `not ok` or the spec reporter's `✖`.
@@ -127,7 +127,7 @@ fn rendered(keep: &BTreeSet<usize>) -> usize {
 }
 
 /// Keeps the end of an overlong excerpt, line by line.
-fn clip(s: &str) -> String {
+fn keep_tail(s: &str) -> String {
     let n = s.chars().count();
     if n <= MAX_CHARS {
         return s.to_string();
