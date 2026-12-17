@@ -820,8 +820,8 @@ async fn open_pr(
     let build_steps = checked.as_ref().map_or(0, |b| b.build.len());
     let breakdown = checked.as_ref().map(|b| {
         json!({
-            "build": b.build.iter().map(|p| json!({"id": p.id, "line": p.line, "size": p.size})).collect::<Vec<_>>(),
-            "people": b.people.iter().map(|p| json!({"step": p.step, "who": p.who, "waitOn": p.wait_on})).collect::<Vec<_>>(),
+            "build": b.build.iter().map(|p| kinded(json!({"id": p.id, "line": p.line, "size": p.size}), &p.step_kind)).collect::<Vec<_>>(),
+            "people": b.people.iter().map(|p| kinded(json!({"step": p.step, "who": p.who, "waitOn": p.wait_on}), &p.step_kind)).collect::<Vec<_>>(),
         })
     });
     // The facts the store works the tier, a drafting table and the decision out from: the breakdown's build steps (each with its item's
@@ -833,11 +833,13 @@ async fn open_pr(
                 size: p.size.clone(),
                 kind: seen.kinds.get(&p.id).cloned(),
                 checking: planned.iter().find(|i| i.id == p.id).and_then(|i| i.checking.clone()),
+                step_kind: p.step_kind.clone(),
             })
             .collect(),
         people: (checked.as_ref().into_iter().flat_map(|b| &b.people))
             .map(|p| PeopleBlocks {
                 blocks: !p.wait_on.is_empty(),
+                step_kind: p.step_kind.clone(),
             })
             .collect(),
         paths: seen.paths.clone(),
@@ -1009,5 +1011,27 @@ fn keep_checking(ctx: &Ctx, ids: &[String], tier: &str, reasons: &[String]) {
     let why = crate::text::truncate(&crate::text::squish(&reasons.join("; ")), 200);
     for id in ids {
         ctx.checking.put(id, why.clone());
+    }
+}
+
+/// `entry` with its `stepKind` set when the drafter gave a known one.
+fn kinded(mut entry: Value, kind: &Option<String>) -> Value {
+    if let Some(k) = kind {
+        entry["stepKind"] = json!(k);
+    }
+    entry
+}
+
+#[cfg(test)]
+mod step_kind_tests {
+    use super::*;
+
+    #[test]
+    fn kinded_adds_the_kind_only_when_there_is_one() {
+        assert_eq!(
+            kinded(json!({"id": "a"}), &Some("flag".into())),
+            json!({"id": "a", "stepKind": "flag"})
+        );
+        assert_eq!(kinded(json!({"id": "a"}), &None), json!({"id": "a"}));
     }
 }

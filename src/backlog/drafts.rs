@@ -171,6 +171,9 @@ pub struct FactPiece {
     /// The plan's own call on who checks it (`manual`, ...); the drafter here gives none.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub checking: Option<String>,
+    /// What kind of step it is (`stepKind` in the store's `shared/stepKinds.ts`), when the drafter said.
+    #[serde(rename = "stepKind", skip_serializing_if = "Option::is_none")]
+    pub step_kind: Option<String>,
 }
 
 /// The facts of a plan the drafter just wrote (`PlanFactsSent` in shared/planFacts.ts). The agent holds no rule for them and works out
@@ -207,9 +210,12 @@ pub struct PlanFacts {
 }
 
 /// A people step of a breakdown, as the tier rule reads it.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct PeopleBlocks {
     pub blocks: bool,
+    /// What kind of step it is, when the drafter said.
+    #[serde(rename = "stepKind", skip_serializing_if = "Option::is_none")]
+    pub step_kind: Option<String>,
 }
 
 /// What the store answers a report that carried [`PlanFacts`]: the decision it made from them.
