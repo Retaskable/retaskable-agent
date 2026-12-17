@@ -101,6 +101,7 @@ impl ProjectLoop {
             let Running { id, item, handle, .. } = self.jobs.running.take().expect("checked");
             if let Some(item) = item {
                 self.triaging.remove(&item);
+                self.triage_ended.insert(item, id.clone());
             }
             let out = match handle.await {
                 Ok(out) => out,
