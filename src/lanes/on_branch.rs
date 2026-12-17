@@ -128,6 +128,9 @@ mod tests {
         let repo = root.path().join("repo");
         std::fs::create_dir_all(&repo).unwrap();
         run_git(&repo, &["init", "--quiet", "-b", "main"]);
+        // The code under test commits with the repo's own identity, and a CI container has no global one.
+        run_git(&repo, &["config", "user.name", "t"]);
+        run_git(&repo, &["config", "user.email", "t@example.com"]);
         std::fs::write(repo.join("a.txt"), "a").unwrap();
         run_git(&repo, &["add", "."]);
         run_git(&repo, &["commit", "--quiet", "-m", "initial"]);
