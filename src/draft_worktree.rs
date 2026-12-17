@@ -10,12 +10,18 @@ use anyhow::{Context, Result, bail};
 
 const SLUG_MAX: usize = 40;
 
+/// What `İ` leaves after `i` when lowercased; dropped so the word isn't split by a hyphen.
+const COMBINING_DOT_ABOVE: char = '\u{307}';
+
 /// A short lowercase hyphenated slug from a request's first title or text: runs of anything that
 /// isn't a letter or digit become one hyphen, at most 40 characters, never starting or ending in
 /// a hyphen. Text with no letters or digits gives `draft`.
 pub fn slug(text: &str) -> String {
     let mut out = String::new();
     for ch in text.chars().flat_map(char::to_lowercase) {
+        if ch == COMBINING_DOT_ABOVE {
+            continue;
+        }
         if ch.is_alphanumeric() {
             out.push(ch);
         } else if !out.is_empty() && !out.ends_with('-') {
@@ -139,6 +145,13 @@ mod tests {
         assert!(!long.ends_with('-'));
         assert_eq!(slug(&format!("{}x y", "a".repeat(39))), format!("{}x", "a".repeat(39)));
         assert_eq!(slug(&format!("{} y", "a".repeat(39))), "a".repeat(39));
+    }
+
+    #[test]
+    fn slug_keeps_a_capital_dotted_i_in_one_word() {
+        // `İ` lowercases to `i` plus a combining dot, which is not a letter and must not split the word.
+        assert_eq!(slug("İstanbul trip"), "istanbul-trip");
+        assert_eq!(slug("İİ"), "ii");
     }
 
     #[test]
