@@ -100,7 +100,7 @@ pub fn to_action(v: &Value) -> Result<Action, String> {
                 titles,
                 themes,
                 audience: id_or_null(v, "audience"),
-                revises: id_or_null(v, "revises").map(|r| r.chars().take(100).collect()),
+                revises: id_or_null(v, "revises").map(|r| crate::text::truncate(&r, 100)),
             })
         }
         other => Err(format!("unknown action \"{other}\"")),

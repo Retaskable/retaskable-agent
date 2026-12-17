@@ -65,7 +65,7 @@ fn slug(title: &str) -> String {
         .filter(|w| !w.is_empty() && !w.chars().all(|c| c.is_ascii_digit()))
         .map(str::to_lowercase)
         .collect();
-    let s: String = words.join("-").chars().take(40).collect();
+    let s: String = crate::text::truncate(&words.join("-"), 40);
     let s = s.trim_matches('-');
     if s.is_empty() { "section".into() } else { s.into() }
 }

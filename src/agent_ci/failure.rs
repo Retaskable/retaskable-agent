@@ -63,7 +63,7 @@ fn last_command(log: &str) -> Option<String> {
         .rev()
         .filter_map(|l| r.captures(l.trim_end()).map(|c| c[1].to_string()))
         .find(|c| !c.starts_with("exit ") && !c.starts_with("echo "))
-        .map(|c| c.chars().take(60).collect())
+        .map(|c| crate::text::truncate(&c, 60))
 }
 
 /// A line that looks like a failure but is not a zero summary.

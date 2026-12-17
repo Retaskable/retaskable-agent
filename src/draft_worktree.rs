@@ -22,7 +22,7 @@ pub fn slug(text: &str) -> String {
             out.push('-');
         }
     }
-    let mut cut: String = out.chars().take(SLUG_MAX).collect();
+    let mut cut: String = crate::text::truncate(&out, SLUG_MAX);
     while cut.ends_with('-') {
         cut.pop();
     }

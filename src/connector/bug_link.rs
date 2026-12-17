@@ -204,7 +204,7 @@ impl BugLink {
                 "signature": bug.signature,
                 "title": bug.title,
                 "details": bug.details,
-                "version": version.chars().take(100).collect::<String>(),
+                "version": crate::text::truncate(version, 100),
             });
             if let Some(id) = same_as {
                 msg["sameAs"] = json!(id);

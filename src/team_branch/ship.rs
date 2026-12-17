@@ -160,7 +160,7 @@ fn git(dir: &Path, args: &[&str]) -> Result<String, String> {
     let (out, err) = (out.join().unwrap_or_default(), err.join().unwrap_or_default());
     match status {
         Ok(s) if s.success() => Ok(out),
-        Ok(_) => Err(err.trim().chars().take(CUT).collect()),
+        Ok(_) => Err(crate::text::truncate(err.trim(), CUT)),
         Err(e) => Err(e),
     }
 }

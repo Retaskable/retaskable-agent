@@ -50,7 +50,7 @@ fn plain(text: &str) -> String {
 pub fn device_code(text: &str) -> Option<String> {
     let text = plain(text);
     let at = text.find("one-time code:")? + "one-time code:".len();
-    let word: String = text[at..].trim_start().chars().take(9).collect();
+    let word: String = crate::text::truncate(text[at..].trim_start(), 9);
     let (a, b) = word.split_once('-')?;
     let ok = |s: &str| s.len() == 4 && s.chars().all(|c| c.is_ascii_uppercase() || c.is_ascii_digit());
     (ok(a) && ok(b)).then_some(word)

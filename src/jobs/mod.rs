@@ -339,7 +339,7 @@ pub fn run_failed<R>(kind: &str, err: &dyn std::fmt::Display) -> Outcome<R> {
 
 /// `s` on one line (whitespace runs become one space), trimmed and cut to at most `max` characters (`oneLine`).
 pub fn one_line(s: &str, max: usize) -> String {
-    let cut: String = crate::text::squish(s).chars().take(max).collect();
+    let cut: String = crate::text::truncate(&crate::text::squish(s), max);
     cut.trim().to_string()
 }
 
