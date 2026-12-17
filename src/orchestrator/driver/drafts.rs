@@ -667,6 +667,8 @@ async fn work(ctx: Ctx, draft: ClaimedDraft, session_id: String, resume: bool) -
             // A fix asked on a card reopens the card's item when it can, once (card-revisions.md section 3.7).
             let revises = revises_of(&draft.other);
             let mut reopened = false;
+            // The ids of the fixes added as items of their own, which the final report names (06.5-spec-drafts.md).
+            let mut queued: Vec<String> = Vec::new();
             for fix in &sorted.fix_items {
                 if let (Some(item), false) = (&revises, reopened) {
                     let by = draft.other.get("requestedBy").and_then(Value::as_str);
@@ -694,6 +696,9 @@ async fn work(ctx: Ctx, draft: ClaimedDraft, session_id: String, resume: bool) -
                 {
                     return Err(e);
                 }
+                if !queued.contains(&fix.id) {
+                    queued.push(fix.id.clone());
+                }
             }
             if outcome == Outcome::QueuedFixes {
                 ctx.host.remove(&ctx.project, &id);
@@ -704,6 +709,7 @@ async fn work(ctx: Ctx, draft: ClaimedDraft, session_id: String, resume: bool) -
                             status: Some("merged".into()),
                             detail: Some("merged".into()),
                             summary: Some(result.summary.clone()),
+                            item_ids: (!queued.is_empty()).then_some(queued),
                             ..Default::default()
                         },
                     )
