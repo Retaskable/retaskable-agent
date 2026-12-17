@@ -235,8 +235,13 @@ async fn ex() -> Ex {
 }
 
 async fn ex_lanes(lanes: u32) -> Ex {
+    ex_projects(lanes, 1).await
+}
+
+/// The sessions are `p0`'s; any more projects share its store.
+async fn ex_projects(lanes: u32, projects: usize) -> Ex {
     let (base, st) = store().await;
-    let mut rig = rig(lanes, &[&base]);
+    let mut rig = rig(lanes, &vec![base.as_str(); projects]);
     rig.go_live();
     let host = Arc::new(Host::default());
     rig.machine.experts = Some(host.clone());
@@ -359,6 +364,7 @@ const ID: &str = "expert-fix-it";
 mod backlog;
 mod fake_store;
 use fake_store::{St, store};
+mod at_once;
 mod carry;
 mod helpers;
 mod history;

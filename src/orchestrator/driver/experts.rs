@@ -40,6 +40,7 @@ use super::Shared;
 use super::drafts::claim_agent;
 use super::project::ProjectLoop;
 use crate::ask::pictures::{self, Pictures};
+use crate::backlog::budget::for_a_person;
 use crate::backlog::expert::{ExpertItem, ShipOwed};
 use crate::backlog::{ClaimNextAgent, Client};
 use crate::config::ProjectConfig;
@@ -443,10 +444,24 @@ impl ProjectLoop {
 
     /// Carries out the expert commands queued for this project, then moves each session on: finished turns are
     /// taken in, the next queued message of each idle session starts, idle sessions park, and once a minute the
-    /// leases are beaten and the queue read back.
+    /// leases are beaten and the queue read back. With a command to carry out, its store calls are on the person's share.
     pub(super) async fn expert_pass(&mut self, pool: &mut LanePool, host: &Arc<dyn ExpertHost>, shared: &Shared<'_>) {
+        let cmds = shared.links.item_commands.take_experts(&self.id);
+        if cmds.is_empty() {
+            self.expert_steps(cmds, pool, host, shared).await;
+        } else {
+            for_a_person(self.expert_steps(cmds, pool, host, shared)).await;
+        }
+    }
+
+    async fn expert_steps(
+        &mut self,
+        cmds: Vec<ExpertCommand>,
+        pool: &mut LanePool,
+        host: &Arc<dyn ExpertHost>,
+        shared: &Shared<'_>,
+    ) {
         let out = &shared.links.item_commands;
-        let cmds = out.take_experts(&self.id);
         if cmds.is_empty() && self.experts.sessions.is_empty() && self.experts.owed.is_empty() {
             return;
         }
@@ -545,7 +560,7 @@ async fn command(cx: &Cx<'_>, ex: &mut Experts, pool: &mut LanePool, cmd: &Exper
             pictures,
             now,
         } => {
-            pick_up::pick_up(cx, ex, item, &cmd.by).await?;
+            pick_up::pick_up(cx, ex, item, &cmd.by, false).await?;
             let s = driven(ex, item, &cmd.by)?;
             say(cx, pool, s, item, text, pictures, *now).await?;
             Ok(Value::Null)
@@ -692,7 +707,9 @@ async fn end(
     if !matches!(outcome, "ship" | "park" | "discard" | "backlog") {
         return Err(format!("{outcome} isn't a way to end a session."));
     }
-    pick_up::pick_up(cx, ex, item, by).await?;
+    if pick_up::pick_up(cx, ex, item, by, outcome == "discard").await? {
+        return Ok(Value::Null);
+    }
     let s = driven(ex, item, by)?;
     stop_turn(cx, item, s).await;
     helpers::stop_all(cx, pool, item, s).await;

@@ -23,6 +23,8 @@ pub(super) struct St {
     /// The session items `list { ids }` finds, and whether another computer holds them.
     pub(super) saved: Mutex<Vec<Value>>,
     pub(super) held_elsewhere: AtomicBool,
+    /// Run once, when `health` is next asked: something that happens late in a lap.
+    pub(super) on_health: Mutex<Option<Box<dyn FnOnce() + Send>>>,
 }
 
 impl St {
@@ -94,6 +96,12 @@ impl St {
                 let ids: Vec<Value> = args["ids"].as_array().cloned().unwrap_or_default();
                 rows.retain(|r| !(r["itemId"] == item && ids.contains(&r["id"])));
                 ok(json!({ "ok": true }))
+            }
+            "health" => {
+                if let Some(happens) = self.on_health.lock().unwrap().take() {
+                    happens();
+                }
+                ok(Value::Null)
             }
             "expert_continues_set" => {
                 self.notes.lock().unwrap().insert(item, args["from"].clone());

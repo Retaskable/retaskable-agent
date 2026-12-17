@@ -497,6 +497,11 @@ impl ItemCommands {
         crate::sync::lock(&self.experts).push(command);
     }
 
+    /// Whether an expert command waits for `project`.
+    pub fn has_experts(&self, project: &str) -> bool {
+        crate::sync::lock(&self.experts).iter().any(|c| c.project == project)
+    }
+
     /// Removes and returns the expert commands queued for `project`, oldest first.
     pub fn take_experts(&self, project: &str) -> Vec<ExpertCommand> {
         let mut queue = crate::sync::lock(&self.experts);

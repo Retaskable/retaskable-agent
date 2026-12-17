@@ -323,6 +323,7 @@ impl Machine {
             })
             .collect();
         for (id, job) in jobs {
+            self.hear_experts().await;
             let Some(lp) = self.projects.iter_mut().find(|lp| lp.id == id) else {
                 continue;
             };
@@ -361,7 +362,9 @@ impl Machine {
         self.mark_task_takers();
         let stopping = self.stopping() || crate::runs::winding_down();
         let paused = self.paused().await;
-        for (lp, paused) in self.projects.iter_mut().zip(paused.iter().copied()) {
+        for (i, paused) in paused.iter().copied().enumerate() {
+            self.hear_experts().await;
+            let lp = &mut self.projects[i];
             if lp.mode != OrchestratorMode::Runs {
                 continue;
             }
@@ -498,7 +501,9 @@ impl Machine {
             })
             .collect();
         let mut read_items = Vec::new();
-        for (lp, job) in self.projects.iter_mut().zip(jobs) {
+        for (i, job) in jobs.into_iter().enumerate() {
+            self.hear_experts().await;
+            let lp = &mut self.projects[i];
             let done = job.await.unwrap_or_else(|e| {
                 tracing::error!("{}: the backlog read failed: {e}", lp.id);
                 Read {
@@ -589,9 +594,9 @@ impl Machine {
         let ready: Vec<bool> = read_items.iter().map(Option::is_some).collect();
         let scheduled = self.schedule(&ready, &paused).await;
         let mut steps = Vec::new();
-        for (((lp, items), paused), (actions, live)) in
-            (self.projects.iter_mut().zip(read_items).zip(paused)).zip(scheduled)
-        {
+        for (i, ((items, paused), (actions, live))) in (read_items.into_iter().zip(paused)).zip(scheduled).enumerate() {
+            self.hear_experts().await;
+            let lp = &mut self.projects[i];
             let cant_start = lp.start_blocked(&shared!(self, false), &self.pool);
             lp.report_limit(cant_start, &self.engine_limits);
             match items {
@@ -624,7 +629,9 @@ impl Machine {
         let live: Vec<bool> = (self.projects.iter().zip(ready))
             .map(|(lp, &ready)| ready && self.claims(lp))
             .collect();
-        for (lp, &live) in self.projects.iter_mut().zip(&live) {
+        for (i, &live) in live.iter().enumerate() {
+            self.hear_experts().await;
+            let lp = &mut self.projects[i];
             if live {
                 lp.load_decisions(&shared!(self, stopping)).await;
                 lp.send_outbox(&shared!(self, stopping)).await;
@@ -635,7 +642,9 @@ impl Machine {
         }
         let concurrency = self.room_total(self.concurrency);
         if let Some(starter) = starter.as_deref() {
-            for ((lp, &live), &paused) in self.projects.iter_mut().zip(&live).zip(paused) {
+            for (i, (&live, &paused)) in live.iter().zip(paused).enumerate() {
+                self.hear_experts().await;
+                let lp = &mut self.projects[i];
                 if live {
                     if !paused && !stopping {
                         lp.release_silenced(concurrency.saturating_sub(starter.active()));
@@ -675,7 +684,9 @@ impl Machine {
         let mut slots = concurrency.saturating_sub(self.sessions());
         self.ask_passes(&live, paused, stopping, &mut slots).await;
         // A person taking over an item whose owner's computer is gone: no session, so no slot.
-        for (lp, &live) in self.projects.iter_mut().zip(&live) {
+        for (i, &live) in live.iter().enumerate() {
+            self.hear_experts().await;
+            let lp = &mut self.projects[i];
             if live && self.take_overs {
                 let shared = shared!(self, stopping);
                 lp.take_over_pass(&shared).await;
@@ -683,7 +694,9 @@ impl Machine {
         }
         // A person's Done on an item that needs help here: no session, so no slot.
         if let Some(host) = self.finish_host.clone() {
-            for (lp, &live) in self.projects.iter_mut().zip(&live) {
+            for (i, &live) in live.iter().enumerate() {
+                self.hear_experts().await;
+                let lp = &mut self.projects[i];
                 if live {
                     let shared = shared!(self, stopping);
                     lp.finish_pass(&host, &shared).await;
@@ -714,10 +727,9 @@ impl Machine {
         let job_host = self.jobs.clone();
         // Claude implementer starts this pass, over every project: the model slots are shared by the computer.
         let mut claude_starts = 0;
-        for (((lp, actions), live), &paused) in (self.projects.iter_mut().zip(plans))
-            .zip(live.iter().copied())
-            .zip(paused)
-        {
+        for (i, ((actions, live), &paused)) in plans.into_iter().zip(live.iter().copied()).zip(paused).enumerate() {
+            self.hear_experts().await;
+            let lp = &mut self.projects[i];
             let mut answer = None;
             lp.claude_starts = claude_starts;
             if let Some(starter) = starter.as_deref().filter(|_| live) {

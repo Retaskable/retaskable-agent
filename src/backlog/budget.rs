@@ -9,7 +9,12 @@
 //! A call that would wait longer than [`LONGEST_WAIT`] is refused here with the same kind of 429, so its caller's own
 //! hold takes over, instead of queueing behind a long one without end. A store on this computer (a test, a local
 //! store) is not limited.
+//!
+//! What a person waits for ([`for_a_person`]: their expert session's commands) has a small share of its own, so it goes at
+//! once however many routine calls are queued; past that share it queues with the rest. The two together stay under the
+//! store's limit, and a 429 holds both.
 use std::collections::HashMap;
+use std::future::Future;
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
@@ -19,12 +24,26 @@ use super::BacklogError;
 pub const PER_MINUTE: u32 = 90;
 /// Calls that may go at once after a quiet time (a pass of one project is about this many).
 pub const BURST: u32 = 12;
+/// The share kept for what a person waits for, a minute and at once (a discard is about this many). With [`PER_MINUTE`]
+/// and [`BURST`] it stays under the store's 120 in any minute.
+pub const PERSON_PER_MINUTE: u32 = 10;
+pub const PERSON_BURST: u32 = 6;
 /// The longest a call waits for its turn; past this it is refused as `429` (the wait to retry in the message).
 pub const LONGEST_WAIT: Duration = Duration::from_secs(90);
 /// The hold after a `429` that named no `Retry-After`, and its least: the store's own wording is "wait a minute".
 pub const HOLD_LEAST: Duration = Duration::from_secs(60);
 /// The most a `Retry-After` may hold the store for, so a wrong number can't silence this computer for a day.
 pub const HOLD_MOST: Duration = Duration::from_secs(5 * 60);
+
+tokio::task_local! {
+    static FOR_A_PERSON: ();
+}
+
+/// Runs `work` with its store calls on the person's share: for what someone is watching the screen for, never a poll.
+/// A task `work` spawns is not part of it.
+pub fn for_a_person<F: Future>(work: F) -> impl Future<Output = F::Output> {
+    FOR_A_PERSON.scope((), work)
+}
 
 /// What the bucket knows at one moment; split out so tests drive it with their own clock.
 #[derive(Debug)]
@@ -51,11 +70,16 @@ impl Bucket {
     /// How long a call arriving at `now` waits, and its place is kept; or `Err(wait)` when the wait is over
     /// [`LONGEST_WAIT`] (nothing is kept).
     pub fn take(&mut self, now: Instant) -> Result<Duration, Duration> {
+        self.take_within(now, LONGEST_WAIT)
+    }
+
+    /// [`take`](Self::take), refused when the wait is over `longest`.
+    fn take_within(&mut self, now: Instant, longest: Duration) -> Result<Duration, Duration> {
         let tat = self.tat.max(now.max(self.held_until));
         let early = self.interval * (self.burst - 1);
         let due = tat.checked_sub(early).unwrap_or(tat).max(self.held_until);
         let wait = due.saturating_duration_since(now);
-        if wait > LONGEST_WAIT {
+        if wait > longest {
             return Err(wait);
         }
         self.tat = tat + self.interval;
@@ -76,13 +100,42 @@ impl Bucket {
     }
 }
 
-/// A store's bucket, shared by every `Client` that talks to it. `None` for a store on this computer.
+/// A store's two buckets: every call's, and the person's share.
 #[derive(Debug)]
-pub struct Budget(Option<Mutex<Bucket>>);
+struct Buckets {
+    all: Bucket,
+    person: Bucket,
+}
+
+impl Buckets {
+    fn new(now: Instant) -> Self {
+        Self {
+            all: Bucket::new(PER_MINUTE, BURST, now),
+            person: Bucket::new(PERSON_PER_MINUTE, PERSON_BURST, now),
+        }
+    }
+
+    /// [`Bucket::take`]; a person's call goes now on its own share, else it queues with the rest.
+    fn take(&mut self, now: Instant, for_a_person: bool) -> Result<Duration, Duration> {
+        if for_a_person && let Ok(wait) = self.person.take_within(now, Duration::ZERO) {
+            return Ok(wait);
+        }
+        self.all.take(now)
+    }
+
+    fn limited(&mut self, now: Instant, retry_after: Option<Duration>) {
+        self.all.limited(now, retry_after);
+        self.person.limited(now, retry_after);
+    }
+}
+
+/// A store's buckets, shared by every `Client` that talks to it. `None` for a store on this computer.
+#[derive(Debug)]
+pub struct Budget(Option<Mutex<Buckets>>);
 
 impl Budget {
     pub(crate) fn limited_store() -> Self {
-        Self(Some(Mutex::new(Bucket::new(PER_MINUTE, BURST, Instant::now()))))
+        Self(Some(Mutex::new(Buckets::new(Instant::now()))))
     }
 
     /// No limit: a store on this computer.
@@ -93,7 +146,8 @@ impl Budget {
     /// Waits for this call's turn. A call that would wait too long is refused with a 429 naming the wait.
     pub async fn wait(&self) -> Result<(), BacklogError> {
         let Some(bucket) = &self.0 else { return Ok(()) };
-        let taken = crate::sync::lock(bucket).take(Instant::now());
+        let for_a_person = FOR_A_PERSON.try_with(|()| ()).is_ok();
+        let taken = crate::sync::lock(bucket).take(Instant::now(), for_a_person);
         match taken {
             Ok(wait) if wait.is_zero() => Ok(()),
             Ok(wait) => {
@@ -121,12 +175,12 @@ impl Budget {
     pub fn limited(&self, retry_after: Option<Duration>) {
         if let Some(bucket) = &self.0 {
             let mut bucket = crate::sync::lock(bucket);
-            let was = bucket.held_for(Instant::now());
+            let was = bucket.all.held_for(Instant::now());
             bucket.limited(Instant::now(), retry_after);
             if was.is_zero() {
                 tracing::warn!(
                     "the store limited this computer's calls: all projects wait {} s",
-                    bucket.held_for(Instant::now()).as_secs()
+                    bucket.all.held_for(Instant::now()).as_secs()
                 );
             }
         }

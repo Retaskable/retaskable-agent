@@ -85,8 +85,10 @@ async fn a_new_message_from_the_person_tries_again_at_once() {
     limited_with_one_queued(&mut x).await;
     x.host.limited.store(false, Ordering::SeqCst);
     x.say("m2", ID, "third", false);
-    x.until("the oldest sent", |x| x.jobs().len() == 2).await;
-    assert_eq!(x.jobs()[1].message, "second", "first in, first out");
+    // One lap can run both: the command is carried out early in it, and the session has its own pass later.
+    x.until("both sent", |x| x.jobs().len() == 3).await;
+    let sent: Vec<String> = x.jobs()[1..].iter().map(|j| j.message.clone()).collect();
+    assert_eq!(sent, ["second", "third"], "first in, first out");
 }
 
 #[tokio::test]

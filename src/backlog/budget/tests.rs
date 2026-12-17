@@ -135,3 +135,56 @@ async fn calls_wait_their_turn() {
     let took = start.elapsed();
     assert!(took >= secs(2) && took < secs(5), "{took:?}");
 }
+
+#[test]
+fn a_persons_call_goes_ahead_of_the_queue_until_its_share_is_used() {
+    let t0 = Instant::now();
+    let mut b = Buckets::new(t0);
+    for _ in 0..BURST + 30 {
+        b.take(t0, false).unwrap();
+    }
+    for _ in 0..PERSON_BURST {
+        assert_eq!(b.take(t0, true), Ok(Duration::ZERO));
+    }
+    assert!(
+        b.take(t0, true).unwrap() > secs(15),
+        "past its share it queues with the rest"
+    );
+}
+
+#[test]
+fn both_shares_together_stay_under_the_stores_limit() {
+    let t0 = Instant::now();
+    let mut b = Buckets::new(t0);
+    let mut sent = 0;
+    for s in 0..60 {
+        while b.person.take_within(t0 + secs(s), Duration::ZERO).is_ok() {
+            sent += 1;
+        }
+    }
+    while b.take(t0, false).is_ok_and(|wait| wait < secs(60)) {
+        sent += 1;
+    }
+    assert!(sent < 120, "{sent} calls in the first minute");
+}
+
+#[test]
+fn a_429_holds_a_persons_calls_too() {
+    let t0 = Instant::now();
+    let mut b = Buckets::new(t0);
+    b.limited(t0, Some(secs(80)));
+    assert_eq!(b.take(t0, true), Ok(secs(80)));
+}
+
+#[tokio::test(start_paused = true)]
+async fn only_what_runs_for_a_person_takes_their_share() {
+    let b = Budget::limited_store();
+    let start = tokio::time::Instant::now();
+    for _ in 0..BURST {
+        b.wait().await.unwrap();
+    }
+    for_a_person(async { b.wait().await.unwrap() }).await;
+    assert_eq!(start.elapsed(), Duration::ZERO);
+    b.wait().await.unwrap();
+    assert!(start.elapsed() > Duration::ZERO);
+}

@@ -1,6 +1,11 @@
 //! The passes that aren't about an item, run in `claim` mode (from `schedule`) and in `runs` mode (from
 //! `run_passes`): the chat's asks, expert sessions, a person's Build this and drafts. What decides where they run is [`Machine::acts`], and
 //! what they count against `concurrency` is [`Machine::sessions`].
+use std::panic::AssertUnwindSafe;
+
+use futures_util::FutureExt;
+
+use super::panic::panic_message;
 use super::{Machine, Shared};
 use crate::engines::start_rules::engines_out;
 use crate::engines::{Role, engine_for, program_of};
@@ -22,7 +27,9 @@ impl Machine {
     pub(super) async fn ask_passes(&mut self, on: &[bool], paused: &[bool], stopping: bool, slots: &mut u32) {
         let Some(host) = self.asks.clone() else { return };
         *slots = slots.saturating_sub(self.projects.iter_mut().map(super::project::ProjectLoop::asking).sum());
-        for ((lp, &on), &paused) in self.projects.iter_mut().zip(on).zip(paused) {
+        for (i, (&on, &paused)) in on.iter().zip(paused).enumerate() {
+            self.hear_experts().await;
+            let lp = &mut self.projects[i];
             if on {
                 let shared = Shared {
                     links: &self.links,
@@ -43,7 +50,9 @@ impl Machine {
         if !self.wanted {
             return;
         }
-        for ((lp, &on), &paused) in self.projects.iter_mut().zip(on).zip(paused) {
+        for (i, (&on, &paused)) in on.iter().zip(paused).enumerate() {
+            self.hear_experts().await;
+            let lp = &mut self.projects[i];
             if on {
                 let shared = Shared {
                     links: &self.links,
@@ -56,6 +65,35 @@ impl Machine {
                 lp.read_pass(&self.links).await;
                 lp.project_pass(&self.pool, &self.links).await;
                 lp.wanted_pass(paused, &self.work, &self.links, stopping, &shared).await;
+            }
+        }
+    }
+
+    /// Carries out the expert commands that came in since the lap began, so a person waits for the step in hand and not for
+    /// the whole lap (every project's polling, over a minute on a busy computer). Called between projects; nothing to do,
+    /// and no store call, with no command waiting. A project not read yet since the start waits for the lap: its held
+    /// items aren't back on their lanes. A panic costs this call only.
+    pub(super) async fn hear_experts(&mut self) {
+        let Some(host) = self.experts.clone() else { return };
+        for i in 0..self.projects.len() {
+            let lp = &self.projects[i];
+            if !self.links.item_commands.has_experts(&lp.id) || lp.backlog_items.is_none() || !self.acts(lp) {
+                continue;
+            }
+            let claims = self.claims(lp);
+            self.projects[i].takes_tasks = claims;
+            let stopping = self.stopping() || (!claims && crate::runs::winding_down());
+            let shared = Shared {
+                links: &self.links,
+                local: &self.local,
+                own_failure: &mut self.own_failure,
+                claude_signed_out_until: &mut self.claude_signed_out_until,
+                engine_limits: &mut self.engine_limits,
+                stopping,
+            };
+            let pass = self.projects[i].expert_pass(&mut self.pool, &host, &shared);
+            if let Err(panic) = AssertUnwindSafe(pass).catch_unwind().await {
+                tracing::error!("orchestrator: an expert command panicked: {}", panic_message(&*panic));
             }
         }
     }
@@ -95,7 +133,9 @@ impl Machine {
                 .count() as u32,
         );
         let lanes = self.pool.rules().lanes;
-        for ((lp, &on), &paused) in self.projects.iter_mut().zip(on).zip(paused) {
+        for (i, (&on, &paused)) in on.iter().zip(paused).enumerate() {
+            self.hear_experts().await;
+            let lp = &mut self.projects[i];
             if !on {
                 continue;
             }
@@ -124,7 +164,9 @@ impl Machine {
     pub(super) async fn ci_passes(&mut self, on: &[bool], paused: &[bool], stopping: bool) {
         let Some(host) = self.ci_watch.clone() else { return };
         let now = std::time::Instant::now();
-        for ((lp, &on), &paused) in self.projects.iter_mut().zip(on).zip(paused) {
+        for (i, (&on, &paused)) in on.iter().zip(paused).enumerate() {
+            self.hear_experts().await;
+            let lp = &mut self.projects[i];
             if on {
                 let token = self.links.store_token().await.ok().flatten();
                 // Judging and reruns go on through a pause; a fix session or a push of main doesn't (the store asks again).
@@ -156,7 +198,9 @@ impl Machine {
     /// What a row names is the handler's: an item is claimed by name only where items are held (`claim` mode).
     pub(super) async fn merge_passes(&mut self, on: &[bool], stopping: bool) {
         let Some(host) = self.merge_host.clone() else { return };
-        for (lp, &on) in self.projects.iter_mut().zip(on) {
+        for (i, &on) in on.iter().enumerate() {
+            self.hear_experts().await;
+            let lp = &mut self.projects[i];
             if on {
                 let shared = Shared {
                     links: &self.links,
@@ -174,7 +218,9 @@ impl Machine {
     /// A person's Open PR to main, for the `on` projects: no session, so no slot, and a pause doesn't hold it back.
     pub(super) async fn main_pr_passes(&mut self, on: &[bool], stopping: bool) {
         let Some(host) = self.main_pr_host.clone() else { return };
-        for (lp, &on) in self.projects.iter_mut().zip(on) {
+        for (i, &on) in on.iter().enumerate() {
+            self.hear_experts().await;
+            let lp = &mut self.projects[i];
             if on {
                 let shared = Shared {
                     links: &self.links,
