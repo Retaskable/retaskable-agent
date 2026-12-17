@@ -15,6 +15,7 @@ fn detect(host_run: &Path) -> String {
         .env_clear()
         .env("PATH", std::env::var("PATH").unwrap_or_default())
         .env("HOST_RUN", host_run)
+        .env("DESKTOP_SOCK", host_run.join("desktop.sock"))
         .env("DOCKER_SOCKET_DRY_RUN", "1")
         .arg0("ci-start.sh")
         .output()
@@ -31,6 +32,30 @@ fn socket(dir: &Path, name: &str) -> (PathBuf, u32) {
     let listener = std::os::unix::net::UnixListener::bind(&path).unwrap();
     std::mem::forget(listener);
     (path.clone(), std::fs::metadata(&path).unwrap().gid())
+}
+
+/// After a reboot Docker can start the runner before the WSL distro is up: `/host-run` is then empty for good, and only
+/// the socket mounted by name is there.
+#[cfg(target_os = "linux")]
+#[test]
+fn docker_desktops_own_socket_is_found_with_an_empty_run_folder_and_wins_over_the_others() {
+    let dir = tempfile::tempdir().unwrap();
+    let (own, gid) = socket(dir.path(), "desktop.sock");
+    assert_eq!(detect(dir.path()), format!("socket={} gid={gid}", own.display()));
+    socket(dir.path(), "docker.sock.raw");
+    socket(dir.path(), "docker.sock");
+    assert_eq!(detect(dir.path()), format!("socket={} gid={gid}", own.display()));
+}
+
+/// On a Linux server Docker makes an empty directory where the missing `docker.sock.raw` would be.
+#[cfg(target_os = "linux")]
+#[test]
+fn the_empty_directory_docker_makes_on_linux_is_passed_over() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::create_dir(dir.path().join("desktop.sock")).unwrap();
+    std::fs::create_dir(dir.path().join("docker.sock.raw")).unwrap();
+    let (sock, gid) = socket(dir.path(), "docker.sock");
+    assert_eq!(detect(dir.path()), format!("socket={} gid={gid}", sock.display()));
 }
 
 #[cfg(target_os = "linux")]
@@ -125,6 +150,7 @@ fn the_one_compose_file_renders_with_no_environment_variable_and_has_both_progra
         "host_ip: 127.0.0.1",
         "RETASKABLE_CI_FROM_AGENT: \"1\"",
         "/host-run",
+        "/docker-desktop.sock",
     ] {
         assert!(text.contains(needed), "missing {needed:?} in:\n{text}");
     }

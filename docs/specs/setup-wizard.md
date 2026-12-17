@@ -34,9 +34,11 @@ Docker Desktop is the one thing a person installs. Everything else is the wizard
 
 So the `ci` service mounts the host's `/var/run` **directory**, read-only, at `/host-run`, and its entrypoint (`docker/ci/ci-start.sh`) decides at every start:
 
-1. `/host-run/docker.sock.raw` if it is a socket, else `/host-run/docker.sock` if it is a socket, else it stops with one line saying no Docker socket was found and what the person can do (start Docker Desktop; on Linux check `/var/run/docker.sock`).
+1. `/docker-desktop.sock` if it is a socket, else `/host-run/docker.sock.raw`, else `/host-run/docker.sock`. With none, it logs one line saying no Docker socket was found and what the person can do (start Docker Desktop; on Linux check `/var/run/docker.sock`), and starts the runner anyway, which says Docker isn't running and checks nothing.
 2. The group is the socket's own (`stat -c %g`), so it is 0 on Docker Desktop and the `docker` group's id on Linux, with no `DOCKER_GID` to look up.
 3. It makes `/var/run/docker.sock` a link to the choice, then drops from root to uid 1000 (`setpriv --reuid 1000 --regid 1000 --groups <gid>`) and runs the runner. uid 1000 is still the agent's `node`, so what either makes at mode 0600 in the shared volume stays readable to both (docker.md section 6).
+
+**Docker Desktop's socket is also mounted by name** (2026-12-17): `/var/run/docker.sock.raw` at `/docker-desktop.sock`, read-only. From a WSL shell, `/var/run` is the distro's. After a reboot Docker can start the runner before the distro is up, and `/host-run` is then an empty folder until the container is restarted: a runner checked nothing from 14 to 17 December 2026 this way, and every change waited. Looking again from inside doesn't help, since the mount itself is the wrong one, and a restart by Docker's restart policy can't be relied on to mount it afresh. The `.raw` path is resolved in Docker's own VM, so it doesn't depend on the distro. On a Linux server the path doesn't exist, so Docker makes an empty directory `/var/run/docker.sock.raw` there; the script takes only a socket, so it passes over it.
 
 `DOCKER_SOCKET_DRY_RUN=1` makes the script print `socket=<path> gid=<n>` and exit, which is what the socket-detection tests run over a temporary directory of sockets.
 
@@ -134,7 +136,7 @@ The owner saved `GH_TOKEN` on the page and no `config.json` or `secrets.key` app
 - `src/settings_server/wizard/tests.rs`: each step's check logic with the probes stubbed (a missing link, a waiting one, a done one; a token that fails to write, to open, GitHub's refusal, a missing scope, a good one with the account's name; Claude unset, saved but signed out, signed in; no projects, one; commands waiting; the runner unlinked, without a token, without Docker, running, off); the first-visit door (open only from the trusted gateway and only while incomplete); the secret save and read round trip over HTTP from an empty folder (key and config created, a second `Secrets` reads it; refused from another address; a read-only folder says why).
 - `src/secrets/ci_shared_tests.rs`: the CI runner uses the code agent's `GH_TOKEN` from the shared data when it has none of its own, its own wins, and removing the agent's takes it away.
 - `src/git_identity.rs`: the name and email from `gh api user` JSON, the no-reply fallback, an existing identity left alone.
-- `tests/docker_install.rs`: socket detection over a directory of sockets (`.raw` wins, only `docker.sock`, none, the group follows the socket), and `docker compose config` renders `docker/compose.yaml` with an empty environment (skipped when Docker is not installed).
+- `tests/docker_install.rs`: socket detection over a directory of sockets (Docker Desktop's own wins even with an empty `/var/run`, then `.raw`, only `docker.sock`, none, the group follows the socket), and `docker compose config` renders `docker/compose.yaml` with an empty environment (skipped when Docker is not installed).
 - The page, in headless Playwright against a throwaway build on another port: a first visit signs in with no link, each step's states render, and Next stays disabled until a step passes.
 
 ## 7. Acceptance
@@ -159,7 +161,7 @@ The owner saved `GH_TOKEN` on the page and no `config.json` or `secrets.key` app
 - `src/settings_server/page_render_tests.rs`: `h()` flattens a list of elements and never prints `[object `; `src/settings_server/tests.rs`: the page has the company and three tiers, a Secrets tab, no per-kind or per-lane engine, no Repos box.
 - `src/secrets/ci_shared_tests.rs`: the CI runner uses the code agent's `GH_TOKEN` from the shared data when it has none of its own, its own wins, and removing the agent's takes it away.
 - `src/git_identity.rs`: the name and email from `gh api user` JSON, the no-reply fallback, an existing identity left alone.
-- `tests/docker_install.rs`: socket detection over a directory of sockets (`.raw` wins, only `docker.sock`, none, the group follows the socket), and `docker compose config` renders `docker/compose.yaml` with an empty environment (skipped when Docker is not installed).
+- `tests/docker_install.rs`: socket detection over a directory of sockets (Docker Desktop's own wins even with an empty `/var/run`, then `.raw`, only `docker.sock`, none, the group follows the socket), and `docker compose config` renders `docker/compose.yaml` with an empty environment (skipped when Docker is not installed).
 - The page, in headless Playwright against a throwaway build on another port: a first visit signs in with no link, each step's states render, and Next stays disabled until a step passes.
 
 ## 7. Acceptance

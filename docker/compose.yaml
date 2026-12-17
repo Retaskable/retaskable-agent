@@ -66,6 +66,10 @@ services:
       # The host's /var/run, read-only: the entrypoint picks docker.sock.raw (Docker Desktop) or docker.sock (Linux), so no
       # path or group id has to be set (docs/specs/setup-wizard.md section 2.2 says why a directory and not the one file).
       - /var/run:/host-run:ro
+      # Docker Desktop's own socket, by name: it is in Docker's VM, so it is there even when Docker starts this container
+      # before the WSL distro (after a reboot), which leaves /host-run empty. On Linux there is no such file: Docker makes
+      # an empty directory of that name, which the entrypoint passes over.
+      - /var/run/docker.sock.raw:/docker-desktop.sock:ro
       - data:/data
     environment:
       RETASKABLE_TRUST_DOCKER_HOST: "1"
