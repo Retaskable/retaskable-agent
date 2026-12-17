@@ -149,12 +149,12 @@ pub fn drafter_result_schema() -> Value {
                 "properties": {
                     "build": { "type": "array", "items": {
                         "type": "object",
-                        "properties": { "id": { "type": "string" }, "line": { "type": "string" }, "size": { "enum": SIZES } },
+                        "properties": { "id": { "type": "string" }, "line": { "type": "string" }, "size": { "enum": SIZES }, "stepKind": { "enum": STEP_KINDS } },
                         "required": ["id", "line", "size"]
                     } },
                     "people": { "type": "array", "items": {
                         "type": "object",
-                        "properties": { "step": { "type": "string" }, "who": { "type": "string" }, "waitsOn": { "type": "array", "items": { "type": "string" } } },
+                        "properties": { "step": { "type": "string" }, "who": { "type": "string" }, "waitsOn": { "type": "array", "items": { "type": "string" } }, "stepKind": { "enum": STEP_KINDS } },
                         "required": ["step"]
                     } }
                 },
@@ -206,6 +206,8 @@ pub struct BuildPiece {
     pub id: String,
     pub line: String,
     pub size: String,
+    /// What kind of step it is (one of [`STEP_KINDS`]); `None` is build.
+    pub step_kind: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -213,12 +215,25 @@ pub struct PeopleStep {
     pub step: String,
     pub who: Option<String>,
     pub wait_on: Vec<String>,
+    /// What kind of step it is (one of [`STEP_KINDS`]); `None` is person.
+    pub step_kind: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Breakdown {
     pub build: Vec<BuildPiece>,
     pub people: Vec<PeopleStep>,
+}
+
+/// The kinds a plan's step can be (idea-plan-done.md section 8.4 in the store's repo): the store's `shared/stepKinds.ts`.
+pub const STEP_KINDS: [&str; 9] = [
+    "build", "check", "review", "flag", "rollout", "measure", "release", "wait", "person",
+];
+
+/// A step's `stepKind` when it is one of [`STEP_KINDS`] (any case); anything else is `None`, the default, never a reason to drop the step.
+fn step_kind(v: Option<&Value>) -> Option<String> {
+    let k = v.and_then(Value::as_str)?.trim().to_lowercase();
+    STEP_KINDS.contains(&k.as_str()).then_some(k)
 }
 
 fn words(v: Option<&Value>, max: usize) -> String {
@@ -250,7 +265,12 @@ pub fn checked_breakdown(raw: Option<&Value>, item_ids: &[String]) -> Option<Bre
         {
             continue;
         }
-        kept.push(BuildPiece { id, line, size });
+        kept.push(BuildPiece {
+            id,
+            line,
+            size,
+            step_kind: step_kind(p.get("stepKind")),
+        });
     }
     let build: Vec<BuildPiece> = item_ids
         .iter()
@@ -284,7 +304,12 @@ pub fn checked_breakdown(raw: Option<&Value>, item_ids: &[String]) -> Option<Bre
                     wait_on.push(id);
                 }
             }
-            Some(PeopleStep { step, who, wait_on })
+            Some(PeopleStep {
+                step,
+                who,
+                wait_on,
+                step_kind: step_kind(s.get("stepKind")),
+            })
         })
         .take(BREAKDOWN_MAX)
         .collect();
@@ -375,11 +400,43 @@ mod tests {
             BuildPiece {
                 id: "b".into(),
                 line: "Two".into(),
-                size: "XL".into()
+                size: "XL".into(),
+                step_kind: None,
             }
         );
         assert_eq!(b.people[0].wait_on, ["a"]);
         assert_eq!(b.people[0].who.as_deref(), Some("Legal"));
+    }
+
+    #[test]
+    fn a_step_kind_is_kept_when_known_and_the_default_otherwise() {
+        let raw = json!({
+            "build": [
+                { "id": "a", "line": "One", "size": "S", "stepKind": "Rollout" },
+                { "id": "b", "line": "Two", "size": "S", "stepKind": "zzz" },
+                { "id": "c", "line": "Three", "size": "S" }
+            ],
+            "people": [
+                { "step": "Sign", "stepKind": "person" },
+                { "step": "Look", "stepKind": 7 },
+                { "step": "Hold", "stepKind": "wait" }
+            ]
+        });
+        let b = checked_breakdown(Some(&raw), &ids(&["a", "b", "c"])).unwrap();
+        assert_eq!(
+            b.build.iter().map(|p| p.step_kind.as_deref()).collect::<Vec<_>>(),
+            [Some("rollout"), None, None]
+        );
+        assert_eq!(
+            b.people.iter().map(|p| p.step_kind.as_deref()).collect::<Vec<_>>(),
+            [Some("person"), None, Some("wait")]
+        );
+    }
+
+    #[test]
+    fn the_schema_lists_the_step_kinds() {
+        let schema = drafter_result_schema().to_string();
+        assert!(schema.contains("\"stepKind\"") && schema.contains("\"rollout\""));
     }
 
     #[test]
@@ -400,7 +457,8 @@ mod tests {
             [BuildPiece {
                 id: "c".into(),
                 line: "Three".into(),
-                size: "M".into()
+                size: "M".into(),
+                step_kind: None,
             }]
         );
         assert_eq!(b.people.len(), 1);
