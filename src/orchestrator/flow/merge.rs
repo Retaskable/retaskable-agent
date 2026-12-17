@@ -435,3 +435,42 @@ pub(super) async fn awaiting(ctx: Ctx, request: StepRequest) -> StepDone {
         _ => e.after(POLL_MS).finish(),
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::backlog::pool::TaskInput;
+    use crate::chore_items::{sync_work, work_of};
+    use crate::config::ProjectConfig;
+    use crate::runs::chore::ChoreKind;
+    use serde_json::json;
+
+    fn task(subject: &str) -> TaskInput {
+        serde_json::from_value(json!({ "id": "task-1", "subject": subject, "prompt": "Do it.", "tier": "fast" }))
+            .unwrap()
+    }
+
+    fn project(method: &str) -> ProjectConfig {
+        ProjectConfig {
+            github: Some(json!({ "mergeMethod": method })),
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn a_main_sync_merges_with_a_merge_commit_whatever_the_projects_method_is() {
+        let sync = sync_work(&task("chore:sync_main:dev"), "0123456789", "main", "dev", &[]).item("t");
+        for method in ["squash", "rebase", "merge"] {
+            let wf = chore_workflow(&project(method), Some(&sync));
+            assert_eq!(wf.method_flag, "--merge", "project method {method}");
+        }
+    }
+
+    #[test]
+    fn any_other_item_or_none_keeps_the_projects_method() {
+        let tidy = work_of(&task("chore:tidy"), ChoreKind::Tidy, None).item("t");
+        assert_eq!(chore_workflow(&project("rebase"), Some(&tidy)).method_flag, "--rebase");
+        assert_eq!(chore_workflow(&project("rebase"), None).method_flag, "--rebase");
+        assert_eq!(chore_workflow(&ProjectConfig::default(), None).method_flag, "--squash");
+    }
+}
