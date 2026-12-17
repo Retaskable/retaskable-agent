@@ -217,6 +217,27 @@ impl ProjectLoop {
         self.draft.is_some()
     }
 
+    /// Understands the project's raw ideas (idea-plan-done.md section 8.3 rule 2): each is read and answered with `idea_split`, with no
+    /// plan claimed first. It runs on every pass, a draft running or not and a slot free or not: the person's typed words must be
+    /// replaced soon, and the read is a session of its own with no tools (at most 3 a pass, none twice within 10 minutes).
+    pub(super) async fn understand_pass(&mut self, host: &std::sync::Arc<dyn DraftHost>, shared: &Shared<'_>) {
+        if shared.stopping || signed_out(shared) {
+            return;
+        }
+        let Some(repo) = self.repo else { return };
+        let Ok(Some(token)) = shared.links.store_token().await else {
+            return;
+        };
+        let ideas = Ideas {
+            client: &self.client,
+            repo_id: repo,
+            token: Some(&token),
+        };
+        let project = self.project.clone();
+        let host = host.clone();
+        sort_raw(&ideas, &mut self.sort_tries, |prompt| host.sort_idea(&project, prompt)).await;
+    }
+
     /// Claims and starts the next draft when none runs here and `slots` has room (a draft jumps the
     /// queue but counts toward `concurrency`). Never while paused or stopping: the caller doesn't ask.
     pub(super) async fn draft_pass(
@@ -245,18 +266,6 @@ impl ProjectLoop {
         };
         let mut agent = claim_agent(shared.links, &self.project);
         agent.week = self.week_use();
-        // The agent's normal pass reads the store's idea list: each raw idea is understood and answered with `idea_split`, with no
-        // plan claimed first (idea-sort.md). Never blocks the draft.
-        if !signed_out(shared) {
-            let ideas = Ideas {
-                client: &self.client,
-                repo_id: repo,
-                token: Some(&token),
-            };
-            let project = self.project.clone();
-            let host = host.clone();
-            sort_raw(&ideas, &mut self.sort_tries, |prompt| host.sort_idea(&project, prompt)).await;
-        }
         let claim = match self.client.draft_claim_next(repo, Some(&token), &agent, &[]).await {
             Ok(Some(claim)) => claim,
             Ok(None) => return,
