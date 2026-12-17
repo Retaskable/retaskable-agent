@@ -8,6 +8,7 @@ use regex::Regex;
 use serde_json::{Map, Value};
 
 use super::event::{Entry, Event};
+use crate::text::clip;
 
 /// Days of files kept.
 pub const KEEP_DAYS: i64 = 14;
@@ -46,13 +47,7 @@ pub fn scrub(text: &str, max: usize) -> String {
         })
         .into_owned();
     t = WHITESPACE.replace_all(&t, " ").trim().to_string();
-    if t.chars().count() > max {
-        // Count characters, not bytes, so non-ASCII text isn't cut early.
-        let kept: String = t.chars().take(max.saturating_sub(1)).collect();
-        format!("{kept}…")
-    } else {
-        t
-    }
+    clip(&t, max)
 }
 
 /// Every string scrubbed, the dropped fields left out, missing fields left out.
