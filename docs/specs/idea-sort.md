@@ -44,3 +44,5 @@ The rule settles broken and wish words and refuses both, none, a list and severa
 
 - A bug typed in the plus box moves to Bugs once; a clear wish stays an idea with no session at all; an unsure one waits for a person; an offline computer leaves "Sorting later" and sorts it when it can.
 - A visible change gets its designs only when the sort said visible and the tier is not routine; a wording-only or behaviour-only idea goes on as planned.
+
+**2026-12-17 (later):** the read runs on every pass of a project that is not paused (`understand_pass`), a draft running or not and a slot free or not, so a typed idea is replaced soon and never waits behind a long draft. Still at most 3 reads a pass and none twice within 10 minutes.
