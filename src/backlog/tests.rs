@@ -860,3 +860,121 @@ fn a_failure_reads_in_plain_words_on_the_page_and_exactly_in_the_log() {
     };
     assert_eq!(odd.plain(), odd.to_string());
 }
+
+#[tokio::test]
+async fn draft_details_get_is_empty_at_version_0_when_the_store_holds_none() {
+    let (base, seen) = store(200, json!({ "value": null })).await;
+    let record = Client::new(base).draft_details_get(1, Some("tok"), "d1").await.unwrap();
+    assert_eq!(record, draft_details::DraftDetailsRecord::default());
+    assert_eq!(record.version, 0);
+    let sent = seen.lock().unwrap();
+    assert_eq!(sent[0]["op"], "draft_details_get");
+    assert_eq!(sent[0]["args"], json!({ "id": "d1" }));
+}
+
+#[tokio::test]
+async fn draft_details_get_reads_the_version_and_fields() {
+    let (base, _) = store(
+        200,
+        json!({ "value": { "version": 4, "details": { "request": "Add a snooze button" } } }),
+    )
+    .await;
+    let record = Client::new(base).draft_details_get(1, Some("tok"), "d1").await.unwrap();
+    assert_eq!(record.version, 4);
+    assert_eq!(record.details["request"], "Add a snooze button");
+}
+
+#[tokio::test]
+async fn draft_details_get_refuses_an_answer_that_is_not_a_record() {
+    let (base, _) = store(200, json!({ "value": { "version": "four" } })).await;
+    let err = Client::new(base)
+        .draft_details_get(1, Some("tok"), "d1")
+        .await
+        .unwrap_err();
+    match err {
+        BacklogError::BadAnswer { status, code, message } => {
+            assert_eq!(status, 200);
+            assert_eq!(code, None);
+            assert!(message.contains("draft's details"));
+        }
+        other => panic!("expected BadAnswer, got {other:?}"),
+    }
+}
+
+#[tokio::test]
+async fn draft_details_report_sends_the_patch_over_the_version_read() {
+    let (base, seen) = store(
+        200,
+        json!({ "value": { "version": 8, "details": { "files": "a.rs" } } }),
+    )
+    .await;
+    let mut patch = serde_json::Map::new();
+    patch.insert("files".into(), json!("a.rs"));
+    patch.insert("questions".into(), Value::Null);
+    let record = Client::new(base)
+        .draft_details_report(1, Some("tok"), ("d1", "lease-1"), 7, &patch)
+        .await
+        .unwrap();
+    assert_eq!(record.version, 8);
+    let sent = seen.lock().unwrap();
+    assert_eq!(sent[0]["op"], "draft_details_report");
+    assert_eq!(
+        sent[0]["args"],
+        json!({ "id": "d1", "token": "lease-1", "baseVersion": 7, "patch": { "files": "a.rs", "questions": null } })
+    );
+}
+
+#[tokio::test]
+async fn draft_details_report_with_no_answer_takes_the_patch_as_the_next_version() {
+    let (base, _) = store(200, json!({ "value": null })).await;
+    let mut patch = serde_json::Map::new();
+    patch.insert("request".into(), json!("Snooze"));
+    let record = Client::new(base)
+        .draft_details_report(1, Some("tok"), ("d1", "lease-1"), 7, &patch)
+        .await
+        .unwrap();
+    assert_eq!(record.version, 8);
+    assert_eq!(record.details, patch);
+}
+
+#[tokio::test]
+async fn draft_details_report_surfaces_a_conflict_code() {
+    let (base, _) = store(409, json!({ "error": "conflict", "message": "changed" })).await;
+    let err = Client::new(base)
+        .draft_details_report(1, Some("tok"), ("d1", "lease-1"), 7, &serde_json::Map::new())
+        .await
+        .unwrap_err();
+    assert_eq!(err.code(), Some("conflict"));
+}
+
+#[tokio::test]
+async fn tryout_taken_sends_the_key_and_machine_and_reads_a_taken_problem() {
+    let (base, seen) = store(
+        200,
+        json!({ "value": { "taken": true, "itemId": "i9", "title": "Chart blank", "steps": ["Open it", "Look"],
+                           "prUrl": "https://example.test/pr/1", "by": "Sam" } }),
+    )
+    .await;
+    let taken = Client::new(base)
+        .tryout_taken(1, Some("tok"), "k1", "box-1")
+        .await
+        .unwrap();
+    assert!(taken.taken);
+    assert_eq!(taken.item_id.as_deref(), Some("i9"));
+    assert_eq!(taken.steps, vec!["Open it".to_string(), "Look".to_string()]);
+    assert_eq!(taken.pr_url.as_deref(), Some("https://example.test/pr/1"));
+    assert_eq!(taken.by.as_deref(), Some("Sam"));
+    assert_eq!(taken.what, None);
+    assert_eq!(taken.merged_at, None);
+    let sent = seen.lock().unwrap();
+    assert_eq!(sent[0]["op"], "tryout_taken");
+    assert_eq!(sent[0]["args"], json!({ "key": "k1", "machine": "box-1" }));
+}
+
+#[tokio::test]
+async fn tryout_taken_false_leaves_every_other_field_empty() {
+    let (base, _) = store(200, json!({ "value": { "taken": false } })).await;
+    let taken = Client::new(base).tryout_taken(1, None, "k1", "box-1").await.unwrap();
+    assert!(!taken.taken);
+    assert!(taken.item_id.is_none() && taken.title.is_none() && taken.steps.is_empty());
+}
