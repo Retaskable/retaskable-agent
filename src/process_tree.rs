@@ -459,18 +459,7 @@ mod tests {
 
     use super::*;
 
-    /// Waits for `path` to exist and be non-empty, so a test only starts timing a kill once the
-    /// grandchild it's watching has actually ticked at least once.
-    fn wait_for_first_tick(path: &std::path::Path) {
-        let deadline = Instant::now() + Duration::from_secs(10);
-        loop {
-            if std::fs::metadata(path).map(|m| m.len() > 0).unwrap_or(false) {
-                return;
-            }
-            assert!(Instant::now() < deadline, "the grandchild never ticked");
-            std::thread::sleep(Duration::from_millis(50));
-        }
-    }
+    use crate::test_support::wait_for_first_tick;
 
     #[tokio::test]
     async fn kill_and_wait_takes_the_whole_tree_including_a_grandchild_within_the_limit() {
