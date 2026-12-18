@@ -18,7 +18,7 @@ Kind: new
 - `GET` answers the prefs and `can`. Exactly, for the defaults:
 
 ```json
-{"mode":"windowed","size":"1200x800","zoom":1.0,"onTop":false,"rememberPlace":true,"launchAtLogin":false,"backgroundSaver":true,"closeKeepsRunning":true,"companion":{"on":false,"height":150,"text":1.0,"edge":"bottom","width":"full","startWithApp":false,"hideWhenIdle":false,"only":false},"can":{"onTop":true,"launchAtLogin":true,"borderless":true,"fullscreen":true,"companion":true}}
+{"mode":"windowed","size":"1200x800","zoom":1.0,"onTop":false,"rememberPlace":true,"launchAtLogin":false,"backgroundSaver":true,"closeKeepsRunning":true,"companion":{"on":false,"height":200,"text":1.0,"edge":"bottom","width":"full","startWithApp":false,"hideWhenIdle":false,"only":false},"can":{"onTop":true,"launchAtLogin":true,"borderless":true,"fullscreen":true,"companion":true}}
 ```
 
 `place` appears once the window has been placed. `launchAtLogin` reports what the computer says (the login item exists), not only what was last asked.
