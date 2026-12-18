@@ -526,3 +526,5 @@ fn each_project_type_has_its_config_name() {
     .to_vec();
     assert_eq!(names, ["game", "web", "server", "cli", "other"]);
 }
+
+mod promote;

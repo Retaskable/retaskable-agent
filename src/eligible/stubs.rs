@@ -3,6 +3,7 @@
 //! cloned later. They are computer-only state, kept in `stubs.json` beside `paused.json` (never in config.json, which is
 //! the projects that have a checkout), and the connector follows them: it opens a socket for each stub that appears and
 //! closes the one of a stub that goes.
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
@@ -58,6 +59,8 @@ pub struct Cant {
 struct Inner {
     list: watch::Sender<Vec<Stub>>,
     cant: Mutex<Vec<Cant>>,
+    /// Why a stub's clone failed ("Can't clone: ..."), by stub id, until it is tried again or the stub goes.
+    clone_failed: Mutex<HashMap<String, String>>,
     /// Why the last look at the site's list failed, until one works.
     note: Mutex<Option<String>>,
     again: Notify,
@@ -97,6 +100,32 @@ impl Stubs {
         self.0.list.borrow().iter().find(|s| s.id == id).cloned()
     }
 
+    /// A stub's clone failed: the page shows `Can't clone: <why>` on its row until it is tried again.
+    pub fn set_clone_failed(&self, id: &str, why: Option<String>) {
+        let mut failed = self.0.clone_failed.lock().unwrap();
+        match why {
+            Some(why) => failed.insert(id.to_string(), format!("Can't clone: {why}")),
+            None => failed.remove(id),
+        };
+    }
+
+    pub fn clone_failure(&self, id: &str) -> Option<String> {
+        self.0.clone_failed.lock().unwrap().get(id).cloned()
+    }
+
+    /// The stub is a project now: it goes, and its socket with it.
+    pub fn remove(&self, id: &str) {
+        self.set_clone_failed(id, None);
+        let changed = self.0.list.send_if_modified(|now| {
+            let before = now.len();
+            now.retain(|s| s.id != id);
+            now.len() != before
+        });
+        if changed {
+            self.save();
+        }
+    }
+
     pub fn subscribe(&self) -> watch::Receiver<Vec<Stub>> {
         self.0.list.subscribe()
     }
@@ -117,6 +146,11 @@ impl Stubs {
     /// in the stubs.
     pub fn replace(&self, stubs: Vec<Stub>, cant: Vec<Cant>) {
         *self.0.cant.lock().unwrap() = cant;
+        self.0
+            .clone_failed
+            .lock()
+            .unwrap()
+            .retain(|id, _| stubs.iter().any(|s| &s.id == id));
         let changed = self.0.list.send_if_modified(|now| {
             if *now == stubs {
                 return false;

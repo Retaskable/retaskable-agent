@@ -60,7 +60,9 @@ async fn a_stub_that_leaves_the_list_has_its_socket_closed_and_the_connection_co
     .await;
     assert!(ended.is_ok(), "the stub's socket stays open");
     assert!(
-        tokio::time::timeout(Duration::from_millis(500), rx.recv()).await.is_err(),
+        tokio::time::timeout(Duration::from_millis(500), rx.recv())
+            .await
+            .is_err(),
         "it must not reconnect"
     );
     assert!(view.stubs.get("later").is_none());

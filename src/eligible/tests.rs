@@ -52,7 +52,10 @@ fn a_reachable_github_project_becomes_a_stub_with_the_id_its_folder_will_have() 
     let (stubs, cant) = check(&listed, &[], &[], &run);
     assert!(cant.is_empty());
     assert_eq!(
-        stubs.iter().map(|s| (s.id.as_str(), s.repo.as_str())).collect::<Vec<_>>(),
+        stubs
+            .iter()
+            .map(|s| (s.id.as_str(), s.repo.as_str()))
+            .collect::<Vec<_>>(),
         [("retaskable-com", "acme/Retaskable.com"), ("game", "acme/game")]
     );
     assert_eq!(stubs[0].organisation_slug.as_deref(), Some("acme"));
@@ -143,7 +146,10 @@ async fn a_look_keeps_the_stubs_and_a_later_list_without_one_drops_it() {
     let one = Listed::Projects(vec![project("acme/b", None)]);
     let source: Source = Arc::new(move || Some(Arc::new(Fixed(one.clone())) as Arc<dyn ProjectSource>));
     assert!(run_once(&view, &source, &run).await);
-    assert_eq!(view.stubs.list().iter().map(|s| s.repo.as_str()).collect::<Vec<_>>(), ["acme/b"]);
+    assert_eq!(
+        view.stubs.list().iter().map(|s| s.repo.as_str()).collect::<Vec<_>>(),
+        ["acme/b"]
+    );
 
     // A list that can't be read changes nothing and says why.
     let down = Listed::Failed("down".into());

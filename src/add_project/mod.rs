@@ -27,6 +27,7 @@ use crate::repo_picker::RepoPicker;
 use crate::store_organisation::Pick;
 
 mod files;
+pub mod promote;
 #[cfg(test)]
 pub(crate) mod tests;
 
