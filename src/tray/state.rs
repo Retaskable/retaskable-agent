@@ -74,6 +74,8 @@ pub struct TrayInput {
     pub is_release: bool,
     /// The install has a window to open (`retaskable-window` beside the executable): Open Retaskable opens it.
     pub has_window: bool,
+    /// Whether the Companion strip is shown now; `None` when there is no window to show one (desktop-window.md).
+    pub companion: Option<bool>,
     pub machine: String,
     /// A sign-in from Getting started is running, by the tool's name ("GitHub", "Claude"): the status line says so.
     pub signing_in: Option<String>,

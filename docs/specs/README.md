@@ -35,6 +35,7 @@ Only the specs whose subject is the computer itself:
 - [plans-say-why.md](plans-say-why.md): failed, dropped and already-under-way plans.
 - [plan-impact-facts.md](plan-impact-facts.md): the plan says which built items, requirement and locked-in decision it touches.
 - [one-install.md](one-install.md): the agent and the app are one install with one account, in the menu bar or tray.
+- [window-prefs.md](window-prefs.md): the desktop window's preferences file, `/this-computer/window/*` routes, applying them, and the Companion strip.
 - [questions-and-triage.md](questions-and-triage.md): options for a question, triage tasks, the classifier, bugs typed as ideas.
 - [app-map.md](app-map.md): the Map's builder (`retaskable map`), the model's words for parts, and sending the snapshot after each merge.
 - [idea-sort.md](idea-sort.md): sorting what the plus box sent (idea, bug or unsure, visible, split).

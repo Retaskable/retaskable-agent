@@ -315,3 +315,22 @@ fn signed_out_with_a_window_the_menu_offers_sign_in() {
     i.has_window = false;
     assert!(get(&tray_menu(&i), "sign_in").hidden);
 }
+
+#[test]
+fn the_companion_item_toggles_and_is_there_only_with_a_window() {
+    let mut i = input(vec![cloud("Production", LinkState::Connected)]);
+    assert!(get(&tray_menu(&i), "companion").hidden, "no window, no Companion");
+    assert_eq!(get(&tray_menu(&i), "companion").action, None);
+    i.has_window = true;
+    i.companion = Some(false);
+    let m = tray_menu(&i);
+    let item = get(&m, "companion");
+    assert!(!item.hidden && item.enabled);
+    assert_eq!(item.text, "Show Companion");
+    assert_eq!(item.action, Some(Action::Companion(true)));
+    i.companion = Some(true);
+    let m = tray_menu(&i);
+    let item = get(&m, "companion");
+    assert_eq!(item.text, "Hide Companion");
+    assert_eq!(item.action, Some(Action::Companion(false)));
+}

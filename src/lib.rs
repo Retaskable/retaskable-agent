@@ -171,4 +171,7 @@ pub mod usage_check;
 pub mod view;
 pub mod window_app;
 pub mod window_bridge;
+pub mod window_login;
+pub mod window_prefs;
+pub mod window_routes;
 pub mod work_signal;

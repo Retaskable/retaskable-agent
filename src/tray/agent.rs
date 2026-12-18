@@ -158,6 +158,20 @@ pub trait AppWindow: Send + Sync {
     fn open(&self, agent_link: &str) -> Result<()>;
     /// The agent's settings page, at `url` (a one-time link), in a window of its own.
     fn settings(&self, url: &str) -> Result<()>;
+    /// Whether the Companion strip is shown now (window-prefs.md section 5).
+    fn companion_shown(&self) -> bool {
+        false
+    }
+    /// Shows or hides the Companion; with no window open, `show` opens one (signed in with `agent_link`) with it shown.
+    fn companion(&self, _show: bool, _agent_link: &str) -> Result<()> {
+        Ok(())
+    }
+    /// The agent is quitting: end the window and the Companion with it.
+    fn close(&self) {}
+    /// Whether the window asked the agent to quit (closing it with "keep running" off); taken once.
+    fn quit_requested(&self) -> bool {
+        false
+    }
 }
 
 /// `retaskable-window` as a second process: started on a click, never twice at once, and never ended by the agent.
@@ -216,7 +230,66 @@ impl WindowProcess {
     }
 }
 
+impl WindowProcess {
+    fn running(&self) -> bool {
+        self.app
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .as_mut()
+            .is_some_and(|c| matches!(c.try_wait(), Ok(None)))
+    }
+
+    /// Tells the open window something, as a line in `window-command` (it reads the file four times a second).
+    fn command(&self, line: &str) -> Result<()> {
+        use std::io::Write;
+        let file = self.focus_dir.join(crate::window_bridge::COMMAND_FILE);
+        let mut out = std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(&file)
+            .with_context(|| format!("asking the window ({})", file.display()))?;
+        writeln!(out, "{line}")?;
+        Ok(())
+    }
+}
+
 impl AppWindow for WindowProcess {
+    fn companion_shown(&self) -> bool {
+        self.running() && crate::window_prefs::load_quiet(&self.focus_dir).companion.on
+    }
+
+    fn companion(&self, show: bool, agent_link: &str) -> Result<()> {
+        if self.running() {
+            return self.command(if show { "companion-show" } else { "companion-hide" });
+        }
+        if !show {
+            return Ok(());
+        }
+        crate::window_bridge::leave_link(&self.focus_dir.join(crate::window_bridge::LINK_FILE), agent_link)
+            .with_context(|| "leaving the window its way in to this computer's settings")?;
+        self.start(&self.app, "focus-window", "", |c| {
+            c.env("RETASKABLE_CLOUD_ORIGIN", &self.cloud_origin)
+                .env("RETASKABLE_LINK_FILE", &self.link_file)
+                .env("RETASKABLE_MACHINE", &self.machine)
+                .env(
+                    "RETASKABLE_AGENT_LINK_FILE",
+                    self.focus_dir.join(crate::window_bridge::LINK_FILE),
+                )
+                .env("RETASKABLE_COMPANION", "show");
+        })
+    }
+
+    fn close(&self) {
+        if self.running() {
+            let _ = self.command("quit");
+        }
+    }
+
+    fn quit_requested(&self) -> bool {
+        let file = self.focus_dir.join(crate::window_bridge::QUIT_FILE);
+        file.exists() && std::fs::remove_file(&file).is_ok()
+    }
+
     fn open(&self, agent_link: &str) -> Result<()> {
         // Left in a file only this user reads, not in the environment or the arguments, which other programs can list; a window
         // that is already open reads it again when its sign-in to the agent runs out (window_bridge.rs).
@@ -373,6 +446,7 @@ impl TrayAgent {
             }),
             is_release: self.deps.is_release,
             has_window: self.deps.window.is_some(),
+            companion: self.deps.window.as_ref().map(|w| w.companion_shown()),
             machine: self.deps.view.machine.clone(),
             signing_in: self
                 .deps
@@ -487,6 +561,12 @@ impl TrayAgent {
         {
             tracing::warn!("tray: couldn't open the sign-in window: {e:#}");
         }
+        // Closing the window with "keep running" off asks the agent to quit too.
+        if self.deps.window.as_ref().is_some_and(|w| w.quit_requested()) {
+            self.view.close();
+            self.deps.quit.now();
+            return;
+        }
         if let Err(e) = self.view.draw(&frame) {
             tracing::warn!("tray: couldn't update the menu: {e:#}");
         }
@@ -570,6 +650,11 @@ impl TrayAgent {
                     w.open(&self.deps.settings.settings_link())?;
                 }
             }
+            Action::Companion(show) => {
+                if let Some(w) = &self.deps.window {
+                    w.companion(*show, &self.deps.settings.settings_link())?;
+                }
+            }
             Action::Pause | Action::PauseHour | Action::Resume => {
                 let reason = match action {
                     Action::Pause => Some(PAUSE_REASON.to_string()),
@@ -586,6 +671,9 @@ impl TrayAgent {
             },
             Action::QuitWhenIdle => self.quitting.store(true, Ordering::SeqCst),
             Action::QuitNow => {
+                if let Some(w) = &self.deps.window {
+                    w.close();
+                }
                 self.view.close();
                 self.deps.quit.now();
             }

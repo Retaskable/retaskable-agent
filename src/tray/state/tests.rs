@@ -20,6 +20,7 @@ pub(crate) fn input(clouds: Vec<CloudInput>) -> TrayInput {
         backlog: None,
         is_release: false,
         has_window: false,
+        companion: None,
         machine: "jcnash-pc4".into(),
         signing_in: None,
         attention: None,
