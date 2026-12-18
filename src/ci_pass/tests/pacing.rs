@@ -87,3 +87,35 @@ async fn a_429_ends_the_pass_with_its_retry_after_and_asks_no_more() {
         .expect("the store's error reaches the loop");
     assert_eq!(e.retry_after(), Some(std::time::Duration::from_secs(120)));
 }
+
+#[test]
+fn the_wait_for_a_quiet_head_grows_at_a_day_and_at_three_days() {
+    let first = 1_000_000;
+    let wait = |age: u64| quiet_for(first, first + age);
+    assert_eq!(wait(0), 10 * MIN);
+    assert_eq!(wait(24 * 60 * MIN - 1), 10 * MIN);
+    assert_eq!(wait(24 * 60 * MIN), 60 * MIN);
+    assert_eq!(wait(72 * 60 * MIN - 1), 60 * MIN);
+    assert_eq!(wait(72 * 60 * MIN), 6 * 60 * MIN);
+    // A clock that reads before the first sighting counts as brand new, not as a huge age.
+    assert_eq!(quiet_for(first, first - 5), 10 * MIN);
+}
+
+#[test]
+fn only_a_4xx_other_than_429_is_about_one_answer() {
+    let bad = |status: u16| {
+        anyhow::Error::new(BacklogError::BadAnswer {
+            status,
+            code: None,
+            message: "m".into(),
+        })
+    };
+    assert!(is_bad_answer(&bad(400)));
+    assert!(is_bad_answer(&bad(404)));
+    assert!(!is_bad_answer(&bad(429)));
+    assert!(!is_bad_answer(&bad(500)));
+    assert!(!is_bad_answer(&anyhow::Error::new(BacklogError::Unreachable(
+        "down".into()
+    ))));
+    assert!(!is_bad_answer(&anyhow::anyhow!("something else")));
+}

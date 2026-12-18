@@ -753,6 +753,23 @@ fn an_error_carries_the_stores_code_only_when_it_refused_with_one() {
 }
 
 #[test]
+fn only_a_refusal_with_a_code_below_500_and_not_401_is_final() {
+    let bad = |status: u16, code: Option<&str>| BacklogError::BadAnswer {
+        status,
+        code: code.map(str::to_string),
+        message: "m".into(),
+    };
+    assert!(bad(409, Some("stale_lease")).is_refusal());
+    assert!(bad(400, Some("bad_request")).is_refusal());
+    // An unlinked computer, a failing store, an unreadable answer and an unreachable store are all sent again.
+    assert!(!bad(401, Some("unauthorized")).is_refusal());
+    assert!(!bad(500, Some("boom")).is_refusal());
+    assert!(!bad(503, Some("boom")).is_refusal());
+    assert!(!bad(400, None).is_refusal());
+    assert!(!BacklogError::Unreachable("down".into()).is_refusal());
+}
+
+#[test]
 fn errors_read_as_what_went_wrong() {
     assert_eq!(
         BacklogError::Unreachable("timed out".into()).to_string(),
