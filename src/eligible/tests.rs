@@ -155,7 +155,7 @@ async fn a_look_keeps_the_stubs_and_a_later_list_without_one_drops_it() {
 
 #[tokio::test]
 async fn a_stubs_hello_has_its_repo_and_no_backlog_path() {
-    let mut v = crate::view::AgentView::blank();
+    let v = crate::view::AgentView::blank();
     v.stubs.replace(
         vec![Stub {
             id: "later".into(),

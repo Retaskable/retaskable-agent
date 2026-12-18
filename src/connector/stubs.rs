@@ -32,10 +32,8 @@ pub(super) async fn follow(cloud: Arc<Cloud>, mut first_opened: watch::Receiver<
             keep
         });
         for id in wanted {
-            if !live.contains_key(&id) {
-                let task = tasks.spawn(run(cloud.clone(), id.clone(), None));
-                live.insert(id, task);
-            }
+            live.entry(id.clone())
+                .or_insert_with(|| tasks.spawn(run(cloud.clone(), id, None)));
         }
         if stubs.changed().await.is_err() {
             return;
