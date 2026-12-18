@@ -453,6 +453,76 @@ async fn expert_only_is_greyed_out_and_refused_when_the_variable_sets_it() {
     );
 }
 
+#[tokio::test]
+async fn saving_no_experts_round_trips() {
+    let dir = tempfile::tempdir().unwrap();
+    let settings = ci_server(dir.path(), Env::empty());
+    assert_eq!(signed_in_settings(&settings).await["noExperts"], json!(false));
+    let app = app(settings.clone());
+    let (cookie, csrf) = sign_in(&app, &settings).await;
+    let bad = post_setting(&app, &cookie, &csrf, json!({ "noExperts": "yes" })).await;
+    assert_eq!(bad.status(), StatusCode::BAD_REQUEST);
+    let ok = post_setting(&app, &cookie, &csrf, json!({ "noExperts": true })).await;
+    assert_eq!(ok.status(), StatusCode::OK);
+    assert_eq!(config::load(dir.path()).unwrap().machine.no_experts, Some(true));
+    assert_eq!(signed_in_settings(&settings).await["noExperts"], json!(true));
+}
+
+#[tokio::test]
+async fn no_experts_is_refused_when_the_variable_sets_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let settings = ci_server(dir.path(), Env::from_pairs([("RETASKABLE_NO_EXPERTS", "1")]));
+    let body = signed_in_settings(&settings).await;
+    assert_eq!(
+        (
+            body["noExperts"].clone(),
+            body["envVars"]["RETASKABLE_NO_EXPERTS"].clone()
+        ),
+        (json!(true), json!(true))
+    );
+    let app = app(settings.clone());
+    let (cookie, csrf) = sign_in(&app, &settings).await;
+    let res = post_setting(&app, &cookie, &csrf, json!({ "noExperts": false })).await;
+    assert_eq!(res.status(), StatusCode::BAD_REQUEST);
+    assert!(
+        json_body(res).await["error"]
+            .as_str()
+            .unwrap()
+            .contains("RETASKABLE_NO_EXPERTS")
+    );
+}
+
+#[tokio::test]
+async fn a_save_that_would_turn_expert_only_and_no_experts_both_on_is_refused() {
+    let dir = tempfile::tempdir().unwrap();
+    let settings = ci_server(dir.path(), Env::empty());
+    let app = app(settings.clone());
+    let (cookie, csrf) = sign_in(&app, &settings).await;
+    let ok = post_setting(&app, &cookie, &csrf, json!({ "expertOnly": true })).await;
+    assert_eq!(ok.status(), StatusCode::OK);
+    let res = post_setting(&app, &cookie, &csrf, json!({ "noExperts": true })).await;
+    assert_eq!(res.status(), StatusCode::BAD_REQUEST);
+    assert!(
+        json_body(res).await["error"]
+            .as_str()
+            .unwrap()
+            .contains("Expert sessions only")
+    );
+    let both = post_setting(&app, &cookie, &csrf, json!({ "expertOnly": true, "noExperts": true })).await;
+    assert_eq!(both.status(), StatusCode::BAD_REQUEST);
+    // Turning one off in the same save is fine, and the other then refuses the first.
+    let swap = post_setting(&app, &cookie, &csrf, json!({ "expertOnly": false, "noExperts": true })).await;
+    assert_eq!(swap.status(), StatusCode::OK);
+    let res = post_setting(&app, &cookie, &csrf, json!({ "expertOnly": true })).await;
+    assert_eq!(res.status(), StatusCode::BAD_REQUEST);
+    assert!(
+        json_body(res).await["error"]
+            .as_str()
+            .unwrap()
+            .contains("No expert sessions")
+    );
+}
+
 fn write_project_config(dir: &std::path::Path) {
     std::fs::write(
         dir.join("config.json"),

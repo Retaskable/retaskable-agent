@@ -152,6 +152,26 @@ impl Saver<'_> {
         Ok(())
     }
 
+    /// agent-settings.md section 3.1: "No expert sessions: on or off." Refused while `RETASKABLE_NO_EXPERTS` sets it, and
+    /// when it and "Expert sessions only" would both end up on.
+    pub(crate) fn validate_no_experts(&self, on: bool, expert_only_to: Option<bool>) -> Result<(), SaveError> {
+        self.env_gate("RETASKABLE_NO_EXPERTS")?;
+        let cfg = config::load(self.dir)?;
+        if on && expert_only_to.unwrap_or_else(|| config::expert_only(&cfg, self.env)) {
+            return Err(SaveError::Invalid(
+                "Expert sessions only is on: turn it off to take no expert sessions.".to_string(),
+            ));
+        }
+        Ok(())
+    }
+
+    pub(crate) fn save_no_experts(&self, on: bool) -> Result<(), SaveError> {
+        config::save_machine_settings(self.dir, |obj| {
+            obj.insert("noExperts".to_string(), json!(on));
+        })?;
+        Ok(())
+    }
+
     /// agent-settings.md section 3.1: "Local model: on or off; its model's name ...; its
     /// address, http or https, with no user or password in it."
     pub(crate) fn validate_local(&self, update: &LocalUpdate) -> Result<(), SaveError> {
@@ -361,6 +381,17 @@ impl Saver<'_> {
         if update.expert_only.is_some() {
             self.validate_expert_only()?;
         }
+        if let Some(on) = update.no_experts {
+            self.validate_no_experts(on, update.expert_only)?;
+        }
+        if let (Some(true), None) = (update.expert_only, update.no_experts) {
+            let cfg = config::load(self.dir)?;
+            if config::no_experts_set(&cfg, self.env) {
+                return Err(SaveError::Invalid(
+                    "No expert sessions is on: turn it off to take only expert sessions.".to_string(),
+                ));
+            }
+        }
         if let Some(local) = &update.local {
             self.validate_local(local)?;
         }
@@ -397,6 +428,9 @@ impl Saver<'_> {
         }
         if let Some(on) = update.expert_only {
             self.save_expert_only(on)?;
+        }
+        if let Some(on) = update.no_experts {
+            self.save_no_experts(on)?;
         }
         if let Some(local) = &update.local {
             self.save_local(local)?;
@@ -521,6 +555,7 @@ pub(crate) struct SettingsUpdate {
     pub(super) poll_interval_sec: Option<u32>,
     pub(super) ci_slots: Option<u32>,
     pub(super) expert_only: Option<bool>,
+    pub(super) no_experts: Option<bool>,
     pub(super) local: Option<LocalUpdate>,
     pub(super) engine: Option<String>,
     pub(super) models: Option<TierModelsUpdate>,

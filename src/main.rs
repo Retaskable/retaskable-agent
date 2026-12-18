@@ -377,7 +377,10 @@ async fn serve(args: ServeArgs<'_>, env: &Env) -> Result<()> {
         tracing::info!("{note}");
     }
     let lane_count = config::lanes(cfg, env);
-    let expert_only = retaskable_agent::expert_only::LiveExpertOnly::from(config::expert_only(cfg, env));
+    let expert_only = retaskable_agent::expert_only::LiveExpertOnly::from_config(cfg, env);
+    if config::no_experts_set(cfg, env) && config::expert_only(cfg, env) {
+        eprintln!("expertOnly and noExperts are both on: expert sessions only wins, and noExperts is ignored.");
+    }
     let checks = runtime::setup_check_runner(env.clone());
     let view = Arc::new(agent_view(
         cfg,
