@@ -60,7 +60,7 @@ fn git(dir: &Path, args: &[&str]) -> Option<String> {
 
 /// Builds the snapshot of `commit` in a throwaway worktree of the repo, which is gone again when this returns.
 fn build_at(repo: &Path, commit: &str) -> Result<map::builder::Built, String> {
-    let short: String = commit.chars().take(12).collect();
+    let short = crate::text::truncate(commit, 12);
     static N: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
     let n = N.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     let tmp = std::env::temp_dir().join(format!("retaskable-map-{}-{n}-{short}", std::process::id()));
