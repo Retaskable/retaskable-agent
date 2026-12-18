@@ -225,6 +225,12 @@
               <p class="hint" id="ciHint" hidden></p>
               <button type="button" class="btn save" id="saveCi">Save</button>
             </div>
+            <div class="field group" id="expertOnlyGroup">
+              <div class="check"><input id="expertOnly" type="checkbox" /><label for="expertOnly">Expert sessions only</label></div>
+              <p class="hint">This computer runs only your expert sessions: no backlog work, CI or Chat Agent.</p>
+              <p class="hint" id="expertOnlyHint" hidden></p>
+              <button type="button" class="btn save" id="saveExpertOnly">Save</button>
+            </div>
             <div class="field group" id="tagsGroup">
               <label for="tags">Tags</label>
               <textarea id="tags" rows="3" placeholder="one tag per line"></textarea>
@@ -402,6 +408,7 @@
     { groupId: "portGroup", hintId: "portHint", vars: ["RETASKABLE_PORT"] },
     { groupId: "pollGroup", hintId: "pollHint", vars: ["RETASKABLE_POLL_SEC"] },
     { groupId: "ciGroup", hintId: "ciHint", vars: ["RETASKABLE_CI_SLOTS"] },
+    { groupId: "expertOnlyGroup", hintId: "expertOnlyHint", vars: ["RETASKABLE_EXPERT_ONLY"] },
     { groupId: "localGroup", hintId: "localHint", vars: ["RETASKABLE_LOCAL_MODEL", "RETASKABLE_LOCAL_URL"] },
     { groupId: "engineGroup", hintId: "engineHint", vars: ["RETASKABLE_ENGINE", "RETASKABLE_ENGINES", "RETASKABLE_CURSOR_MODELS"] },
     { groupId: "networkGroup", hintId: "networkHint", vars: ["RETASKABLE_NETWORK_PASSWORD"] },
@@ -454,6 +461,7 @@
     $("pollIntervalSec").value = s.pollIntervalSec;
     $("ciGroup").hidden = s.ciSlots === undefined;
     if (s.ciSlots !== undefined) $("ciSlots").value = s.ciSlots;
+    $("expertOnly").checked = !!s.expertOnly;
     $("lanesNote").textContent = s.lanes + (s.lanes === 1 ? " lane" : " lanes") + " (set on retaskable.com or in config.json).";
     $("localEnabled").checked = s.local.enabled;
     $("localModel").value = s.local.model;
@@ -915,6 +923,9 @@
   });
   $("saveCi").addEventListener("click", function () {
     save({ ciSlots: Number($("ciSlots").value) });
+  });
+  $("saveExpertOnly").addEventListener("click", function () {
+    save({ expertOnly: $("expertOnly").checked });
   });
   $("savePoll").addEventListener("click", function () {
     save({ pollIntervalSec: Number($("pollIntervalSec").value) });

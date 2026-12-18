@@ -24,6 +24,7 @@ pub(super) fn restarted(old: Rig, base: &str) -> Rig {
         machine: "my-pc".into(),
         environment: "retaskable.com".into(),
         tags: Default::default(),
+        expert_only: Default::default(),
         env: Env::empty(),
         engine_choice: EngineChoiceConfig::default(),
         cursor_models: Default::default(),

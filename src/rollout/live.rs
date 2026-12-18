@@ -22,6 +22,25 @@ pub struct SpawnArgs<'a> {
     pub machine: String,
     /// Each project's flag for whether this computer is its runner, for the CI watcher.
     pub runners: &'a Runners,
+    /// An expert-only computer (agent-settings.md section 3.1) never takes the runner role: it does not poll.
+    pub expert_only: &'a crate::expert_only::LiveExpertOnly,
+}
+
+/// Why this computer does not poll for `id` this round, or `Ok` when it may: expert-only, paused here or in the store,
+/// or its commands not approved as a rollout (`uses_store`).
+pub(super) fn gate<T>(
+    expert_only: bool,
+    paused: bool,
+    store_paused: &StorePause,
+    uses: Result<T, &'static str>,
+) -> Result<(), &'static str> {
+    match uses {
+        _ if expert_only => Err("expert sessions only"),
+        _ if paused => Err("paused"),
+        _ if matches!(store_paused, StorePause::Paused(_)) => Err("paused in the store"),
+        Ok(_) => Ok(()),
+        Err(why) => Err(why),
+    }
 }
 
 /// One task per project that rolls out through the store. A computer that may not release the project (it is
@@ -39,6 +58,7 @@ pub fn spawn_all(args: SpawnArgs) {
             args.item_commands.clone(),
         );
         let file_project = project.clone();
+        let expert_only = args.expert_only.clone();
         let runner = args.runners.flag(&id);
         let wake = args.runners.wake(&id);
         let live = Live {
@@ -59,12 +79,12 @@ pub fn spawn_all(args: SpawnArgs) {
                 let mut allowed = commands.allowed_config(&id, &file_project);
                 // Production only: no staging, and production is the default branch (TS `effectiveDeploy`).
                 allowed.deploy = allowed.deploy.effective(&allowed.base_branch);
-                let gate = match uses_store(&allowed) {
-                    _ if paused.reason(&id).is_some() => Err("paused"),
-                    _ if matches!(store_paused.get(&id), StorePause::Paused(_)) => Err("paused in the store"),
-                    Ok(_) => Ok(()),
-                    Err(why) => Err(why),
-                };
+                let gate = gate(
+                    expert_only.get(),
+                    paused.reason(&id).is_some(),
+                    &store_paused.get(&id),
+                    uses_store(&allowed),
+                );
                 match gate {
                     Ok(()) => {
                         if rollout.is_none() {
@@ -96,5 +116,33 @@ pub fn spawn_all(args: SpawnArgs) {
                 }
             }
         });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_expert_only_computer_never_polls_and_the_other_holds_keep_their_words() {
+        let ok = || Ok::<_, &'static str>(("main".to_string(), None::<String>));
+        assert_eq!(gate(false, false, &StorePause::NotPaused, ok()), Ok(()));
+        assert_eq!(
+            gate(true, false, &StorePause::NotPaused, ok()),
+            Err("expert sessions only")
+        );
+        assert_eq!(
+            gate(true, true, &StorePause::NotPaused, ok()),
+            Err("expert sessions only")
+        );
+        assert_eq!(gate(false, true, &StorePause::NotPaused, ok()), Err("paused"));
+        assert_eq!(
+            gate(false, false, &StorePause::Paused("x".into()), ok()),
+            Err("paused in the store")
+        );
+        assert_eq!(
+            gate(false, false, &StorePause::NotPaused, Err::<(), _>("no rollout")),
+            Err("no rollout")
+        );
     }
 }

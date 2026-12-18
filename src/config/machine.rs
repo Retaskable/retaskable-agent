@@ -69,6 +69,10 @@ pub struct MachineConfig {
     /// to the owner's role and `gh` login (`release_gate`). Dropped when it isn't a boolean.
     #[serde(default, deserialize_with = "deserialize_lenient")]
     pub releases: Option<bool>,
+    /// `expertOnly` (agent-settings.md section 3.1): this computer runs only the person's expert sessions. Dropped
+    /// when it isn't a boolean.
+    #[serde(default, deserialize_with = "deserialize_lenient")]
+    pub expert_only: Option<bool>,
     /// The cloud this agent links to (`link::cloud_url`): `cloud.url`, retaskable.com when missing.
     #[serde(default)]
     pub cloud: CloudConfig,
@@ -95,6 +99,7 @@ impl Default for MachineConfig {
             port: None,
             budget: MachineBudget::default(),
             releases: None,
+            expert_only: None,
             cloud: CloudConfig::default(),
         }
     }
@@ -488,6 +493,9 @@ pub(crate) fn ci_slots_in_range(n: u32) -> bool {
 /// "CI slots": `RETASKABLE_CI_SLOTS`, a whole number from 0 to 8 (0 turns agent CI off). A file value out of range
 /// is the default, 1.
 pub fn ci_slots(cfg: &ConfigFile, env: &Env) -> u32 {
+    if expert_only(cfg, env) {
+        return 0;
+    }
     env.get("RETASKABLE_CI_SLOTS")
         .and_then(|v| v.parse().ok())
         .filter(|&n| ci_slots_in_range(n))
@@ -496,6 +504,17 @@ pub fn ci_slots(cfg: &ConfigFile, env: &Env) -> u32 {
         } else {
             default_ci_slots()
         })
+}
+
+/// "Expert sessions only": `RETASKABLE_EXPERT_ONLY` (on, true, 1, yes, or off, false, 0, no, in any case) over the file's
+/// `expertOnly`; anything else reads the file, and off is the default.
+pub fn expert_only(cfg: &ConfigFile, env: &Env) -> bool {
+    let word = env.get("RETASKABLE_EXPERT_ONLY");
+    match word.as_deref().map(str::trim) {
+        Some(w) if ["on", "true", "1", "yes"].iter().any(|k| w.eq_ignore_ascii_case(k)) => true,
+        Some(w) if ["off", "false", "0", "no"].iter().any(|k| w.eq_ignore_ascii_case(k)) => false,
+        _ => cfg.machine.expert_only.unwrap_or(false),
+    }
 }
 
 /// "Local model": `RETASKABLE_LOCAL_MODEL` turns it on with that model's name, or off with

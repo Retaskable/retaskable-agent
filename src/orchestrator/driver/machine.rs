@@ -45,6 +45,8 @@ pub struct Links {
     pub environment: String,
     /// This computer's tags, as `health` and a claim by name are told them (agent-settings.md section 3.1).
     pub tags: crate::tags::LiveTags,
+    /// Whether this computer takes only expert sessions (agent-settings.md section 3.1): every project then holds its other work.
+    pub expert_only: crate::expert_only::LiveExpertOnly,
     /// Read for `RETASKABLE_CLAUDE`/`PATH` when a playtest grouping round resolves its Claude binary.
     pub env: Env,
     /// Which engine a playtest grouping round's `Role::Planner` session runs on.
@@ -258,11 +260,13 @@ impl Machine {
     }
 
     /// Whether each project holds new work: this computer's pause is on, or the
-    /// store's is on or unknown (fails closed; work already running carries on).
-    fn paused(&self) -> impl std::future::Future<Output = Vec<bool>> + Send + 'static {
+    /// store's is on or unknown (fails closed; work already running carries on), or this computer takes only expert
+    /// sessions (which a pause never held back, `experts.rs`).
+    pub(super) fn paused(&self) -> impl std::future::Future<Output = Vec<bool>> + Send + 'static {
+        let expert_only = self.links.expert_only.get();
         let projects: Vec<_> = (self.projects.iter())
             .map(|lp| {
-                let own = self.links.paused.reason(&lp.id).is_some();
+                let own = expert_only || self.links.paused.reason(&lp.id).is_some();
                 (own, self.links.store_paused.get(&lp.id))
             })
             .collect();
@@ -397,8 +401,11 @@ impl Machine {
             .collect();
         let mut slots = self.room_total(self.concurrency).saturating_sub(self.sessions());
         self.ask_passes(&on, &paused, stopping, &mut slots).await;
-        self.merge_passes(&on, stopping).await;
-        self.main_pr_passes(&on, stopping).await;
+        // A computer that takes only expert sessions merges and opens no pull requests either.
+        if !self.links.expert_only.get() {
+            self.merge_passes(&on, stopping).await;
+            self.main_pr_passes(&on, stopping).await;
+        }
         self.expert_passes(&on, stopping, &mut slots).await;
         let watching: Vec<bool> = (self.projects.iter().zip(&on))
             .map(|(lp, &on)| on && (self.claims(lp) || lp.backlog_items.is_some()))

@@ -339,6 +339,30 @@ async fn the_ci_runner_is_wanted_with_the_repos_whose_base_has_agent_ci_the_slot
 }
 
 #[tokio::test]
+async fn an_expert_only_computer_wants_neither_the_ci_runner_nor_the_chat_agent() {
+    let f = Fixture::new();
+    let a = checkout(f.root.path(), "a", "main", true);
+    config(&f.data(), Some(2), &[(&a, "o/r", "main")]);
+    let chat = |env: Env| super::plan::chat_plan(env, f.data())();
+    assert!(chat(Env::empty()).await.is_some());
+    assert!(planned(&f, Env::empty(), docker(DockerState::Ok)).await.is_some());
+    // The variable turns it on over the file, and off again.
+    let on = Env::from_pairs([("RETASKABLE_EXPERT_ONLY", "1")]);
+    assert_eq!(chat(on.clone()).await, None);
+    assert_eq!(planned(&f, on, docker(DockerState::Ok)).await, None);
+    // The file's own value does too.
+    let mut cfg: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(f.data().join("config.json")).unwrap()).unwrap();
+    cfg["expertOnly"] = true.into();
+    std::fs::write(f.data().join("config.json"), cfg.to_string()).unwrap();
+    assert_eq!(chat(Env::empty()).await, None);
+    assert_eq!(planned(&f, Env::empty(), docker(DockerState::Ok)).await, None);
+    let off = Env::from_pairs([("RETASKABLE_EXPERT_ONLY", "off")]);
+    assert!(chat(off.clone()).await.is_some());
+    assert!(planned(&f, off, docker(DockerState::Ok)).await.is_some());
+}
+
+#[tokio::test]
 async fn the_ci_runner_is_not_wanted_without_docker_with_no_slots_or_with_no_agent_ci() {
     let f = Fixture::new();
     let a = checkout(f.root.path(), "a", "main", true);

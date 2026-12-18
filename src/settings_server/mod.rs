@@ -261,6 +261,7 @@ impl SettingsServer {
                 .map(|_| "RETASKABLE_RELEASES"),
         });
         settings["ciSlots"] = json!(config::ci_slots(&cfg, env));
+        settings["expertOnly"] = json!(config::expert_only(&cfg, env));
         settings["cursorAllow"] = Self::cursor_allow_json(&cfg, env);
         Ok(settings)
     }

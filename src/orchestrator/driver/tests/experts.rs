@@ -366,6 +366,7 @@ mod fake_store;
 use fake_store::{St, store};
 mod at_once;
 mod carry;
+mod expert_only;
 mod helpers;
 mod history;
 mod limit;

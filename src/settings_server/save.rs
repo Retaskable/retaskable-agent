@@ -139,6 +139,19 @@ impl Saver<'_> {
         Ok(())
     }
 
+    /// agent-settings.md section 3.1: "Expert sessions only: on or off." Refused while `RETASKABLE_EXPERT_ONLY` sets it.
+    pub(crate) fn validate_expert_only(&self) -> Result<(), SaveError> {
+        self.env_gate("RETASKABLE_EXPERT_ONLY")
+    }
+
+    pub(crate) fn save_expert_only(&self, on: bool) -> Result<(), SaveError> {
+        self.validate_expert_only()?;
+        config::save_machine_settings(self.dir, |obj| {
+            obj.insert("expertOnly".to_string(), json!(on));
+        })?;
+        Ok(())
+    }
+
     /// agent-settings.md section 3.1: "Local model: on or off; its model's name ...; its
     /// address, http or https, with no user or password in it."
     pub(crate) fn validate_local(&self, update: &LocalUpdate) -> Result<(), SaveError> {
@@ -345,6 +358,9 @@ impl Saver<'_> {
         if let Some(n) = update.ci_slots {
             self.validate_ci_slots(n)?;
         }
+        if update.expert_only.is_some() {
+            self.validate_expert_only()?;
+        }
         if let Some(local) = &update.local {
             self.validate_local(local)?;
         }
@@ -378,6 +394,9 @@ impl Saver<'_> {
         }
         if let Some(n) = update.ci_slots {
             self.save_ci_slots(n)?;
+        }
+        if let Some(on) = update.expert_only {
+            self.save_expert_only(on)?;
         }
         if let Some(local) = &update.local {
             self.save_local(local)?;
@@ -501,6 +520,7 @@ pub(crate) struct SettingsUpdate {
     pub(super) port: Option<u16>,
     pub(super) poll_interval_sec: Option<u32>,
     pub(super) ci_slots: Option<u32>,
+    pub(super) expert_only: Option<bool>,
     pub(super) local: Option<LocalUpdate>,
     pub(super) engine: Option<String>,
     pub(super) models: Option<TierModelsUpdate>,
