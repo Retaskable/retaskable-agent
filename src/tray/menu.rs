@@ -24,6 +24,8 @@ pub enum Action {
     OpenUrl(String),
     /// The install's own window (one-install.md section 4a).
     OpenWindow,
+    /// Show (`true`) or hide the Companion strip (window-prefs.md section 5).
+    Companion(bool),
     Pause,
     /// Pause, then resume by itself an hour on.
     PauseHour,
@@ -153,6 +155,15 @@ pub fn tray_menu(input: &TrayInput) -> Menu {
         open_app = open_app.does(open_app_action(c, input.has_project));
     }
     items.push(open_app);
+
+    // Show Companion / Hide Companion: the strip that stays on top of other windows (window-prefs.md section 5).
+    let shown = input.companion == Some(true);
+    let mut companion = Item::new("companion", if shown { "Hide Companion" } else { "Show Companion" })
+        .hidden_if(input.companion.is_none());
+    if input.companion.is_some() {
+        companion = companion.does(Action::Companion(!shown));
+    }
+    items.push(companion);
 
     // Both the plain entry and the many-entry list are there; one is hidden.
     let mut open = Item::new(

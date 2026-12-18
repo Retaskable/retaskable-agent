@@ -10,6 +10,10 @@ use std::time::Duration;
 
 /// Where the tray leaves the link, beside the window's other files.
 pub const LINK_FILE: &str = "agent-link";
+/// Where the tray leaves lines for the open window (`companion-show`, `companion-hide`, `quit`), beside the link.
+pub const COMMAND_FILE: &str = "window-command";
+/// Where the window leaves word that closing it asked the agent to quit; the tray takes it.
+pub const QUIT_FILE: &str = "quit-app";
 /// What the app asks to open the agent's own settings page in a window of its own: the window answers it, never the agent.
 pub const MORE_SETTINGS: &str = "/this-computer/more-settings";
 /// The path the app asks under.
