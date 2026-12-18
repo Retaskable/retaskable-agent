@@ -90,6 +90,10 @@ pub struct DrafterResult {
     /// idea-plan-done.md section 6). As the drafter wrote it; the store checks it against the project's phase.
     #[serde(default)]
     pub rollout: Option<Value>,
+    /// The plan's size budget as the drafter wrote it: `{ limits: {...}, run? }`. [`crate::budget::model::propose`]
+    /// decides what is kept.
+    #[serde(default)]
+    pub budget: Option<Value>,
     /// Only for a plan that revises an item: what is left of it once the change is in. As the drafter wrote it;
     /// [`super::revision::to_revision`] decides what's kept.
     #[serde(default)]
@@ -176,6 +180,22 @@ pub fn drafter_result_schema() -> Value {
                     "turnOffAt": { "type": "string" }, "rollback": { "type": "string" }
                 },
                 "required": ["userFacing"]
+            },
+            "budget": {
+                "type": "object",
+                "properties": {
+                    "limits": {
+                        "type": "object",
+                        "properties": {
+                            "lines": { "type": "number" }, "linesChanged": { "type": "number" }, "files": { "type": "number" },
+                            "deps": { "type": "number" }, "cpuPct": { "type": "number" }, "memMb": { "type": "number" },
+                            "gpuPct": { "type": "number" }, "vramMb": { "type": "number" }, "ms": { "type": "number" },
+                            "kb": { "type": "number" }
+                        }
+                    },
+                    "run": { "type": "string" }
+                },
+                "required": ["limits"]
             },
             "fixes": { "type": "array", "items": {
                 "type": "object",

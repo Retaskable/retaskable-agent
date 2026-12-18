@@ -47,6 +47,7 @@ This spec is split: each section below is its own file in [agent/](agent/). Read
 - [agent/06.7-chores-never-idle.md](agent/06.7-chores-never-idle.md): 6.7 Chores: never idle
 - [agent/06.9-triage-claude-looks-at-needs-you-first.md](agent/06.9-triage-claude-looks-at-needs-you-first.md): 6.9 Triage: Claude looks at "needs you" first
 - [agent/06.10-spec-layout.md](agent/06.10-spec-layout.md): 6.10 Spec layout
+- [agent/06.11-plan-budget.md](agent/06.11-plan-budget.md): 6.11 The plan budget
 
 ## 7. Orchestrator loop
 

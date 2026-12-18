@@ -533,6 +533,12 @@ async fn build(job: &Job, cwd: &Path, branch: &str) -> Result<(RunOutcome, Value
     let where_to_start = start_files::render(
         &start_files::build(crate::git_bin::program(), cwd, &base_ref, &piece_item(&job.piece)).await,
     );
+    // The plan's size budget, when the piece names its plan (`draftId`) and the plan has one (`budget::text`).
+    let where_to_start = crate::budget::kept::with_budget_text(
+        &crate::paths::project_dir(&job.data_dir, &job.project.id_or_derived()),
+        job.piece.other.get("draftId").and_then(Value::as_str),
+        where_to_start,
+    );
     let sync = sync_of(job).is_some();
     let chore = chore_of(&job.piece).filter(|c| c.has_prompt() && (sync || c.kind != ChoreKind::SyncMain));
     let start = match &chore {

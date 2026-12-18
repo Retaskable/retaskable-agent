@@ -649,6 +649,8 @@ impl ProjectLoop {
         }
         // The plans' own items, after the headers: the store adds the ones it lacks (`plan_items.rs`).
         self.send_plan_items(shared).await;
+        // The size results of the plans being built (`budget_results.rs`).
+        self.send_budget_results(shared).await;
         self.free_held(shared).await;
         self.free_own_held(shared).await;
         self.settle_landed(host, shared, wait).await;

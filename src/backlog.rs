@@ -296,6 +296,10 @@ pub struct Draft {
     /// The issue a plan request came from (`{ provider, key, url, author? }`), for an imported one.
     #[serde(default)]
     pub issue: Option<Value>,
+    /// The plan's size budget (`{ limits, run?, proposedBy, allowedAt? }`), when it has one: the store's copy, which a
+    /// person's "allow the bigger size" raises.
+    #[serde(default)]
+    pub budget: Option<Value>,
 }
 
 /// What `health`, a claim by name and `run_take` send about this agent (backlog/06.6-handing-out-work.md section 6.6.1): its

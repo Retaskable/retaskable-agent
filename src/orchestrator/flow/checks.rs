@@ -139,7 +139,7 @@ pub(super) async fn step(ctx: Ctx, request: StepRequest) -> StepDone {
     let mut notes = Vec::new();
     let ran = stage.run(&dir, &project.base_branch, &mut notes).await;
     let evidence = result.lock().unwrap().take();
-    let Some(evidence) = evidence.filter(|_| ran.is_ok()) else {
+    let Some(mut evidence) = evidence.filter(|_| ran.is_ok()) else {
         // The checks couldn't run (git, the lane): the item stays here and the loop asks again.
         let why = ran.err().map_or_else(String::new, |e| format!(": {e:#}"));
         done.run = run;
@@ -161,6 +161,30 @@ pub(super) async fn step(ctx: Ctx, request: StepRequest) -> StepDone {
         done.notes.push(unrunnable_note(&unrunnable));
         done.flow = Some(flow);
         return done;
+    }
+    // The plan's size budget (spec 06.11): the item's diff and the plan's `run` command are measured against the plan's whole
+    // size so far, and a key measured over its limit is one more failed blocking check, so the item goes back by the way any
+    // failed check does. A plan with no budget changes nothing.
+    if let Some(plan) = item.as_ref().and_then(|i| i.draft_id.clone()) {
+        let project_dir = crate::paths::project_dir(&ctx.data_dir, &project.id_or_derived());
+        let (lane_dir, base, id, run_allowed) = (
+            dir.clone(),
+            project.base_branch.clone(),
+            item_id.clone(),
+            !project.checks_unapproved,
+        );
+        let measured = tokio::task::spawn_blocking(move || {
+            crate::budget::check::check_item(&project_dir, &plan, &id, &lane_dir, &base, run_allowed)
+        })
+        .await;
+        if let Ok(Some(budget)) = measured {
+            done.notes.push(crate::budget::check::note(&budget.result));
+            if budget.result.all_unmeasured() {
+                done.notes
+                    .push("Size: none of the limits could be measured on this computer".into());
+            }
+            evidence.checks.extend(budget.failed);
+        }
     }
     done.notes.extend(notes);
     done.detail = StepDetail {
