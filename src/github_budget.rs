@@ -175,4 +175,70 @@ mod tests {
         ));
         assert!(other.report().is_none());
     }
+
+    #[test]
+    fn the_edges_of_each_level_belong_to_the_healthier_one() {
+        let b = Budget::default();
+        b.record(5000, 1000, NOW + 600);
+        assert_eq!(b.level_at(NOW), Level::Normal, "exactly 20% left is not low");
+        b.record(5000, 250, NOW + 600);
+        assert_eq!(b.level_at(NOW), Level::Low, "exactly 5% left is not critical");
+        b.record(0, 0, NOW + 600);
+        assert_eq!(b.level_at(NOW), Level::Normal, "a zero limit says nothing");
+    }
+
+    #[test]
+    fn polls_slow_down_with_the_level() {
+        let b = Budget::default();
+        assert_eq!(b.slow_factor(), 1, "nothing known");
+        let far = crate::gh_limit::now() + 3600;
+        b.record(5000, 4000, far);
+        assert_eq!(b.slow_factor(), 1);
+        b.record(5000, 500, far);
+        assert_eq!(b.slow_factor(), 3);
+        b.record(5000, 50, far);
+        assert_eq!(b.slow_factor(), 10);
+        b.record(5000, 50, crate::gh_limit::now() - 1);
+        assert_eq!(b.slow_factor(), 1, "the window it was read in has reset");
+    }
+
+    #[test]
+    fn the_report_names_the_level_and_gives_the_reset_in_milliseconds() {
+        let b = Budget::default();
+        assert!(b.report().is_none());
+        let far = crate::gh_limit::now() + 3600;
+        b.record(5000, 500, far);
+        let r = b.report().unwrap();
+        assert_eq!(r["level"], "low");
+        assert_eq!(r["limit"], 5000);
+        assert_eq!(r["resetsAt"], far * 1000);
+        b.record(5000, 4000, far);
+        assert_eq!(b.report().unwrap()["level"], "ok");
+        b.record(5000, 1, far);
+        assert_eq!(b.report().unwrap()["level"], "critical");
+        b.record(5000, 1, crate::gh_limit::now() - 1);
+        assert!(b.report().is_none(), "an expired window is not reported");
+    }
+
+    #[test]
+    fn a_head_missing_a_header_or_with_a_bad_number_records_nothing() {
+        let b = Budget::default();
+        let far = crate::gh_limit::now() + 3600;
+        b.record_head(&format!(
+            "HTTP/2.0 200 OK\nX-Ratelimit-Limit: 5000\nX-Ratelimit-Reset: {far}\n"
+        ));
+        assert!(b.report().is_none(), "no remaining header");
+        b.record_head(&format!(
+            "HTTP/2.0 200 OK\nx-ratelimit-limit: 5000\nx-ratelimit-remaining: lots\nx-ratelimit-reset: {far}\n"
+        ));
+        assert!(b.report().is_none(), "remaining is not a number");
+        b.record_head(&format!(
+            "HTTP/2.0 200 OK\nx-ratelimit-limit: 5000\nx-ratelimit-remaining: 4000\nx-ratelimit-reset: {far}\n"
+        ));
+        assert_eq!(
+            b.report().unwrap()["remaining"],
+            4000,
+            "header names are case-insensitive, no resource means core"
+        );
+    }
 }
