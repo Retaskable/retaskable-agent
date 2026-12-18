@@ -40,9 +40,6 @@ const PULLED: &[&str] = &[
     "team_sync",
     "main_pr",
     "ci_fix",
-    // A plan's design review (`design_skip_requested`, `design_draw_requested`: `intents/design.rs`).
-    "draft_skip_design",
-    "board_design_write",
     // The reads any computer with what they need answers as rows (`INTENT_READ_COMMANDS`, `intents/reads.rs`).
     "read_file",
     "issues_preview",

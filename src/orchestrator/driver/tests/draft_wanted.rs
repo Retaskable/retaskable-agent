@@ -182,110 +182,23 @@ fn with_drafts(rig: &mut Rig) {
     rig.machine.drafts = Some(Arc::new(super::approve::Host::default()));
 }
 
-fn design_row(id: &str, kind: &str, args: Value) -> Value {
+fn intent_row(id: &str, kind: &str, args: Value) -> Value {
     json!({ "id": id, "kind": kind, "status": "requested", "issuedBy": "ana", "args": args })
 }
 
 #[tokio::test]
-async fn skip_the_design_is_a_row_that_runs_the_stores_op_and_is_taken_while_paused() {
+async fn an_old_design_row_is_left_alone_and_nothing_crashes() {
     let (mut rig, asked, listed) = rig_wanting().await;
     with_drafts(&mut rig);
     listed.rows.lock().unwrap().clear();
-    push(
-        &listed,
-        design_row("in-5", "design_skip_requested", json!({ "draftId": "d1" })),
-    );
-    rig.pause("p0", true);
-    let sent = until(&mut rig, &asked, 1).await;
-    assert_eq!(
-        (sent[0]["id"].as_str(), sent[0]["status"].as_str()),
-        (Some("in-5"), Some("done"))
-    );
-    assert_eq!(sent[0].get("result"), None);
-    assert_eq!(ops_named(&asked, "draft_skip_design"), [json!({ "id": "d1" })]);
-    assert!(ops_named(&asked, "draft_take").is_empty(), "a skip takes no lease");
-}
-
-#[tokio::test]
-async fn skip_the_design_is_taken_in_runs_mode_too() {
-    let (mut rig, asked, listed) = rig_wanting().await;
-    with_drafts(&mut rig);
-    listed.rows.lock().unwrap().clear();
-    push(
-        &listed,
-        design_row("in-5", "design_skip_requested", json!({ "draftId": "d1" })),
-    );
-    rig.go_runs();
-    let sent = rig.runs_until(&asked, 1).await;
-    assert_eq!(sent[0]["status"], "done");
-    assert_eq!(ops_named(&asked, "draft_skip_design").len(), 1);
-}
-
-#[tokio::test]
-async fn try_again_is_a_row_that_starts_work_so_a_paused_project_leaves_it_open() {
-    let (mut rig, asked, listed) = rig_wanting().await;
-    with_drafts(&mut rig);
-    listed.rows.lock().unwrap().clear();
-    push(
-        &listed,
-        design_row("in-6", "design_draw_requested", json!({ "draftId": "d1" })),
-    );
-    rig.pause("p0", true);
-    quiet_passes(&mut rig).await;
-    assert_eq!(claims(&asked), 0, "left open for another computer");
-    // Resumed: it is taken and runs the press. The fake store gives no draft to take, so the row is refused in the press's words.
-    rig.pause("p0", false);
-    let sent = until(&mut rig, &asked, 1).await;
-    assert_eq!(sent[0]["id"], "in-6");
-    assert_eq!(sent[0]["status"], "refused");
-    assert!(!sent[0]["why"].as_str().unwrap_or_default().is_empty(), "{}", sent[0]);
-}
-
-#[tokio::test]
-async fn try_again_is_left_open_by_a_computer_signed_out_of_claude_and_a_skip_is_not() {
-    let (mut rig, asked, listed) = rig_wanting().await;
-    with_drafts(&mut rig);
-    listed.rows.lock().unwrap().clear();
-    push(
-        &listed,
-        design_row("in-6", "design_draw_requested", json!({ "draftId": "d1" })),
-    );
-    push(
-        &listed,
-        design_row("in-7", "design_skip_requested", json!({ "draftId": "d1" })),
-    );
-    rig.machine.claude_signed_out_until = Some(std::time::Instant::now() + Duration::from_secs(3600));
-    let sent = until(&mut rig, &asked, 1).await;
-    assert_eq!(sent[0]["id"], "in-7", "only the skip is taken");
-    quiet_passes(&mut rig).await;
-    assert_eq!(claims(&asked), 1);
-}
-
-#[tokio::test]
-async fn try_again_refused_while_claude_is_out_of_time_is_released_for_another_computer() {
-    let (mut rig, asked, listed) = rig_wanting().await;
-    with_drafts(&mut rig);
-    listed.rows.lock().unwrap().clear();
-    push(
-        &listed,
-        design_row("in-6", "design_draw_requested", json!({ "draftId": "d1" })),
-    );
-    rig.machine.engine_limits.hit(
-        crate::engines::EngineId::Claude,
-        std::time::Instant::now() + Duration::from_secs(1800),
-    );
-    for _ in 0..200 {
-        rig.machine.pass().await;
-        if !ops_named(&asked, "intent_release").is_empty() {
-            break;
-        }
-        tokio::time::sleep(Duration::from_millis(10)).await;
+    for (id, kind) in [("in-5", "design_skip_requested"), ("in-6", "design_draw_requested")] {
+        push(&listed, intent_row(id, kind, json!({ "draftId": "d1" })));
     }
-    let released = ops_named(&asked, "intent_release");
-    assert_eq!(released.len(), 1, "{:?}", asked.lock().unwrap());
-    assert_eq!(released[0]["id"], "in-6");
-    assert!(released[0]["note"].as_str().is_some_and(|n| !n.is_empty()));
-    assert!(finishes(&asked).is_empty(), "released, not finished");
+    quiet_passes(&mut rig).await;
+    assert_eq!(claims(&asked), 0, "no handler: the rows are not claimed");
+    assert!(ops_named(&asked, "draft_skip_design").is_empty(), "the op is not sent");
+    assert!(ops_named(&asked, "draft_take").is_empty());
+    assert!(finishes(&asked).is_empty());
 }
 
 #[tokio::test]
@@ -326,7 +239,7 @@ async fn a_draft_files_row_is_taken_only_by_the_computer_that_holds_the_plan() {
     let tmp = tempfile::tempdir().unwrap();
     rig.lp(0).project.worktrees_dir = tmp.path().to_string_lossy().into_owned();
     rig.lp(0).file_project.worktrees_dir = tmp.path().to_string_lossy().into_owned();
-    push(&listed, design_row("in-8", "draft_files", json!({ "draftId": "d1" })));
+    push(&listed, intent_row("in-8", "draft_files", json!({ "draftId": "d1" })));
     quiet_passes(&mut rig).await;
     assert_eq!(claims(&asked), 0, "no worktree for the plan here: another computer's");
     // The plan's worktree is here now (no git needed: it only has to be one).

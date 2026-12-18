@@ -1,6 +1,5 @@
 //! A person's Add spec and Build this on a project's loop (docs/specs/intent-rows.md section 4, `draft_wanted`; the
-//! handler is `intents/draft_wanted.rs`), the design review's presses (`design_skip_requested`, `design_draw_requested`:
-//! `intents/design.rs`, handed to the draft step, which runs them) and the site's reads (`read_file`, `issues_preview`,
+//! handler is `intents/draft_wanted.rs`) and the site's reads (`read_file`, `issues_preview`,
 //! `environments`, `draft_files`, `release_status`: the rows, `intents/reads.rs`; the hub still pushes `release_status`
 //! and `draft_files`, run by `read_pass` below): at most every minute (at once on the store socket's
 //! `facts_changed` naming `intents`) the intent puller lists the project's rows, tells the store why this computer
@@ -11,19 +10,17 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use serde_json::json;
-use tokio::sync::mpsc;
 
 use super::project::ProjectLoop;
 use super::signed_out::{out_of_time, signed_out};
 use super::{Links, Shared};
 use crate::ask::pictures;
-use crate::intents::design::{DesignHandler, Press};
 use crate::intents::draft_wanted::{RowCx, WantedHandler};
 use crate::intents::reads::{Holds, ReadHandler, has_deploy};
 use crate::intents::{Gates, IntentStore, Puller, StoreLink, Work};
 use crate::kept_facts;
 use crate::read_kinds;
-use crate::view::{DraftCommand, ReadCommand, Reply};
+use crate::view::ReadCommand;
 use crate::work_signal::Wake;
 
 /// How often the store is asked for them (docs/specs/intent-rows.md section 3.3).
@@ -37,21 +34,15 @@ pub(super) struct WantedRows {
     deploy: Arc<std::sync::atomic::AtomicBool>,
     /// How long after one look at the store the next may be.
     pub(super) poll_every: Duration,
-    /// The design presses the rows' handlers hand over, and where the loop takes them.
-    presses: mpsc::UnboundedSender<Press>,
-    pressing: mpsc::UnboundedReceiver<Press>,
 }
 
 impl Default for WantedRows {
     fn default() -> Self {
-        let (presses, pressing) = mpsc::unbounded_channel();
         Self {
             puller: None,
             polled: None,
             deploy: Default::default(),
             poll_every: POLL_EVERY,
-            presses,
-            pressing,
         }
     }
 }
@@ -67,26 +58,6 @@ impl ProjectLoop {
         stopping: bool,
         shared: &Shared<'_>,
     ) {
-        // The design presses the handlers handed over go to the draft step, which runs them and answers each row.
-        while let Ok(Press {
-            draft,
-            note,
-            draw,
-            reply,
-        }) = self.wanted.pressing.try_recv()
-        {
-            let (project, reply) = (self.id.clone(), Reply::new(reply));
-            links.item_commands.push_draft(if draw {
-                DraftCommand::DrawDesign {
-                    project,
-                    draft,
-                    note,
-                    reply,
-                }
-            } else {
-                DraftCommand::SkipDesign { project, draft, reply }
-            });
-        }
         if stopping {
             return;
         }
@@ -126,14 +97,11 @@ impl ProjectLoop {
         deploy.store(has_deploy(&self.project.deploy), std::sync::atomic::Ordering::SeqCst);
         let facts = kept_facts::shared(self.store.dir());
         let (worktrees, held) = (std::path::PathBuf::from(&self.project.worktrees_dir), facts.clone());
-        let presses = self.wanted.presses.clone();
         let puller = (self.wanted.puller).get_or_insert_with(|| {
             let holds: Holds = Arc::new(move |id| holds_plan(&worktrees, &held, id));
             let puller = Puller::default()
                 .keeping(self.store.dir())
-                .register(Arc::new(WantedHandler))
-                .register(Arc::new(DesignHandler::skip(presses.clone())))
-                .register(Arc::new(DesignHandler::draw(presses)));
+                .register(Arc::new(WantedHandler));
             read_kinds::KINDS.iter().fold(puller, |p, kind| {
                 let read = ReadHandler::new(kind);
                 let read = match *kind {

@@ -2,7 +2,7 @@
 //! `draftSync.ts`: "Once it waits for approval ... it is let go (`draft_release`)").
 //!
 //! A plan the drafter just reported goes one of two ways, and the store's answer picks it:
-//! - it waits for a person (no approve, a design review, a release note): the drafter lets go with `draft_release` once the
+//! - it waits for a person (no approve, a release note): the drafter lets go with `draft_release` once the
 //!   report is in, so whichever computer the Approve, Discard or Plan-this press lands on takes it with `draft_take`;
 //! - the store said approve: the lease is not let go. The Approve goes ahead on the lease the drafter holds ([`Held::approved`],
 //!   taken by `land_drafts`), so no other computer can act on it in between, and `draft_take` (which refuses any held draft)

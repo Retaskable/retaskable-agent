@@ -1,5 +1,4 @@
-//! The commands on a spec draft: `draft_edit` and the presses (`draft_approve`, `merge_pr`, `draft_discard`). The design
-//! review's presses are `design_skip_requested` and `design_draw_requested` rows now (`intents/design.rs`). A draft's files are no longer a pushed read
+//! The commands on a spec draft: `draft_edit` and the presses (`draft_approve`, `merge_pr`, `draft_discard`). A draft's files are no longer a pushed read
 //! (`draft_files`): they are a fact the agent keeps in the store (`kept_facts`), and `draft_edit` answers with them.
 use serde_json::{Value, json};
 

@@ -22,7 +22,6 @@ mod asks;
 mod attached;
 mod build_play;
 mod decisions;
-mod design_press;
 mod disk_pass;
 mod draft_backoff;
 mod draft_owed;

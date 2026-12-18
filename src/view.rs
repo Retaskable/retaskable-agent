@@ -272,21 +272,6 @@ pub enum DraftCommand {
         project: String,
         draft: String,
     },
-    /// **Skip the design** (a `design_skip_requested` row): the plan's design review ends and **Approve plan** shows. The
-    /// loop answers `reply` when the store has.
-    SkipDesign {
-        project: String,
-        draft: String,
-        reply: Reply,
-    },
-    /// A `design_draw_requested` row: the plan's designs are drawn (again, with the person's `note`). The loop answers
-    /// `reply` once they are, or with why not.
-    DrawDesign {
-        project: String,
-        draft: String,
-        note: Option<String>,
-        reply: Reply,
-    },
 }
 
 impl DraftCommand {
@@ -295,15 +280,8 @@ impl DraftCommand {
             Self::Approve { project, .. }
             | Self::Merge { project, .. }
             | Self::MergeFor { project, .. }
-            | Self::Discard { project, .. }
-            | Self::SkipDesign { project, .. }
-            | Self::DrawDesign { project, .. } => project,
+            | Self::Discard { project, .. } => project,
         }
-    }
-
-    /// A press on a plan's design review, not on the plan itself.
-    pub fn is_design(&self) -> bool {
-        matches!(self, Self::SkipDesign { .. } | Self::DrawDesign { .. })
     }
 }
 

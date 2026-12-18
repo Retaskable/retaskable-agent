@@ -16,8 +16,6 @@ pub(super) mod asked;
 mod held_plan;
 mod live;
 mod no_files;
-mod plan_design;
-use plan_design::{draw_designs, plan_design};
 
 use super::Shared;
 use super::draft_owed::{Kept, Sender};
@@ -29,8 +27,6 @@ use crate::backlog::drafts::{
 };
 use crate::backlog::{BacklogError, ClaimNextAgent, Client};
 use crate::config::ProjectConfig;
-use crate::design_board::needs_design::item_kinds;
-use crate::design_board::needs_design::plan_items;
 use crate::draft_worktree::{branch_name, slug};
 use crate::drafts::failure::{NO_REASON, RETRY_PREFIX, error_reason, reason_or};
 use crate::drafts::items::{
@@ -39,6 +35,7 @@ use crate::drafts::items::{
 use crate::drafts::model::{Question, checked_breakdown};
 use crate::drafts::revision::{Revised, revises_of, revision_text, to_revision};
 use crate::drafts::session::{Outcome, sort_fixes};
+use crate::drafts::spec_kinds::{item_kinds, plan_items};
 use crate::drafts::{DrafterResult, DrafterStatus};
 use crate::engines::Role;
 use crate::ideas::Ideas;
@@ -66,8 +63,6 @@ pub struct DraftJob {
     pub engine: Option<crate::engines::EngineId>,
     /// The sessions running now: this one is listed while it runs.
     pub sessions: crate::orchestrator::live::sessions::Sessions,
-    /// What a fresh prompt ends with: the project's design kit (`kit::design_kit_section`), which the drafter's `design` is made of.
-    pub design_kit: String,
 }
 
 /// The parts of a draft that touch the machine: git, the code host and the engine. Faked in tests.
@@ -100,55 +95,14 @@ pub trait DraftHost: Send + Sync {
     fn main_head(&self, _project: &ProjectConfig) -> Option<String> {
         None
     }
-    /// The files the draft changed, read in its worktree before it goes (to see whether the plan needs a design review,
-    /// `design_board::needs_design::preview_files`). A host that can't read them says none.
-    fn design_files(&self, _project: &ProjectConfig, _dir: &Path) -> Result<Vec<crate::drafts::files::DraftFile>> {
+    /// The files the draft changed, read in its worktree before it goes (for the kinds and paths of the items the plan adds).
+    /// A host that can't read them says none.
+    fn changed_files(&self, _project: &ProjectConfig, _dir: &Path) -> Result<Vec<crate::drafts::files::DraftFile>> {
         Ok(Vec::new())
     }
     /// Whether the draft's worktree changed no file against the base (TS `noFiles`); a host that can't tell says some changed.
     fn changed_nothing(&self, _project: &ProjectConfig, _dir: &Path) -> Result<bool> {
         Ok(false)
-    }
-    /// Asks the layout session (`design_board::session`) for the designs of a plan: its prompt in, its structured answer
-    /// out, or the reason there is none.
-    fn design_layout(
-        &self,
-        _project: &ProjectConfig,
-        _prompt: String,
-    ) -> BoxFuture<'static, Result<Value, crate::design_board::DesignError>> {
-        Box::pin(async {
-            Err(crate::design_board::DesignError::conflict(
-                "this host can't draw designs",
-            ))
-        })
-    }
-    /// Asks the same kind of session for one plain sentence again (`design_board::keep`): its prompt in, its structured
-    /// answer out, or the reason there is none.
-    fn design_sentence(
-        &self,
-        _project: &ProjectConfig,
-        _prompt: String,
-    ) -> BoxFuture<'static, Result<Value, crate::design_board::DesignError>> {
-        Box::pin(async {
-            Err(crate::design_board::DesignError::conflict(
-                "this host can't draw designs",
-            ))
-        })
-    }
-    /// The project's kit (`kit::store::kit_for`), read once per change of its files; Retaskable's library for a host that can't read it.
-    fn project_kit(
-        &self,
-        _project: &ProjectConfig,
-        _client: std::sync::Arc<Client>,
-        _repo: u64,
-        _token: String,
-        _machine: String,
-    ) -> BoxFuture<'static, crate::kit::Kit> {
-        Box::pin(async { crate::kit::library() })
-    }
-    /// How the idea's board socket is opened.
-    fn board_transport(&self) -> std::sync::Arc<dyn crate::backlog_socket::Transport> {
-        std::sync::Arc::new(crate::backlog_socket::Wire)
     }
     /// Asks the sort session (`ideas::sort_idea`, one read-only Haiku call) for a person's idea: its prompt in, its structured answer
     /// out, or the reason there is none (which sorts the idea later).
@@ -156,8 +110,12 @@ pub trait DraftHost: Send + Sync {
         &self,
         _project: &ProjectConfig,
         _prompt: String,
-    ) -> BoxFuture<'static, Result<Value, crate::design_board::DesignError>> {
-        Box::pin(async { Err(crate::design_board::DesignError::conflict("this host can't sort ideas")) })
+    ) -> BoxFuture<'static, Result<Value, crate::ideas::ask_error::AskError>> {
+        Box::pin(async {
+            Err(crate::ideas::ask_error::AskError::conflict(
+                "this host can't sort ideas",
+            ))
+        })
     }
     /// Asks the Map's naming session (`map::label`, one read-only Haiku call): its prompt in, its structured answer out. A host that
     /// can't leaves the parts with their folder names.
@@ -165,9 +123,9 @@ pub trait DraftHost: Send + Sync {
         &self,
         _project: &ProjectConfig,
         _prompt: String,
-    ) -> BoxFuture<'static, Result<Value, crate::design_board::DesignError>> {
+    ) -> BoxFuture<'static, Result<Value, crate::ideas::ask_error::AskError>> {
         Box::pin(async {
-            Err(crate::design_board::DesignError::conflict(
+            Err(crate::ideas::ask_error::AskError::conflict(
                 "this host can't name the Map's parts",
             ))
         })
@@ -321,8 +279,6 @@ impl ProjectLoop {
             facts: crate::kept_facts::shared(self.store.dir()),
             engine,
             retried: claim.draft.other.get("retried").and_then(Value::as_bool) == Some(true),
-            claude_signed_out: signed_out(shared),
-            machine: shared.links.machine.clone(),
             asked: self.draft_asked.clone(),
             runs: self.store.dir().to_path_buf(),
         };
@@ -390,15 +346,11 @@ struct Ctx {
     project: ProjectConfig,
     usage: Option<Value>,
     host: std::sync::Arc<dyn DraftHost>,
-    /// This computer's name to the store, for the kit's fact.
-    machine: String,
     /// The draft already went back to the queue once by itself.
     retried: bool,
     engine: Option<crate::engines::EngineId>,
     approve: Approve,
     sessions: crate::orchestrator::live::sessions::Sessions,
-    /// Claude was signed out when the draft started: the designs aren't asked of it.
-    claude_signed_out: bool,
     /// What the drafter asked and a person answered, so a question asked again goes back with its answer (`asked.rs`).
     asked: asked::Kept,
     /// The project's own folder: the drafter's transcript is under `runs/<draft>/` (`live.rs`).
@@ -409,7 +361,7 @@ struct Ctx {
 
 impl Ctx {
     /// [`Self::report`] of a plan ready for approval, with the facts the store decides from and its answer: whether the plan goes
-    /// ahead and whether it waits for a design review. `None` when the store gave none, and the plan then waits for a person.
+    /// ahead . `None` when the store gave none, and the plan then waits for a person.
     async fn report_plan(&self, id: &str, report: DraftReport) -> Result<Option<PlanDecision>, BacklogError> {
         let sent = (self.client)
             .draft_report_decided(self.repo, Some(&self.token), id, &self.lease, &report)
@@ -552,15 +504,6 @@ async fn work(ctx: Ctx, draft: ClaimedDraft, session_id: String, resume: bool) -
         }
         taken?;
     }
-    // "Looks good" on a design review sends the plan back with the variation it picked: that variation is kept as the one chosen.
-    if let Some(notes) = draft.notes.as_deref().filter(|n| !is_blank(n)) {
-        let kept = crate::design_board::keep_chosen(&ctx.client, ctx.repo, &ctx.token, (&id, &ctx.lease), notes).await;
-        match kept {
-            Ok(Some(name)) => tracing::info!("{id}: design chosen: {name}"),
-            Ok(None) => {}
-            Err(e) => ctx.failures.add("draft_details_report", &id, &e),
-        }
-    }
     // A fresh plan that revises an item is told about it. A store that can't be asked fails the plan: it never goes
     // ahead blind to its item (backlog.md section 8.1).
     let mut draft = draft;
@@ -586,11 +529,6 @@ async fn work(ctx: Ctx, draft: ClaimedDraft, session_id: String, resume: bool) -
         }
     }
     let job_session = session_id.clone();
-    let kit_section = if resume {
-        String::new()
-    } else {
-        crate::kit::design_kit_section(&ctx.kit().await)
-    };
     let job_for = |session_id: String, resume: bool, follow_up: String| DraftJob {
         project: ctx.project.clone(),
         follow_up,
@@ -602,7 +540,6 @@ async fn work(ctx: Ctx, draft: ClaimedDraft, session_id: String, resume: bool) -
         usage: ctx.usage.clone(),
         engine: ctx.engine,
         sessions: ctx.sessions.clone(),
-        design_kit: if resume { String::new() } else { kit_section.clone() },
     };
     let details = live::Details {
         client: &ctx.client,
@@ -874,7 +811,7 @@ async fn open_pr(
         build: build_steps,
         title: seen.title,
         item_kinds: seen.item_kinds,
-        preview: seen.preview,
+        preview: false,
         first: draft.pr_url.is_none(),
         touches: crate::drafts::model::plan_touches(&r.touches),
         requirement: r.requirement.clone(),
@@ -933,8 +870,7 @@ async fn open_pr(
         )
         .await?;
     // The store's answer is the only word on what happens next: a plan it said nothing about (an older store, or no facts sent)
-    // waits for a person. The designs for review are drawn on the idea's own board; a plan that can't draw them still waits for
-    // the review, with the reason (design-view/14.3).
+    // waits for a person.
     // An item the drafter gave no `checking` takes the tier's default: a person checks it first when the tier isn't routine (two-steps.md
     // section 29). The store's tier, or `needsyou` when it sent none. Kept in the project's folder for the Items headers that add it.
     if !release {
@@ -950,18 +886,10 @@ async fn open_pr(
             super::plan_items::keep(&ctx.items, id, derived, asker);
         }
     }
-    let Some(PlanDecision {
-        approve, needs_design, ..
-    }) = decided
-    else {
+    let Some(PlanDecision { approve, .. }) = decided else {
         ctx.let_go(id).await;
         return Ok(());
     };
-    if needs_design {
-        draw_designs(ctx, id, draft, r).await;
-        ctx.let_go(id).await;
-        return Ok(());
-    }
     // A plan the store says goes ahead on the yes given when it was asked for: the same Approve a person's press queues, which
     // the land step carries out on its next pass (paused or not) by the project's workflow. It goes ahead on the lease held
     // now (the store refuses `draft_take` of a held draft); one that waits for a person is let go, as the TS agent does.
@@ -984,12 +912,11 @@ async fn open_pr(
     Ok(())
 }
 
-/// What the store reads of a plan's files (`planFacts.ts`): its title, whether it adds a preview that is safe to draw, the kinds of the
+/// What the store reads of a plan's files (`planFacts.ts`): its title, the kinds of the
 /// items it adds (each, and altogether), and the files the plan changes and its items list. A worktree that can't be read says no
-/// preview, no kinds and no paths, never a guess.
+/// kinds and no paths, never a guess.
 struct PlanSeen {
     title: String,
-    preview: bool,
     item_kinds: Vec<String>,
     kinds: std::collections::BTreeMap<String, String>,
     paths: Vec<String>,
@@ -1012,21 +939,17 @@ async fn plan_files(
     let (mut kinds, all_kinds) = kinds_of(planned);
     let mut paths: Vec<String> = planned.iter().flat_map(|i| i.spec_refs.clone()).collect();
     let (host, project, dir) = (ctx.host.clone(), ctx.project.clone(), dir.to_path_buf());
-    let files = match tokio::task::spawn_blocking(move || host.design_files(&project, &dir)).await {
+    let files = match tokio::task::spawn_blocking(move || host.changed_files(&project, &dir)).await {
         Ok(Ok(files)) => files,
         _ => {
             return PlanSeen {
                 title,
-                preview: false,
                 item_kinds: all_kinds,
                 kinds,
                 paths,
             };
         }
     };
-    // The drafter's own design is kept as the plan's review; a drawing it wrote is left out (project-kits.md).
-    let kit = ctx.kit().await;
-    let (files, preview) = plan_design(ctx, &draft.id, r, files, &kit).await;
     // An older plan's items are read from the Items headers of its changed specs, where no `items` came back.
     for (id, kind, refs) in plan_items(&files, ids) {
         paths.extend(refs);
@@ -1041,7 +964,6 @@ async fn plan_files(
     };
     PlanSeen {
         title,
-        preview,
         item_kinds,
         kinds,
         paths,
