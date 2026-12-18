@@ -611,8 +611,10 @@ fn receive(
             return None;
         }
         Some("organisations_changed") => {
-            // Their organisations, a plan or one of their projects' place changed: ask again now.
+            // Their organisations, a plan or one of their projects' place changed: ask again now. A new project is among
+            // them (auto-projects.md section 4.1 in Retaskable.com): the eligible list is read again too, so its stub and hub come now.
             cloud.organisations_due.notify_one();
+            cloud.view.stubs.check_again();
             return None;
         }
         Some("owner_role") => {

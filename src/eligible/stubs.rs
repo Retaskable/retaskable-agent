@@ -176,7 +176,7 @@ impl Stubs {
         self.0.again.notify_one();
     }
 
-    pub(super) async fn asked(&self) {
+    pub(crate) async fn asked(&self) {
         self.0.again.notified().await;
     }
 }
