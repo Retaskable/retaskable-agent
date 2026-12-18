@@ -329,6 +329,8 @@ struct Cx<'a> {
     ships: bool,
     /// The store socket said the queue changed (`facts_changed` naming `expert_queue`): the beat is due now.
     woke: bool,
+    /// This computer takes no expert sessions (agent-settings.md section 3.1): a start is refused.
+    no_experts: bool,
 }
 
 impl Cx<'_> {
@@ -510,6 +512,7 @@ impl ProjectLoop {
             limit_floor: ex.limit_floor,
             ships: self.takes_tasks,
             woke: shared.links.work.take(&self.id, crate::work_signal::Wake::ExpertQueue),
+            no_experts: shared.links.expert_only.no_experts(),
         };
         let mut saved = ex.owed.clone();
         ship_runs::retry(&cx, &mut ex, pool).await;
@@ -622,6 +625,9 @@ async fn start(
     request: &str,
     continue_from: Option<&str>,
 ) -> Result<Value, String> {
+    if cx.no_experts {
+        return Err("This computer takes no expert sessions: start it on your expert computer.".into());
+    }
     // Checked before anything is added: a Claude Code session that's gone is refused.
     let from = continue_from.map(|id| cx.host.continuing(id)).transpose()?;
     // A Claude Code session carried on already: its open session takes the message, rather than a second starting.

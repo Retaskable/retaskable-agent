@@ -231,6 +231,12 @@
               <p class="hint" id="expertOnlyHint" hidden></p>
               <button type="button" class="btn save" id="saveExpertOnly">Save</button>
             </div>
+            <div class="field group" id="noExpertsGroup">
+              <div class="check"><input id="noExperts" type="checkbox" /><label for="noExperts">No expert sessions</label></div>
+              <p class="hint">This computer takes no expert sessions: start them on your expert computer. Work already running here carries on.</p>
+              <p class="hint" id="noExpertsHint" hidden></p>
+              <button type="button" class="btn save" id="saveNoExperts">Save</button>
+            </div>
             <div class="field group" id="tagsGroup">
               <label for="tags">Tags</label>
               <textarea id="tags" rows="3" placeholder="one tag per line"></textarea>
@@ -409,6 +415,7 @@
     { groupId: "pollGroup", hintId: "pollHint", vars: ["RETASKABLE_POLL_SEC"] },
     { groupId: "ciGroup", hintId: "ciHint", vars: ["RETASKABLE_CI_SLOTS"] },
     { groupId: "expertOnlyGroup", hintId: "expertOnlyHint", vars: ["RETASKABLE_EXPERT_ONLY"] },
+    { groupId: "noExpertsGroup", hintId: "noExpertsHint", vars: ["RETASKABLE_NO_EXPERTS"] },
     { groupId: "localGroup", hintId: "localHint", vars: ["RETASKABLE_LOCAL_MODEL", "RETASKABLE_LOCAL_URL"] },
     { groupId: "engineGroup", hintId: "engineHint", vars: ["RETASKABLE_ENGINE", "RETASKABLE_ENGINES", "RETASKABLE_CURSOR_MODELS"] },
     { groupId: "networkGroup", hintId: "networkHint", vars: ["RETASKABLE_NETWORK_PASSWORD"] },
@@ -462,6 +469,7 @@
     $("ciGroup").hidden = s.ciSlots === undefined;
     if (s.ciSlots !== undefined) $("ciSlots").value = s.ciSlots;
     $("expertOnly").checked = !!s.expertOnly;
+    $("noExperts").checked = !!s.noExperts;
     $("lanesNote").textContent = s.lanes + (s.lanes === 1 ? " lane" : " lanes") + " (set on retaskable.com or in config.json).";
     $("localEnabled").checked = s.local.enabled;
     $("localModel").value = s.local.model;
@@ -927,6 +935,7 @@
   $("saveExpertOnly").addEventListener("click", function () {
     save({ expertOnly: $("expertOnly").checked });
   });
+  $("saveNoExperts").addEventListener("click", function () { save({ noExperts: $("noExperts").checked }); });
   $("savePoll").addEventListener("click", function () {
     save({ pollIntervalSec: Number($("pollIntervalSec").value) });
   });

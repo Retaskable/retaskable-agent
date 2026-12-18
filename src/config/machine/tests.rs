@@ -168,6 +168,26 @@ fn expert_only_prefers_the_env_then_the_file_and_is_off_by_default() {
 }
 
 #[test]
+fn no_experts_prefers_the_env_then_the_file_is_off_by_default_and_expert_only_wins() {
+    let mut cfg = ConfigFile::default();
+    assert!(!no_experts(&cfg, &Env::empty()));
+    cfg.machine.no_experts = Some(true);
+    assert!(no_experts(&cfg, &Env::empty()));
+    for (v, want) in [("1", true), ("ON", true), ("0", false), ("off", false), ("maybe", true)] {
+        assert_eq!(
+            no_experts(&cfg, &Env::from_pairs([("RETASKABLE_NO_EXPERTS", v)])),
+            want,
+            "{v}"
+        );
+    }
+    let both = Env::from_pairs([("RETASKABLE_EXPERT_ONLY", "1")]);
+    assert!(!no_experts(&cfg, &both), "expert only wins");
+    assert!(no_experts_set(&cfg, &both));
+    let cfg = crate::config::parse(r#"{"version":2,"projects":[],"noExperts":"yes"}"#).unwrap();
+    assert_eq!(cfg.machine.no_experts, None);
+}
+
+#[test]
 fn a_file_expert_only_that_is_not_a_boolean_is_dropped_and_ci_slots_is_0_while_it_is_on() {
     let cfg = crate::config::parse(r#"{"version":2,"projects":[],"expertOnly":"yes","ciSlots":3}"#).unwrap();
     assert_eq!(cfg.machine.expert_only, None);
