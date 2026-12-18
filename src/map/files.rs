@@ -201,7 +201,7 @@ pub fn count_file(root: &Path, path: &str) -> Option<FileInfo> {
         return None;
     }
     let text = String::from_utf8_lossy(&bytes);
-    let head: String = text.chars().take(1024).collect::<String>().to_lowercase();
+    let head = crate::text::truncate(&text, 1024).to_lowercase();
     if GENERATED_MARKS.iter().any(|m| head.contains(m)) {
         return None;
     }
