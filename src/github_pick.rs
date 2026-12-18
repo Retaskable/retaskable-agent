@@ -33,7 +33,7 @@ pub type Runner = Arc<dyn Fn(&[&str]) -> Result<Out, String> + Send + Sync>;
 type Clock = Arc<dyn Fn() -> Instant + Send + Sync>;
 
 /// The real `gh`.
-fn real_gh(args: &[&str]) -> Result<Out, String> {
+pub fn real_gh(args: &[&str]) -> Result<Out, String> {
     crate::host_call::guard_program("gh", None, args).map_err(|e| e.to_string())?;
     let out = crate::spawn::command("gh")
         .args(args)

@@ -154,6 +154,9 @@ pub fn run(cmd: &Command, project: &str, seen: &mut Seen, view: &AgentView, exit
             pause_computer(view, project, &format!("retaskable.com by {}", cmd.issued_by));
             ack(&cmd.id)
         }
+        "resume" if computer && crate::add_project::promote::is_stub(view, project) => {
+            clone_on_resume(cmd, project, view)
+        }
         "resume" if computer => {
             resume_computer(view, project);
             ack(&cmd.id)
@@ -173,6 +176,9 @@ pub fn run(cmd: &Command, project: &str, seen: &mut Seen, view: &AgentView, exit
         "skip" => skip(cmd, project, view),
         "playtest" => playtest(cmd, project, view),
         "play" | "stop" | "stop_play" | "restart_play" => play(cmd, project, view),
+        "expert_start" if crate::add_project::promote::is_stub(view, project) => {
+            nack(&cmd.id, crate::add_project::promote::expert_start(view, project))
+        }
         "expert_start" | "expert_say" | "expert_stop" | "expert_end" | "expert_helper" => {
             expert::expert(cmd, project, view)
         }
@@ -202,6 +208,26 @@ pub fn run(cmd: &Command, project: &str, seen: &mut Seen, view: &AgentView, exit
         "draft_approve" | "draft_discard" => drafts::press(cmd, project, view),
         other => nack(&cmd.id, format!("Not a command this agent takes yet: {other}")),
     }
+}
+
+/// **Resume** of a stub (agent-settings.md section 4.9): the first time it is wanted here it is cloned. Answers `pending`; a task
+/// sends the `ack` with `{ id }` once it is cloned and written unpaused, or a `nack` with why not, and then the agent restarts
+/// to take the project, as `link_project` does.
+fn clone_on_resume(cmd: &Command, project: &str, view: &AgentView) -> Value {
+    let (view, project, id) = (view.clone(), project.to_string(), cmd.id.clone());
+    tokio::spawn(async move {
+        let done = crate::add_project::promote::clone_stub(&view, &project, true).await;
+        let answer = match &done {
+            Ok(added) => json!({ "type": "ack", "id": id, "result": { "id": added } }),
+            Err(why) => nack(&id, why.clone()),
+        };
+        // The answer goes up the stub's connection before the stub (and the agent) goes.
+        view.item_commands.answer(&project, answer);
+        if done.is_ok() {
+            crate::add_project::promote::restart(&view, &project);
+        }
+    });
+    json!({ "type": PENDING, "id": cmd.id })
 }
 
 /// `release_status { part: "last" | "saved" | "note", id? }`: the Releases tab's reads of the shared backlog's saved notes,
