@@ -221,10 +221,13 @@ impl Connector {
         });
         let (opened, first_opened) = watch::channel(false);
         let mut opened = Some(opened);
+        // A computer with no checkouts leaves its own hub to stubs.rs: the projectless connection while it has no
+        // stubs, else the stubs', the first of which the site gives the agent's own hub (projects.md section 9.2).
         let tasks = cloud
             .view
-            .keys()
-            .into_iter()
+            .projects
+            .iter()
+            .map(|p| p.id.clone())
             .enumerate()
             .map(|(i, project)| {
                 let opened = if i == 0 { opened.take() } else { None };

@@ -68,3 +68,57 @@ async fn a_stub_that_leaves_the_list_has_its_socket_closed_and_the_connection_co
     assert!(view.stubs.get("later").is_none());
     c.stop(Duration::from_secs(1)).await;
 }
+
+/// A computer with no checkouts: its projectless connection holds the agent's own hub until it has stubs, then closes,
+/// since the site gives that hub to the first stub and both on it would keep replacing each other.
+#[tokio::test]
+async fn with_no_checkouts_the_projectless_socket_gives_way_to_the_stubs() {
+    let (url, _, mut rx) = cloud().await;
+    let (dir, store) = linked(&url);
+    let view = view(&[]);
+    let c = start_connector(&url, store, &view, dir.path());
+    let mut own = next(&mut rx).await;
+    assert_eq!(own.uri, "/api/agents/connect");
+    read(&mut own).await;
+
+    view.stubs.replace(vec![stub("later", "acme/later")], vec![]);
+    let mut late = next(&mut rx).await;
+    assert_eq!(late.uri, "/api/agents/connect?project=later");
+    read(&mut late).await;
+    let ended = tokio::time::timeout(Duration::from_secs(5), async {
+        loop {
+            match own.ws.next().await {
+                None | Some(Err(_) | Ok(Message::Close(_))) => return,
+                Some(Ok(_)) => {}
+            }
+        }
+    })
+    .await;
+    assert!(ended.is_ok(), "the projectless socket stays open");
+    assert!(
+        tokio::time::timeout(Duration::from_millis(500), rx.recv())
+            .await
+            .is_err(),
+        "nothing reconnects"
+    );
+    c.stop(Duration::from_secs(1)).await;
+}
+
+/// Stubs already known at start: a computer with no checkouts opens only theirs.
+#[tokio::test]
+async fn with_no_checkouts_and_stubs_at_start_no_projectless_socket_opens() {
+    let (url, _, mut rx) = cloud().await;
+    let (dir, store) = linked(&url);
+    let view = view(&[]);
+    view.stubs.replace(vec![stub("later", "acme/later")], vec![]);
+    let c = start_connector(&url, store, &view, dir.path());
+    let first = next(&mut rx).await;
+    assert_eq!(first.uri, "/api/agents/connect?project=later");
+    assert!(
+        tokio::time::timeout(Duration::from_millis(500), rx.recv())
+            .await
+            .is_err(),
+        "only the stub's socket"
+    );
+    c.stop(Duration::from_secs(1)).await;
+}

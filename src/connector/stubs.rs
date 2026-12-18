@@ -10,24 +10,41 @@ use super::{Cloud, run};
 
 /// Keeps one connection per stub, for as long as it runs: those already kept at start (waiting for the first project to
 /// connect, as the other projects do), then each one that appears, and the closing of one that is gone.
+///
+/// A computer with no checkouts has no first project: the agent's own hub is the projectless connection (`""`) while it
+/// has no stubs, and a stub's once it has some (the site gives the agent's own hub to its first project). Both at once
+/// would share that hub and each would keep replacing the other.
 pub(super) async fn follow(cloud: Arc<Cloud>, mut first_opened: watch::Receiver<bool>) {
     let mut stubs = cloud.view.stubs.subscribe();
-    let _ = first_opened.wait_for(|o| *o).await;
+    let own = cloud.view.projects.is_empty();
+    if !own {
+        let _ = first_opened.wait_for(|o| *o).await;
+    }
     let mut tasks = JoinSet::new(); // dropped with this task, which closes them all
     let mut live: HashMap<String, tokio::task::AbortHandle> = HashMap::new();
     loop {
-        let wanted: Vec<String> = stubs
+        let mut wanted: Vec<String> = stubs
             .borrow_and_update()
             .iter()
             .map(|s| s.id.clone())
             // A project with a checkout has its own connection.
             .filter(|id| !cloud.view.projects.iter().any(|p| &p.id == id))
             .collect();
+        if own && wanted.is_empty() {
+            wanted.push(String::new());
+        }
         live.retain(|id, task| {
             let keep = wanted.contains(id);
             if !keep {
                 task.abort();
-                tracing::info!("{}: {id}: no longer one of the owner's projects: closed", cloud.label);
+                if id.is_empty() {
+                    tracing::info!(
+                        "{}: closed: the owner's projects have the agent's own hub now",
+                        cloud.label
+                    );
+                } else {
+                    tracing::info!("{}: {id}: no longer one of the owner's projects: closed", cloud.label);
+                }
             }
             keep
         });
