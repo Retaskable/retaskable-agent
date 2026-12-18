@@ -201,6 +201,7 @@ pub fn run(cmd: &Command, project: &str, seen: &mut Seen, view: &AgentView, exit
         "phone_play" => phone_play::play(cmd, project, view, data_dir),
         "phone_stop" => phone_play::stop(cmd),
         "approve_commands" => approve_commands(cmd, project, view),
+        "set_trust" => trust::set_trust(cmd, view),
         "draft_edit" => drafts::edit(cmd, project, view),
         "merge_pr" => item_actions::merge_pr(cmd, project, view),
         "main_pr_draft" => item_actions::main_pr_draft(cmd, project, view),
@@ -623,4 +624,5 @@ mod release_publish;
 mod setup_tools;
 #[cfg(test)]
 mod tests;
+mod trust;
 mod unlink;

@@ -537,6 +537,9 @@ impl ProjectLoop {
                 if let Err(e) = gates.consider(&self.id, settings.as_ref(), &self.file_project) {
                     tracing::warn!("{}: saving the allowed commands: {e:#}", self.id);
                 }
+                // The computer's trust level (auto-projects.md section 5.2): Full auto approves what waits now, Guarded auto
+                // has it judged; the next pass lays the approved commands over the config.
+                gates.auto(&self.id);
             }
             Some(Err(e)) => self.store_error("settings_get", &e),
             None => {}

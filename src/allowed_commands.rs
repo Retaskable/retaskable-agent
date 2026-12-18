@@ -354,6 +354,9 @@ pub struct Waiting {
     pub text: String,
     pub lines: Vec<CommandLine>,
     pub by: Option<String>,
+    /// Why Guarded auto left it waiting (its verdict's `why`, or why it couldn't judge); `None` under Ask each time,
+    /// or before the call answers. Filled in by [`crate::command_gate::CommandGates::waiting`].
+    pub why: Option<String>,
 }
 
 /// What `consider` and `approve` changed.
@@ -388,6 +391,7 @@ impl CommandAllowing {
             text: p.text.clone(),
             lines: p.lines.clone(),
             by: p.by.clone(),
+            why: None,
         })
     }
 

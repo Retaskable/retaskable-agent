@@ -42,6 +42,7 @@ fn no_page_script_joins_or_spreads_elements_into_text() {
     for file in [
         "settings-wizard.js",
         "settings-projects.js",
+        "settings-trust.js",
         "settings-programs.js",
         "settings-secrets.js",
     ] {

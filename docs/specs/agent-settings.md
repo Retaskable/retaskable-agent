@@ -81,6 +81,7 @@ For a computer with no screen, each can be set by a variable, read through `envV
 | `RETASKABLE_LANES` | the lanes, a whole number from 1 to 64 |
 | `RETASKABLE_CI_SLOTS` | the CI slots, a whole number from 0 to 8 |
 | `RETASKABLE_EXPERT_ONLY` | Expert sessions only: `1`, `true`, `yes` or `on` / `0`, `false`, `no` or `off`; anything else reads the file |
+| `RETASKABLE_TRUST` | How far this computer trusts a project's waiting commands: `full`, `guarded` (default) or `ask`; pins the setting (settings page: Full auto / Guarded auto / Ask each time), see [agent/08-http-api.md](agent/08-http-api.md) |
 | `RETASKABLE_NO_EXPERTS` | No expert sessions: the same words as the one above |
 | `RETASKABLE_POLL_SEC` | how often it checks |
 | `RETASKABLE_TAGS` | the tags, comma between, instead of the found ones and your changes |

@@ -3,6 +3,7 @@
 //! and `cursor_models` read each computer-only setting's environment variable over the file (section 3.2,
 //! `withEnvSettings`).
 use crate::env::Env;
+use crate::trust::Trust;
 use std::fmt;
 
 use serde::Deserialize;
@@ -76,6 +77,10 @@ pub struct MachineConfig {
     /// `noExperts` (agent-settings.md section 3.1): this computer takes no expert sessions. Dropped when it isn't a boolean.
     #[serde(default, deserialize_with = "deserialize_lenient")]
     pub no_experts: Option<bool>,
+    /// `trust` (auto-projects.md section 5.2): `full`, `guarded` or `ask`. Dropped when it isn't a string; a word that is
+    /// none of the three reads as missing (guarded).
+    #[serde(default, deserialize_with = "deserialize_lenient")]
+    pub trust: Option<String>,
     /// The cloud this agent links to (`link::cloud_url`): `cloud.url`, retaskable.com when missing.
     #[serde(default)]
     pub cloud: CloudConfig,
@@ -104,6 +109,7 @@ impl Default for MachineConfig {
             releases: None,
             expert_only: None,
             no_experts: None,
+            trust: None,
             cloud: CloudConfig::default(),
         }
     }
@@ -282,6 +288,12 @@ impl Lenient for u32 {
 }
 
 impl Lenient for bool {
+    fn usable(&self) -> bool {
+        true
+    }
+}
+
+impl Lenient for String {
     fn usable(&self) -> bool {
         true
     }
@@ -519,6 +531,15 @@ fn flag(env: &Env, var: &str, file: Option<bool>) -> bool {
         Some(w) if ["off", "false", "0", "no"].iter().any(|k| w.eq_ignore_ascii_case(k)) => false,
         _ => file.unwrap_or(false),
     }
+}
+
+/// The computer's trust level: `RETASKABLE_TRUST` (`full`, `guarded`, `ask`) over the file's `trust`; anything else
+/// reads the file, and Guarded auto is the default (new computers, and ones with no setting).
+pub fn trust(cfg: &ConfigFile, env: &Env) -> Trust {
+    env.get("RETASKABLE_TRUST")
+        .and_then(|w| Trust::parse(&w))
+        .or_else(|| cfg.machine.trust.as_deref().and_then(Trust::parse))
+        .unwrap_or_default()
 }
 
 /// "Expert sessions only": `RETASKABLE_EXPERT_ONLY` over the file's `expertOnly`.

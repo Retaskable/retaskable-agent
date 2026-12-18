@@ -710,3 +710,39 @@ async fn an_unreadable_value_of_the_variable_does_not_lock_the_setting() {
     let settings = settings_with_env(dir.path(), &[("RETASKABLE_RELEASES", "sometimes")]);
     assert_eq!(settings.current_settings().unwrap()["releasesSetBy"], Value::Null);
 }
+
+#[tokio::test]
+async fn saving_the_trust_level_round_trips_and_a_bad_word_is_refused() {
+    let dir = tempfile::tempdir().unwrap();
+    let settings = ci_server(dir.path(), Env::empty());
+    assert_eq!(signed_in_settings(&settings).await["trust"], json!("guarded"));
+    let app = app(settings.clone());
+    let (cookie, csrf) = sign_in(&app, &settings).await;
+    let bad = post_setting(&app, &cookie, &csrf, json!({ "trust": "yolo" })).await;
+    assert_eq!(bad.status(), StatusCode::BAD_REQUEST);
+    let ok = post_setting(&app, &cookie, &csrf, json!({ "trust": "ask" })).await;
+    assert_eq!(ok.status(), StatusCode::OK);
+    assert_eq!(config::load(dir.path()).unwrap().machine.trust.as_deref(), Some("ask"));
+    assert_eq!(signed_in_settings(&settings).await["trust"], json!("ask"));
+}
+
+#[tokio::test]
+async fn the_trust_level_is_greyed_out_and_refused_when_the_variable_sets_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let settings = ci_server(dir.path(), Env::from_pairs([("RETASKABLE_TRUST", "full")]));
+    let body = signed_in_settings(&settings).await;
+    assert_eq!(
+        (body["trust"].clone(), body["envVars"]["RETASKABLE_TRUST"].clone()),
+        (json!("full"), json!(true))
+    );
+    let app = app(settings.clone());
+    let (cookie, csrf) = sign_in(&app, &settings).await;
+    let res = post_setting(&app, &cookie, &csrf, json!({ "trust": "ask" })).await;
+    assert_eq!(res.status(), StatusCode::BAD_REQUEST);
+    assert!(
+        json_body(res).await["error"]
+            .as_str()
+            .unwrap()
+            .contains("RETASKABLE_TRUST")
+    );
+}

@@ -351,7 +351,8 @@
       var key = "commands:" + c.id;
       var card = h("div", "wz-box wz-approve",
         h("div", "wz-row", h("strong", "wz-title", c.project), c.by ? h("span", "hint", "changed by " + c.by) : null),
-        (c.lines && c.lines.length) ? commandList(c.lines) : h("p", "wz-say", c.text));
+        (c.lines && c.lines.length) ? commandList(c.lines) : h("p", "wz-say", c.text),
+        c.why ? h("p", "hint", "Not approved automatically: " + c.why) : null);
       var actions = h("div", "wz-row", button(busy === key ? "Approving…" : "Approve", "primary", function () {
         run(key + ":check", function () {
           return post("/api/wizard/approve", { id: c.id, version: c.version }).then(function () { setNote("commands", "Approved the commands for " + c.project + ".", false); });

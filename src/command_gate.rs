@@ -24,6 +24,10 @@ struct Gate {
     /// The store's `deploy` (branches, URLs, version paths), laid under the allowed commands: a project added with only
     /// `mergesTo` in config.json still has its production branch, so its approved rollout runs.
     deploy: Option<Value>,
+    /// Guarded auto's reason a version stays waiting: the version it was said for, and the words.
+    why: Option<(u64, String)>,
+    /// The waiting version Guarded auto has judged or is judging, so the loop's next pass doesn't ask again.
+    judged: Option<u64>,
 }
 
 /// Whether a project's rollout commands run unasked: Allowed to release resolves on for it and the hub has said the
@@ -35,6 +39,10 @@ pub struct CommandGates(
     Arc<Mutex<HashMap<String, Gate>>>,
     Arc<tokio::sync::watch::Sender<u64>>,
     Arc<std::sync::OnceLock<Releases>>,
+    /// The computer's trust level (`trust`).
+    crate::trust::LiveTrust,
+    /// Guarded auto's judge (`auto`).
+    Arc<std::sync::OnceLock<auto::Auto>>,
 );
 
 impl std::fmt::Debug for CommandGates {
@@ -91,7 +99,15 @@ impl CommandGates {
 
     /// What waits for `project`'s owner to approve, for the snapshot.
     pub fn waiting(&self, project: &str) -> Option<Waiting> {
-        self.lock().get(project)?.allowing.waiting()
+        let gates = self.lock();
+        let g = gates.get(project)?;
+        let mut waiting = g.allowing.waiting()?;
+        waiting.why = g
+            .why
+            .as_ref()
+            .filter(|(v, _)| *v == waiting.version)
+            .map(|(_, w)| w.clone());
+        Some(waiting)
     }
 
     fn lock(&self) -> MutexGuard<'_, HashMap<String, Gate>> {
@@ -104,6 +120,8 @@ impl CommandGates {
             allowing: CommandAllowing::new(allowed_commands_file(data_dir, project)),
             has_record: true,
             deploy: None,
+            why: None,
+            judged: None,
         });
     }
 
@@ -118,6 +136,8 @@ impl CommandGates {
                 allowing,
                 has_record: false,
                 deploy: None,
+                why: None,
+                judged: None,
             },
         );
     }
@@ -203,5 +223,8 @@ impl CommandGates {
     }
 }
 
+mod auto;
+#[cfg(test)]
+mod auto_tests;
 #[cfg(test)]
 mod tests;
