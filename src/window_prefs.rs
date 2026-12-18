@@ -95,6 +95,10 @@ pub struct CompanionPrefs {
     pub width: Width,
     pub start_with_app: bool,
     pub hide_when_idle: bool,
+    /// The Companion is the only window shown: the main window is hidden until the person switches back (the buttons at
+    /// the top right of either, or the tray's Open Retaskable).
+    #[serde(default)]
+    pub only: bool,
 }
 
 impl Default for CompanionPrefs {
@@ -107,6 +111,7 @@ impl Default for CompanionPrefs {
             width: Width::Full,
             start_with_app: false,
             hide_when_idle: false,
+            only: false,
         }
     }
 }
@@ -201,7 +206,18 @@ impl CompanionPrefs {
     fn merge(&mut self, update: &Map<String, Value>) -> Result<(), String> {
         for (k, v) in update {
             match k.as_str() {
-                "on" => self.on = boolean(k, v)?,
+                "on" => {
+                    self.on = boolean(k, v)?;
+                    if !self.on {
+                        self.only = false;
+                    }
+                }
+                "only" => {
+                    self.only = boolean(k, v)?;
+                    if self.only {
+                        self.on = true;
+                    }
+                }
                 "height" => self.height = nearest_u32(number(k, v)?, &HEIGHTS),
                 "text" => self.text = nearest(number(k, v)?, &TEXTS),
                 "edge" => self.edge = word(k, v)?,
@@ -250,6 +266,7 @@ impl WindowPrefs {
         }
         if !can.companion {
             self.companion.on = false;
+            self.companion.only = false;
             self.companion.start_with_app = false;
         }
         match self.mode {

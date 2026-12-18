@@ -681,6 +681,15 @@ impl Ui {
                 Err(e) => eprintln!("retaskable-window: couldn't open the Companion: {e:#}"),
             }
         }
+        // Companion only: the main window steps aside while the strip is shown, and returns when it is not.
+        let only = want && prefs.companion.only;
+        if only {
+            if self.window.is_visible() {
+                self.window.set_visible(false);
+            }
+        } else if !self.window.is_visible() {
+            bring_forward(&self.window);
+        }
         let Some((window, view)) = &self.companion else { return };
         if !want {
             window.set_visible(false);
@@ -791,6 +800,8 @@ fn main() -> anyhow::Result<()> {
     // The Companion opens with the app when asked to (or when the tray's Show Companion started this window).
     prefs.companion.on = can.companion
         && (prefs.companion.start_with_app || std::env::var("RETASKABLE_COMPANION").as_deref() == Ok("show"));
+    // The main window always opens with the app: Companion only is for the session it was chosen in.
+    prefs.companion.only = false;
     let shared = Arc::new(Shared {
         prefs: Mutex::new(prefs.clone()),
         dir: dir.clone(),
@@ -882,13 +893,11 @@ fn main() -> anyhow::Result<()> {
                 event: WindowEvent::CloseRequested,
                 ..
             } => {
-                ui.ctx
-                    .shared
-                    .prefs
-                    .lock()
-                    .unwrap_or_else(|e| e.into_inner())
-                    .companion
-                    .on = false;
+                {
+                    let mut prefs = ui.ctx.shared.prefs.lock().unwrap_or_else(|e| e.into_inner());
+                    prefs.companion.on = false;
+                    prefs.companion.only = false;
+                }
                 ui.apply(target);
             }
             Event::WindowEvent {
@@ -915,7 +924,15 @@ fn main() -> anyhow::Result<()> {
                 }
             }
             Event::UserEvent(Msg::Focus(page)) => {
-                // Only the main window comes forward; the Companion never takes the keyboard.
+                // Only the main window comes forward; the Companion never takes the keyboard. Asking for the app while it is
+                // Companion only turns that off (the Companion stays as a strip).
+                let was_only = {
+                    let mut prefs = ui.ctx.shared.prefs.lock().unwrap_or_else(|e| e.into_inner());
+                    std::mem::replace(&mut prefs.companion.only, false)
+                };
+                if was_only {
+                    ui.apply(target);
+                }
                 bring_forward(&ui.window);
                 // Settings… while the window is open: turn it to the page (only the one page the agent may ask for).
                 if let Some(page) = page {

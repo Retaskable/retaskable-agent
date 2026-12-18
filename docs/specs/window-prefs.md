@@ -18,7 +18,7 @@ Kind: new
 - `GET` answers the prefs and `can`. Exactly, for the defaults:
 
 ```json
-{"mode":"windowed","size":"1200x800","zoom":1.0,"onTop":false,"rememberPlace":true,"launchAtLogin":false,"backgroundSaver":true,"closeKeepsRunning":true,"companion":{"on":false,"height":150,"text":1.0,"edge":"bottom","width":"full","startWithApp":false,"hideWhenIdle":false},"can":{"onTop":true,"launchAtLogin":true,"borderless":true,"fullscreen":true,"companion":true}}
+{"mode":"windowed","size":"1200x800","zoom":1.0,"onTop":false,"rememberPlace":true,"launchAtLogin":false,"backgroundSaver":true,"closeKeepsRunning":true,"companion":{"on":false,"height":150,"text":1.0,"edge":"bottom","width":"full","startWithApp":false,"hideWhenIdle":false,"only":false},"can":{"onTop":true,"launchAtLogin":true,"borderless":true,"fullscreen":true,"companion":true}}
 ```
 
 `place` appears once the window has been placed. `launchAtLogin` reports what the computer says (the login item exists), not only what was last asked.
@@ -54,6 +54,10 @@ All answer `application/json`. Rules for a body: it must be a JSON object (400 o
 - It loads the app's `/companion` page through the same protocol, zoomed by `companion.text`. The page marks its root with the attribute `data-companion`; when the window has not seen that attribute after six seconds, or the app files are missing, it shows "Companion is not available in this version of the app." so it is never blank.
 - Opens at start when `companion.startWithApp`; shown and hidden by the route, by the tray item **Show Companion** / **Hide Companion**, or by the prefs. Hidden while the main window is Full screen and shown again when it leaves. Resized and moved at once when `height`, `edge`, `width`, `text` change, or when the main window changes screen. Ends with the window process, and the tray's Quit asks the window to end.
 - `hideWhenIdle` is the page's to honour (it knows when there is nothing to show); the window only holds the setting.
+
+### Companion only
+
+`companion.only` makes the Companion the only window shown: the main window hides and the strip is on (setting `only` turns `on` on, turning `on` off clears `only`). The app's buttons at the top right switch between the two views: in the main window **Companion** sends `{"companion":{"only":true}}`; in the strip **Full screen** sends `{"companion":{"only":false},"mode":"fullscreen"}`. Asking for the app (the tray's Open Retaskable, a sign-in code) clears `only` and brings the main window back. It is never saved as on: the main window always opens with the app.
 
 ## 6. The tray
 

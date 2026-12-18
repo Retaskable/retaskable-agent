@@ -17,7 +17,7 @@ fn the_defaults_are_the_contracts() {
             "mode": "windowed", "size": "1200x800", "zoom": 1.0, "onTop": false, "rememberPlace": true,
             "launchAtLogin": false, "backgroundSaver": true, "closeKeepsRunning": true,
             "companion": {"on": false, "height": 150, "text": 1.0, "edge": "bottom", "width": "full",
-                          "startWithApp": false, "hideWhenIdle": false},
+                          "startWithApp": false, "hideWhenIdle": false, "only": false},
             "can": {"onTop": true, "launchAtLogin": true, "borderless": true, "fullscreen": true, "companion": true}
         })
     );
@@ -310,4 +310,28 @@ fn the_companion_on_a_screen_that_reports_no_size_does_not_panic() {
             assert_eq!((r.x, r.y), (10, 20));
         }
     }
+}
+
+#[test]
+fn companion_only_turns_the_companion_on_and_off_with_it() {
+    let base = WindowPrefs::default();
+    let only = base.merged(&serde_json::json!({"companion": {"only": true}})).unwrap();
+    assert!(only.companion.only && only.companion.on);
+    let off = only.merged(&serde_json::json!({"companion": {"on": false}})).unwrap();
+    assert!(!off.companion.only && !off.companion.on);
+    let back = only.merged(&serde_json::json!({"companion": {"only": false}})).unwrap();
+    assert!(!back.companion.only && back.companion.on);
+    assert!(base.merged(&serde_json::json!({"companion": {"only": "yes"}})).is_err());
+}
+
+#[test]
+fn companion_only_is_dropped_where_the_computer_has_no_companion() {
+    let only = WindowPrefs::default()
+        .merged(&serde_json::json!({"companion": {"only": true}}))
+        .unwrap();
+    let limited = only.limited(&Can {
+        companion: false,
+        ..Can::ALL
+    });
+    assert!(!limited.companion.only && !limited.companion.on);
 }
