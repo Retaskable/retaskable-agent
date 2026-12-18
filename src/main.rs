@@ -377,6 +377,7 @@ async fn serve(args: ServeArgs<'_>, env: &Env) -> Result<()> {
         tracing::info!("{note}");
     }
     let lane_count = config::lanes(cfg, env);
+    let expert_only = retaskable_agent::expert_only::LiveExpertOnly::from(config::expert_only(cfg, env));
     let checks = runtime::setup_check_runner(env.clone());
     let view = Arc::new(agent_view(
         cfg,
@@ -507,6 +508,7 @@ async fn serve(args: ServeArgs<'_>, env: &Env) -> Result<()> {
             .and_then(|u| u.host_str().map(str::to_string))
             .unwrap_or_default(),
         tags: tag_list.clone(),
+        expert_only: expert_only.clone(),
         env: env.clone(),
         engine_choice: config::engine_choice(cfg, env),
         cursor_models: config::cursor_models(cfg, env),
@@ -628,6 +630,7 @@ async fn serve(args: ServeArgs<'_>, env: &Env) -> Result<()> {
         item_commands: &view.item_commands,
         machine: link::machine_name(env),
         runners: &runners,
+        expert_only: &expert_only,
     });
     // deploy-requests.md section 3.2: starts only for a kind this computer can run.
     retaskable_agent::deploy_requests::spawn_all(retaskable_agent::deploy_requests::SpawnArgs {
@@ -696,10 +699,11 @@ async fn serve(args: ServeArgs<'_>, env: &Env) -> Result<()> {
     settings.set_version(version);
     // A save on the settings page changes the list the next ask carries.
     {
-        let (tags, dir, env) = (tag_list.clone(), dir.to_path_buf(), env.clone());
+        let (tags, expert_only, dir, env) = (tag_list.clone(), expert_only.clone(), dir.to_path_buf(), env.clone());
         let mut saved = view.settings.subscribe();
         tokio::spawn(async move {
             while saved.changed().await.is_ok() {
+                expert_only.reread(&dir, &env);
                 if tags.reread(&dir, &env) {
                     log_tags(&tags.get());
                 }

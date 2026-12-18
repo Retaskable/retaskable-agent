@@ -407,6 +407,52 @@ async fn ci_slots_is_greyed_out_and_refused_when_the_variable_sets_it() {
     );
 }
 
+#[tokio::test]
+async fn saving_expert_only_round_trips_and_zeroes_the_ci_slots() {
+    let dir = tempfile::tempdir().unwrap();
+    let settings = ci_server(dir.path(), Env::empty());
+    assert_eq!(signed_in_settings(&settings).await["expertOnly"], json!(false));
+    let app = app(settings.clone());
+    let (cookie, csrf) = sign_in(&app, &settings).await;
+    let bad = post_setting(&app, &cookie, &csrf, json!({ "expertOnly": "yes" })).await;
+    assert_eq!(bad.status(), StatusCode::BAD_REQUEST);
+    let ok = post_setting(&app, &cookie, &csrf, json!({ "expertOnly": true })).await;
+    assert_eq!(ok.status(), StatusCode::OK);
+    assert_eq!(config::load(dir.path()).unwrap().machine.expert_only, Some(true));
+    let body = signed_in_settings(&settings).await;
+    assert_eq!(
+        (body["expertOnly"].clone(), body["ciSlots"].clone()),
+        (json!(true), json!(0))
+    );
+    let ok = post_setting(&app, &cookie, &csrf, json!({ "expertOnly": false })).await;
+    assert_eq!(ok.status(), StatusCode::OK);
+    assert_eq!(signed_in_settings(&settings).await["expertOnly"], json!(false));
+}
+
+#[tokio::test]
+async fn expert_only_is_greyed_out_and_refused_when_the_variable_sets_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let settings = ci_server(dir.path(), Env::from_pairs([("RETASKABLE_EXPERT_ONLY", "1")]));
+    let body = signed_in_settings(&settings).await;
+    assert_eq!(
+        (
+            body["expertOnly"].clone(),
+            body["envVars"]["RETASKABLE_EXPERT_ONLY"].clone()
+        ),
+        (json!(true), json!(true))
+    );
+    let app = app(settings.clone());
+    let (cookie, csrf) = sign_in(&app, &settings).await;
+    let res = post_setting(&app, &cookie, &csrf, json!({ "expertOnly": false })).await;
+    assert_eq!(res.status(), StatusCode::BAD_REQUEST);
+    assert!(
+        json_body(res).await["error"]
+            .as_str()
+            .unwrap()
+            .contains("RETASKABLE_EXPERT_ONLY")
+    );
+}
+
 fn write_project_config(dir: &std::path::Path) {
     std::fs::write(
         dir.join("config.json"),

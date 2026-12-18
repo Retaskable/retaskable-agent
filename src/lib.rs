@@ -43,6 +43,7 @@ pub mod engines;
 pub mod env;
 pub mod env_path;
 pub mod expert;
+pub mod expert_only;
 pub mod expert_queue;
 pub mod fs_util;
 pub mod gh_limit;

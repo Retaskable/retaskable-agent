@@ -134,6 +134,57 @@ fn ci_slots_prefers_the_env_then_the_file_then_the_default_of_1() {
 }
 
 #[test]
+fn expert_only_prefers_the_env_then_the_file_and_is_off_by_default() {
+    let mut cfg = ConfigFile::default();
+    assert!(!expert_only(&cfg, &Env::empty()));
+    cfg.machine.expert_only = Some(true);
+    assert!(expert_only(&cfg, &Env::empty()));
+    for (v, want) in [
+        ("1", true),
+        ("TRUE", true),
+        ("yes", true),
+        ("on", true),
+        ("0", false),
+        ("False", false),
+        ("no", false),
+        ("off", false),
+    ] {
+        assert_eq!(
+            expert_only(&cfg, &Env::from_pairs([("RETASKABLE_EXPERT_ONLY", v)])),
+            want,
+            "{v}"
+        );
+    }
+    // Anything else falls through to the file.
+    assert!(expert_only(
+        &cfg,
+        &Env::from_pairs([("RETASKABLE_EXPERT_ONLY", "maybe")])
+    ));
+    cfg.machine.expert_only = None;
+    assert!(!expert_only(
+        &cfg,
+        &Env::from_pairs([("RETASKABLE_EXPERT_ONLY", "maybe")])
+    ));
+}
+
+#[test]
+fn a_file_expert_only_that_is_not_a_boolean_is_dropped_and_ci_slots_is_0_while_it_is_on() {
+    let cfg = crate::config::parse(r#"{"version":2,"projects":[],"expertOnly":"yes","ciSlots":3}"#).unwrap();
+    assert_eq!(cfg.machine.expert_only, None);
+    assert_eq!(ci_slots(&cfg, &Env::empty()), 3);
+    let cfg = crate::config::parse(r#"{"version":2,"projects":[],"expertOnly":true,"ciSlots":3}"#).unwrap();
+    assert_eq!(ci_slots(&cfg, &Env::empty()), 0);
+    assert_eq!(ci_slots(&cfg, &Env::from_pairs([("RETASKABLE_CI_SLOTS", "5")])), 0);
+    assert_eq!(
+        ci_slots(
+            &cfg,
+            &Env::from_pairs([("RETASKABLE_EXPERT_ONLY", "off"), ("RETASKABLE_CI_SLOTS", "5")])
+        ),
+        5
+    );
+}
+
+#[test]
 fn ci_slots_accepts_0_to_8_and_anything_else_falls_through() {
     let mut cfg = ConfigFile::default();
     cfg.machine.ci_slots = 2;

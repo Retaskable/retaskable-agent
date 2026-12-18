@@ -1,6 +1,6 @@
 //! What each program needs to be wanted (docs/specs/programs.md "The code agent starts them"), and the names of its
-//! file, folder and log. The Chat Agent is always wanted: it is linked to the store or does nothing and says so. The CI
-//! runner is wanted when `ciSlots` isn't 0, Docker answers (never inside the agent's own Docker image, which has none)
+//! file, folder and log. The Chat Agent is wanted unless `expertOnly` is on: it is linked to the store or does nothing and says so. The CI
+//! runner is wanted when `ciSlots` isn't 0 (it is 0 while `expertOnly` is on), Docker answers (never inside the agent's own Docker image, which has none)
 //! and a linked project's base branch has `.agent-ci/`, with the GitHub repos of those projects as `AGENT_CI_REPO`.
 use std::future::Future;
 use std::path::Path;
@@ -36,8 +36,19 @@ pub fn ci_spec(data_dir: &Path) -> Spec {
     }
 }
 
-pub fn chat_plan() -> Plan {
-    Arc::new(|| Box::pin(async { Some(Want::default()) }))
+/// Wanted unless `expertOnly` is on (agent-settings.md section 3.1), read from the config as it is now; a config that
+/// won't read leaves it wanted.
+pub fn chat_plan(env: Env, data_dir: std::path::PathBuf) -> Plan {
+    Arc::new(move || {
+        let (env, dir) = (env.clone(), data_dir.clone());
+        Box::pin(async move {
+            let only =
+                tokio::task::spawn_blocking(move || config::load(&dir).is_ok_and(|c| config::expert_only(&c, &env)))
+                    .await
+                    .unwrap_or(false);
+            (!only).then(Want::default)
+        })
+    })
 }
 
 /// A project of this computer the CI runner may check.

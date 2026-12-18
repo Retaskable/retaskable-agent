@@ -410,7 +410,7 @@ pub fn start_all(env: &Env, data_dir: &Path, exe: Option<&Path>) -> Sidecars {
         env,
         data_dir.to_path_buf(),
         exe_dir.clone(),
-        plan::chat_plan(),
+        plan::chat_plan(env.clone(), data_dir.to_path_buf()),
         Timing::default(),
     );
     let ci = Sidecar::start(

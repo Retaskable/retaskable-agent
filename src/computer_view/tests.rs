@@ -109,6 +109,19 @@ fn the_tiers_say_what_smart_and_fast_mean_here_from_the_computers_own_settings()
 }
 
 #[test]
+fn the_view_says_expert_only_when_the_file_or_the_variable_turns_it_on() {
+    let dir = tempfile::tempdir().unwrap();
+    let cfg = config_in(dir.path(), json!({ "version": 2, "expertOnly": true }));
+    assert_eq!(view(&cfg, &Env::empty(), None, None, &[])["expertOnly"], json!(true));
+    let off = Env::from_pairs([("RETASKABLE_EXPERT_ONLY", "0")]);
+    assert!(!view(&cfg, &off, None, None, &[]).contains_key("expertOnly"));
+    let on = Env::from_pairs([("RETASKABLE_EXPERT_ONLY", "1")]);
+    let dir = tempfile::tempdir().unwrap();
+    let cfg = config_in(dir.path(), json!({ "version": 2 }));
+    assert_eq!(view(&cfg, &on, None, None, &[])["expertOnly"], json!(true));
+}
+
+#[test]
 fn an_empty_config_reads_as_the_defaults_and_leaves_the_optional_keys_out() {
     let dir = tempfile::tempdir().unwrap();
     let cfg = config::load(dir.path()).unwrap();
@@ -120,6 +133,7 @@ fn an_empty_config_reads_as_the_defaults_and_leaves_the_optional_keys_out() {
         "releases",
         "lanesAuto",
         "usesEngines",
+        "expertOnly",
     ] {
         assert!(!v.contains_key(absent), "{absent}");
     }

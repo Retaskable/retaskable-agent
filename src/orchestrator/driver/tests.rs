@@ -178,6 +178,7 @@ fn rig(lanes: u32, bases: &[&str]) -> Rig {
         machine: "my-pc".into(),
         environment: "retaskable.com".into(),
         tags: Default::default(),
+        expert_only: Default::default(),
         env: Env::empty(),
         engine_choice: EngineChoiceConfig::default(),
         cursor_models: Default::default(),

@@ -116,6 +116,10 @@ pub fn view(
     if let Some(c) = m.chore_lane {
         out.insert("choreLane".into(), json!(c));
     }
+    // Sent only when on: the site reads a computer that takes only expert sessions (agent-settings.md section 3.1).
+    if config::expert_only(cfg, env) {
+        out.insert("expertOnly".into(), json!(true));
+    }
     out.insert("concurrency".into(), json!(concurrency));
     let caps = &m.model_concurrency;
     if caps.opus.is_some() || caps.sonnet.is_some() {
