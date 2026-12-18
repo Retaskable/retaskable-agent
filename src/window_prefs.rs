@@ -349,10 +349,10 @@ pub fn companion_rect(screen: &Rect, scale: f64, c: &CompanionPrefs) -> Rect {
             (want.clamp(CARD_MIN * scale, CARD_MAX * scale).round() as u32).min(screen.w)
         }
     };
-    let x = screen.x + ((screen.w - w) / 2) as i32;
+    let x = screen.x + (screen.w.saturating_sub(w) / 2) as i32;
     let y = match c.edge {
         Edge::Top => screen.y,
-        Edge::Bottom => screen.y + (screen.h - h) as i32,
+        Edge::Bottom => screen.y + screen.h.saturating_sub(h) as i32,
     };
     Rect { x, y, w, h }
 }

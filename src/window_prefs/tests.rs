@@ -290,3 +290,24 @@ fn the_companion_never_shows_a_blank_frame() {
     assert!(script.contains("Companion is not available in this version of the app."));
     assert!(!script.contains("${"));
 }
+
+#[test]
+fn the_companion_on_a_screen_that_reports_no_size_does_not_panic() {
+    let empty = Rect {
+        x: 10,
+        y: 20,
+        w: 0,
+        h: 0,
+    };
+    for edge in [Edge::Bottom, Edge::Top] {
+        for width in [Width::Full, Width::Card] {
+            let c = CompanionPrefs {
+                edge,
+                width,
+                ..CompanionPrefs::default()
+            };
+            let r = companion_rect(&empty, 1.0, &c);
+            assert_eq!((r.x, r.y), (10, 20));
+        }
+    }
+}
