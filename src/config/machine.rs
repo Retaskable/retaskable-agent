@@ -73,6 +73,9 @@ pub struct MachineConfig {
     /// when it isn't a boolean.
     #[serde(default, deserialize_with = "deserialize_lenient")]
     pub expert_only: Option<bool>,
+    /// `noExperts` (agent-settings.md section 3.1): this computer takes no expert sessions. Dropped when it isn't a boolean.
+    #[serde(default, deserialize_with = "deserialize_lenient")]
+    pub no_experts: Option<bool>,
     /// The cloud this agent links to (`link::cloud_url`): `cloud.url`, retaskable.com when missing.
     #[serde(default)]
     pub cloud: CloudConfig,
@@ -100,6 +103,7 @@ impl Default for MachineConfig {
             budget: MachineBudget::default(),
             releases: None,
             expert_only: None,
+            no_experts: None,
             cloud: CloudConfig::default(),
         }
     }
@@ -506,15 +510,31 @@ pub fn ci_slots(cfg: &ConfigFile, env: &Env) -> u32 {
         })
 }
 
-/// "Expert sessions only": `RETASKABLE_EXPERT_ONLY` (on, true, 1, yes, or off, false, 0, no, in any case) over the file's
-/// `expertOnly`; anything else reads the file, and off is the default.
-pub fn expert_only(cfg: &ConfigFile, env: &Env) -> bool {
-    let word = env.get("RETASKABLE_EXPERT_ONLY");
+/// One on/off setting: the variable (on, true, 1, yes, or off, false, 0, no, in any case) over the file's value;
+/// anything else reads the file, and off is the default.
+fn flag(env: &Env, var: &str, file: Option<bool>) -> bool {
+    let word = env.get(var);
     match word.as_deref().map(str::trim) {
         Some(w) if ["on", "true", "1", "yes"].iter().any(|k| w.eq_ignore_ascii_case(k)) => true,
         Some(w) if ["off", "false", "0", "no"].iter().any(|k| w.eq_ignore_ascii_case(k)) => false,
-        _ => cfg.machine.expert_only.unwrap_or(false),
+        _ => file.unwrap_or(false),
     }
+}
+
+/// "Expert sessions only": `RETASKABLE_EXPERT_ONLY` over the file's `expertOnly`.
+pub fn expert_only(cfg: &ConfigFile, env: &Env) -> bool {
+    flag(env, "RETASKABLE_EXPERT_ONLY", cfg.machine.expert_only)
+}
+
+/// "No expert sessions": `RETASKABLE_NO_EXPERTS` over the file's `noExperts`. When "Expert sessions only" is on too,
+/// that wins and this reads off.
+pub fn no_experts(cfg: &ConfigFile, env: &Env) -> bool {
+    no_experts_set(cfg, env) && !expert_only(cfg, env)
+}
+
+/// "No expert sessions" as set, before "Expert sessions only" overrides it.
+pub fn no_experts_set(cfg: &ConfigFile, env: &Env) -> bool {
+    flag(env, "RETASKABLE_NO_EXPERTS", cfg.machine.no_experts)
 }
 
 /// "Local model": `RETASKABLE_LOCAL_MODEL` turns it on with that model's name, or off with

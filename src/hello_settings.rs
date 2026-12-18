@@ -19,11 +19,12 @@ use crate::tags;
 
 /// agent-settings.md section 3.2: the environment variables that set a computer-only setting. The settings page greys
 /// each one out and the hello lists it as set or not.
-pub const AGENT_ENV_VARS: [&str; 11] = [
+pub const AGENT_ENV_VARS: [&str; 12] = [
     "RETASKABLE_PORT",
     "RETASKABLE_LANES",
     "RETASKABLE_CI_SLOTS",
     "RETASKABLE_EXPERT_ONLY",
+    "RETASKABLE_NO_EXPERTS",
     "RETASKABLE_POLL_SEC",
     "RETASKABLE_TAGS",
     "RETASKABLE_LOCAL_MODEL",

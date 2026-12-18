@@ -120,6 +120,9 @@ pub fn view(
     if config::expert_only(cfg, env) {
         out.insert("expertOnly".into(), json!(true));
     }
+    if config::no_experts(cfg, env) {
+        out.insert("noExperts".into(), json!(true));
+    }
     out.insert("concurrency".into(), json!(concurrency));
     let caps = &m.model_concurrency;
     if caps.opus.is_some() || caps.sonnet.is_some() {

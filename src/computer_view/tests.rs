@@ -122,6 +122,17 @@ fn the_view_says_expert_only_when_the_file_or_the_variable_turns_it_on() {
 }
 
 #[test]
+fn the_view_says_no_experts_when_it_is_on_and_expert_only_is_not() {
+    let dir = tempfile::tempdir().unwrap();
+    let cfg = config_in(dir.path(), json!({ "version": 2, "noExperts": true }));
+    assert_eq!(view(&cfg, &Env::empty(), None, None, &[])["noExperts"], json!(true));
+    let off = Env::from_pairs([("RETASKABLE_NO_EXPERTS", "0")]);
+    assert!(!view(&cfg, &off, None, None, &[]).contains_key("noExperts"));
+    let only = Env::from_pairs([("RETASKABLE_EXPERT_ONLY", "1")]);
+    assert!(!view(&cfg, &only, None, None, &[]).contains_key("noExperts"));
+}
+
+#[test]
 fn an_empty_config_reads_as_the_defaults_and_leaves_the_optional_keys_out() {
     let dir = tempfile::tempdir().unwrap();
     let cfg = config::load(dir.path()).unwrap();
@@ -134,6 +145,7 @@ fn an_empty_config_reads_as_the_defaults_and_leaves_the_optional_keys_out() {
         "lanesAuto",
         "usesEngines",
         "expertOnly",
+        "noExperts",
     ] {
         assert!(!v.contains_key(absent), "{absent}");
     }
