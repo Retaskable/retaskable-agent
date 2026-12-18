@@ -65,6 +65,17 @@ pub fn release(dir: &Path, project: &str) {
     }
 }
 
+/// A project cloned on first resume (agent-settings.md section 4.9): off the hold list and recorded as seen, so neither the hold
+/// nor `RETASKABLE_START_PAUSED=1` pauses it at the restart that takes it, since resuming is what the person asked for.
+pub fn resumed(dir: &Path, project: &str) -> anyhow::Result<()> {
+    let mut seen = recorded(dir);
+    if !seen.iter().any(|p| p == project) {
+        seen.push(project.to_string());
+    }
+    let hold: Vec<String> = held(dir).into_iter().filter(|p| p != project).collect();
+    write(dir, &seen, &hold)
+}
+
 /// Takes `project` out of the file altogether (an unlinked project), from the list of projects paused at their first start
 /// and from the hold list.
 pub fn forget(dir: &Path, project: &str) -> anyhow::Result<()> {

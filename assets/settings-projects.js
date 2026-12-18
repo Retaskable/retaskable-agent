@@ -97,8 +97,11 @@
     var e = v.eligible;
     if (!e) return null;
     var rows = e.ready.map(function (p) {
-      return h("li", "proj", h("div", "who", h("span", "name", p.repo), h("div", "chips", chip("Ready", "ok")),
-        h("span", "why", "On this computer's list; it is copied here when first needed.")));
+      var row = h("li", "proj", h("div", "who", h("span", "name", p.repo),
+        h("div", "chips", p.cantClone ? chip("Can't clone", "warn") : chip("Ready", "ok")),
+        h("span", "why", p.cantClone || "On this computer's list; it is copied here when first needed.")));
+      if (v.canPause) row.append(button("Start working on it", "btn small", function () { return setPaused(p.id, false); }));
+      return row;
     }).concat(e.cant.map(function (p) {
       return h("li", "proj", h("div", "who", h("span", "name", p.repo), h("div", "chips", chip("Can't reach", "warn")),
         h("span", "why", p.why)));
