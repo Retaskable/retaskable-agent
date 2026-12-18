@@ -392,6 +392,16 @@ async fn serve(args: ServeArgs<'_>, env: &Env) -> Result<()> {
         checks.clone(),
     ));
     runtime::spawn_lane_size_pollers(&cfg.projects, &view.lane_sizes, lane_count);
+    // The computer's trust level for its projects' commands (auto-projects.md section 5.2): Guarded auto asks Claude on the cheap tier.
+    {
+        let gates = view.item_commands.gates();
+        gates.trust().set(config::trust(cfg, env));
+        let work = view.work.clone();
+        gates.set_auto(
+            retaskable_agent::command_safety::claude_judge(env.clone(), config::cursor_models(cfg, env)),
+            move |project| work.wake(project),
+        );
+    }
     // docs/specs/docker.md section 8: a new computer comes up paused, until someone resumes it.
     let ids: Vec<String> = view.projects.iter().map(|p| p.id.clone()).collect();
     retaskable_agent::start_paused::apply(dir, env, &ids, |project, why| {
@@ -703,10 +713,15 @@ async fn serve(args: ServeArgs<'_>, env: &Env) -> Result<()> {
     // A save on the settings page changes the list the next ask carries.
     {
         let (tags, expert_only, dir, env) = (tag_list.clone(), expert_only.clone(), dir.to_path_buf(), env.clone());
+        let gates = view.item_commands.gates().clone();
         let mut saved = view.settings.subscribe();
         tokio::spawn(async move {
             while saved.changed().await.is_ok() {
                 expert_only.reread(&dir, &env);
+                // A changed trust level applies to the versions already waiting.
+                if gates.trust().reread(&dir, &env) {
+                    gates.sweep();
+                }
                 if tags.reread(&dir, &env) {
                     log_tags(&tags.get());
                 }

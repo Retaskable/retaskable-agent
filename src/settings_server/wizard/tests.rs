@@ -250,6 +250,7 @@ fn commands_wait_for_the_owner_on_the_site_and_the_step_passes_when_none_do() {
         lines: Vec::new(),
         text: "checks: `npm test` → `npm run e2e`".into(),
         by: Some("sam".into()),
+        why: None,
     }];
     let (state, step) = state_of(&f, "commands");
     assert_eq!(state, State::Needs);

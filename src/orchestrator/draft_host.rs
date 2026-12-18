@@ -553,7 +553,7 @@ mod tests {
 }
 
 /// One read-only session on the scout tier with no shell, in a scratch directory: the answer's structured part, or the reason there is none.
-async fn ask_session(
+pub(crate) async fn ask_session(
     env: Env,
     models: CursorModels,
     budget: f64,

@@ -175,6 +175,8 @@ pub struct WaitingCommands {
     pub text: String,
     pub lines: Vec<crate::allowed_commands::CommandLine>,
     pub by: Option<String>,
+    /// Why Guarded auto left it waiting.
+    pub why: Option<String>,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -404,7 +406,7 @@ fn commands_step(f: &Facts) -> Step {
     let rows: Vec<Value> = f
         .waiting
         .iter()
-        .map(|w| json!({ "id": w.id, "project": w.project, "version": w.version, "text": w.text, "lines": w.lines, "by": w.by }))
+        .map(|w| json!({ "id": w.id, "project": w.project, "version": w.version, "text": w.text, "lines": w.lines, "by": w.by, "why": w.why }))
         .collect();
     if f.waiting.is_empty() {
         return step

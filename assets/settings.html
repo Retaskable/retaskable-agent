@@ -225,7 +225,7 @@
               <p class="hint" id="ciHint" hidden></p>
               <button type="button" class="btn save" id="saveCi">Save</button>
             </div>
-            <div class="field group" id="expertOnlyGroup">
+            <div id="trustMount"></div><div class="field group" id="expertOnlyGroup">
               <div class="check"><input id="expertOnly" type="checkbox" /><label for="expertOnly">Expert sessions only</label></div>
               <p class="hint">This computer runs only your expert sessions: no backlog work, CI or Chat Agent.</p>
               <p class="hint" id="expertOnlyHint" hidden></p>
@@ -315,7 +315,7 @@
 <script nonce="{{NONCE}}">
 {{RT_JS}}
 {{SECRETS_JS}}
-{{PROJECTS_JS}}
+{{PROJECTS_JS}}{{TRUST_JS}}
 {{WIZARD_JS}}
 </script>
 <!-- The programs tabs (RT.programs) before the page script below, which calls RT.programs.init as it loads. -->
@@ -413,7 +413,7 @@
     { groupId: "tagsGroup", hintId: "tagsHint", vars: ["RETASKABLE_TAGS"] },
     { groupId: "portGroup", hintId: "portHint", vars: ["RETASKABLE_PORT"] },
     { groupId: "pollGroup", hintId: "pollHint", vars: ["RETASKABLE_POLL_SEC"] },
-    { groupId: "ciGroup", hintId: "ciHint", vars: ["RETASKABLE_CI_SLOTS"] },
+    { groupId: "ciGroup", hintId: "ciHint", vars: ["RETASKABLE_CI_SLOTS"] }, { groupId: "trustGroup", hintId: "trustHint", vars: ["RETASKABLE_TRUST"] },
     { groupId: "expertOnlyGroup", hintId: "expertOnlyHint", vars: ["RETASKABLE_EXPERT_ONLY"] },
     { groupId: "noExpertsGroup", hintId: "noExpertsHint", vars: ["RETASKABLE_NO_EXPERTS"] },
     { groupId: "localGroup", hintId: "localHint", vars: ["RETASKABLE_LOCAL_MODEL", "RETASKABLE_LOCAL_URL"] },
@@ -468,7 +468,7 @@
     $("pollIntervalSec").value = s.pollIntervalSec;
     $("ciGroup").hidden = s.ciSlots === undefined;
     if (s.ciSlots !== undefined) $("ciSlots").value = s.ciSlots;
-    $("expertOnly").checked = !!s.expertOnly;
+    RT.trust.show(s); $("expertOnly").checked = !!s.expertOnly;
     $("noExperts").checked = !!s.noExperts;
     $("lanesNote").textContent = s.lanes + (s.lanes === 1 ? " lane" : " lanes") + " (set on retaskable.com or in config.json).";
     $("localEnabled").checked = s.local.enabled;
@@ -932,7 +932,7 @@
   $("saveCi").addEventListener("click", function () {
     save({ ciSlots: Number($("ciSlots").value) });
   });
-  $("saveExpertOnly").addEventListener("click", function () {
+  RT.trust.init(save); $("saveExpertOnly").addEventListener("click", function () {
     save({ expertOnly: $("expertOnly").checked });
   });
   $("saveNoExperts").addEventListener("click", function () { save({ noExperts: $("noExperts").checked }); });

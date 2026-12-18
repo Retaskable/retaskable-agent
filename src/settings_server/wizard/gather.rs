@@ -145,6 +145,7 @@ impl SettingsServer {
                     text: w.text,
                     lines: w.lines,
                     by: w.by,
+                    why: w.why,
                 })
             })
             .collect()

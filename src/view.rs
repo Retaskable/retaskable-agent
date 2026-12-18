@@ -887,7 +887,12 @@ impl AgentView {
     /// approval, with the text to show. The values are never sent.
     pub fn commands_waiting_json(&self, project: &str) -> Option<Value> {
         let w = self.item_commands.gates().waiting(project)?;
-        Some(json!({ "version": w.version, "text": w.text, "by": w.by }))
+        let mut out = json!({ "version": w.version, "text": w.text, "by": w.by });
+        // Guarded auto's reason it didn't approve (auto-projects.md section 5.2), shown where the waiting version is.
+        if let Some(why) = w.why {
+            out["why"] = json!(why);
+        }
+        Some(out)
     }
 
     /// The snapshot's `items` and `milestones` (09.2): the items this agent holds a

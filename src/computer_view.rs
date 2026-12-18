@@ -123,6 +123,8 @@ pub fn view(
     if config::no_experts(cfg, env) {
         out.insert("noExperts".into(), json!(true));
     }
+    // Always sent: the site shows the computer's trust level and what its waiting commands do (auto-projects.md section 5.2).
+    out.insert("trust".into(), json!(config::trust(cfg, env).name()));
     out.insert("concurrency".into(), json!(concurrency));
     let caps = &m.model_concurrency;
     if caps.opus.is_some() || caps.sonnet.is_some() {

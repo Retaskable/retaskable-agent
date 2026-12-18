@@ -127,9 +127,11 @@ fn computer(v: &Value) -> Check {
             "tags",
             "network",
             "releases",
+            "trust",
         ],
         "computer",
     )?;
+    optional(c, "trust", |v| one_of(v, "computer.trust", &["full", "guarded", "ask"]))?;
     optional(c, "releases", |v| {
         let r = object(v, "computer.releases")?;
         unknown_keys(r, &["on", "why"], "computer.releases")?;
@@ -589,9 +591,10 @@ fn state(v: &Value, patch: bool) -> Check {
     }
     optional(s, "commandsWaiting", |v| {
         let c = object(v, "commandsWaiting")?;
-        unknown_keys(c, &["version", "text", "by"], "commandsWaiting")?;
+        unknown_keys(c, &["version", "text", "by", "why"], "commandsWaiting")?;
         int(required(c, "version")?, "version", 1)?;
         text(required(c, "text")?, "text", 0, 2000)?;
+        optional(c, "why", |why| text(why, "why", 0, 600))?;
         match required(c, "by")? {
             Value::Null => Ok(()),
             by => text(by, "by", 0, 100),

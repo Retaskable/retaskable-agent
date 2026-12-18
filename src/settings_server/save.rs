@@ -16,6 +16,7 @@ use crate::network::{self, NetworkAccess};
 use crate::password;
 use crate::store::MachineStore;
 use crate::tags;
+use crate::trust::Trust;
 
 /// What a save needs: the agent's directory and environment. The settings page and `retaskable
 /// link`'s setup questions (`setup_questions.rs`) both save through it.
@@ -148,6 +149,21 @@ impl Saver<'_> {
         self.validate_expert_only()?;
         config::save_machine_settings(self.dir, |obj| {
             obj.insert("expertOnly".to_string(), json!(on));
+        })?;
+        Ok(())
+    }
+
+    /// agent-settings.md section 3.1: "Trust level: Full auto, Guarded auto or Ask each time." Refused while `RETASKABLE_TRUST`
+    /// sets it, and for any other word.
+    pub(crate) fn validate_trust(&self, word: &str) -> Result<Trust, SaveError> {
+        self.env_gate("RETASKABLE_TRUST")?;
+        Trust::parse(word).ok_or_else(|| SaveError::Invalid("The trust level is full, guarded or ask.".to_string()))
+    }
+
+    pub(crate) fn save_trust(&self, word: &str) -> Result<(), SaveError> {
+        let level = self.validate_trust(word)?;
+        config::save_machine_settings(self.dir, |obj| {
+            obj.insert("trust".to_string(), json!(level.name()));
         })?;
         Ok(())
     }
@@ -381,6 +397,9 @@ impl Saver<'_> {
         if update.expert_only.is_some() {
             self.validate_expert_only()?;
         }
+        if let Some(word) = &update.trust {
+            self.validate_trust(word)?;
+        }
         if let Some(on) = update.no_experts {
             self.validate_no_experts(on, update.expert_only)?;
         }
@@ -428,6 +447,9 @@ impl Saver<'_> {
         }
         if let Some(on) = update.expert_only {
             self.save_expert_only(on)?;
+        }
+        if let Some(word) = &update.trust {
+            self.save_trust(word)?;
         }
         if let Some(on) = update.no_experts {
             self.save_no_experts(on)?;
@@ -556,6 +578,8 @@ pub(crate) struct SettingsUpdate {
     pub(super) ci_slots: Option<u32>,
     pub(super) expert_only: Option<bool>,
     pub(super) no_experts: Option<bool>,
+    /// `full`, `guarded` or `ask`.
+    pub(super) trust: Option<String>,
     pub(super) local: Option<LocalUpdate>,
     pub(super) engine: Option<String>,
     pub(super) models: Option<TierModelsUpdate>,

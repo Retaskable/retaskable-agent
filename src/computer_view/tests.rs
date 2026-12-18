@@ -74,7 +74,7 @@ fn the_view_is_every_machine_setting_in_computer_views_shapes() {
                 "drafter": "default", "chat": "default", "writer": "default" } },
             "cloud": "https://staging.retaskable.com", "backlog": BACKLOG,
             "tags": { "found": ["linux"], "added": [], "removed": [] },
-            "network": false,
+            "network": false, "trust": "guarded",
         })
     );
 }
@@ -119,6 +119,23 @@ fn the_view_says_expert_only_when_the_file_or_the_variable_turns_it_on() {
     let dir = tempfile::tempdir().unwrap();
     let cfg = config_in(dir.path(), json!({ "version": 2 }));
     assert_eq!(view(&cfg, &on, None, None, &[])["expertOnly"], json!(true));
+}
+
+#[test]
+fn the_view_always_says_the_trust_level_guarded_unless_the_file_or_the_variable_says_otherwise() {
+    let dir = tempfile::tempdir().unwrap();
+    let cfg = config_in(dir.path(), json!({ "version": 2 }));
+    assert_eq!(view(&cfg, &Env::empty(), None, None, &[])["trust"], json!("guarded"));
+    let cfg = config_in(dir.path(), json!({ "version": 2, "trust": "ask" }));
+    assert_eq!(view(&cfg, &Env::empty(), None, None, &[])["trust"], json!("ask"));
+    let full = Env::from_pairs([("RETASKABLE_TRUST", "full")]);
+    assert_eq!(view(&cfg, &full, None, None, &[])["trust"], json!("full"));
+    let junk = Env::from_pairs([("RETASKABLE_TRUST", "yolo")]);
+    assert_eq!(
+        view(&cfg, &junk, None, None, &[])["trust"],
+        json!("ask"),
+        "a bad word reads the file"
+    );
 }
 
 #[test]

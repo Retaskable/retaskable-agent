@@ -442,6 +442,7 @@ mod runs_mode;
 mod setup_check;
 mod setup_tools;
 mod sweep2;
+mod trust;
 mod wire;
 use more::run_cmd;
 
