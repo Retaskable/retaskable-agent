@@ -9,8 +9,8 @@ use std::sync::LazyLock;
 use regex::Regex;
 use serde_json::{Map, Value, json};
 
-use crate::design_board::DesignError;
 use crate::engines::engine::{EngineId, LocalTarget, SessionSpec, ephemeral_readonly_spec};
+use crate::ideas::ask_error::AskError;
 use crate::prompt::render_prompt;
 use crate::text::truncate_utf16;
 
@@ -291,7 +291,7 @@ pub fn prompt(text: &str) -> anyhow::Result<String> {
     render_prompt(TEMPLATE, &[("text", crate::text::truncate(text, 4000))])
 }
 
-/// The session's `SessionSpec`: the design board's kind (read-only, fresh, no shell, a scratch directory), answering [`schema`].
+/// The session's `SessionSpec`: a read-only, fresh session with no shell in a scratch directory, answering [`schema`].
 pub fn spec(prompt: String, model: &str, budget_usd: f64, cwd: PathBuf, local: Option<LocalTarget>) -> SessionSpec {
     ephemeral_readonly_spec(
         Some(EngineId::Claude),
@@ -312,7 +312,7 @@ pub fn spec(prompt: String, model: &str, budget_usd: f64, cwd: PathBuf, local: O
 pub async fn read_text<F, Fut>(text: &str, ask: F) -> Read
 where
     F: FnOnce(String) -> Fut,
-    Fut: Future<Output = Result<Value, DesignError>>,
+    Fut: Future<Output = Result<Value, AskError>>,
 {
     if let Some(understood) = rule_read(text) {
         return Read::Split(understood);
@@ -503,7 +503,7 @@ mod tests {
         })
         .await;
         assert_eq!(split(Some(r)).ideas.len(), 2);
-        let r = read_text("The header is odd", |_| async { Err(DesignError::conflict("no")) }).await;
+        let r = read_text("The header is odd", |_| async { Err(AskError::conflict("no")) }).await;
         assert_eq!(r, Read::Sort(later()));
         let r = read_text("The header is odd", |_| async { Ok(json!({ "kind": "bug" })) }).await;
         assert_eq!(r, Read::Sort(later()));

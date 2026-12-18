@@ -9,7 +9,6 @@
 //! (`keep.rs`) and sent again after a restart.
 //!
 //! A kind is added by registering one [`Handler`]; the puller itself knows nothing of any kind.
-pub mod design;
 pub mod draft_wanted;
 pub mod finish_steps;
 pub mod fix_requested;

@@ -10,7 +10,7 @@ use std::time::{Duration, Instant};
 
 use serde_json::Value;
 
-use crate::design_board::DesignError;
+use crate::ideas::ask_error::AskError;
 
 use super::sort_idea::{Read, SortKind, pictured, read_text};
 use super::store::{IdeaState, Ideas, StoreIdea};
@@ -77,7 +77,7 @@ impl Tries {
 pub async fn sort_raw<F, Fut>(ideas: &Ideas<'_>, tries: &mut Tries, mut ask: F) -> usize
 where
     F: FnMut(String) -> Fut,
-    Fut: Future<Output = Result<Value, DesignError>>,
+    Fut: Future<Output = Result<Value, AskError>>,
 {
     let now = Instant::now();
     if !tries.listing_due(now) {
@@ -173,19 +173,19 @@ mod tests {
         format!("http://{addr}")
     }
 
-    fn many() -> Result<Value, DesignError> {
+    fn many() -> Result<Value, AskError> {
         Ok(json!({ "reason": "two asks", "ideas": [
             { "title": "Save works again", "experience": "Pressing save does nothing", "kind": "bug" },
             { "title": "A dark mode", "experience": "I want it dark at night", "kind": "idea" } ] }))
     }
 
-    fn one() -> Result<Value, DesignError> {
+    fn one() -> Result<Value, AskError> {
         Ok(json!({ "reason": "one ask", "ideas": [
             { "title": "Save works again", "experience": "Pressing save does nothing", "kind": "bug" } ] }))
     }
 
     /// Reads the list with one pass of [`sort_raw`], answering every ask with `ask`; returns what was written.
-    async fn run(list: Value, ask: Result<Value, DesignError>, refuse: bool) -> (usize, Vec<(String, Value)>) {
+    async fn run(list: Value, ask: Result<Value, AskError>, refuse: bool) -> (usize, Vec<(String, Value)>) {
         let sent: Sent = Default::default();
         let base = store(sent.clone(), list, refuse).await;
         let client = crate::backlog::Client::new(&base);
@@ -248,7 +248,7 @@ mod tests {
             ("idea_split", 1)
         );
         let list = json!([row("i1", json!({ "title": "Add a dark mode" }))]);
-        let (done, sent) = run(list, Err(DesignError::conflict("not asked")), false).await;
+        let (done, sent) = run(list, Err(AskError::conflict("not asked")), false).await;
         assert_eq!(done, 1);
         assert_eq!(
             sent[0].1,
@@ -277,12 +277,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_failed_read_marks_it_later_once_and_a_retry_that_fails_again_writes_nothing() {
-        let (done, sent) = run(
-            json!([row("i1", json!({}))]),
-            Err(DesignError::conflict("offline")),
-            false,
-        )
-        .await;
+        let (done, sent) = run(json!([row("i1", json!({}))]), Err(AskError::conflict("offline")), false).await;
         assert_eq!(done, 1);
         assert_eq!(
             sent,
@@ -292,7 +287,7 @@ mod tests {
             )]
         );
         let marked = row("i1", json!({ "sort": { "kind": "later" } }));
-        let (done, sent) = run(json!([marked.clone()]), Err(DesignError::conflict("offline")), false).await;
+        let (done, sent) = run(json!([marked.clone()]), Err(AskError::conflict("offline")), false).await;
         assert_eq!((done, sent.len()), (0, 0));
         // And when the computer is back, the later one is understood.
         let (done, sent) = run(json!([marked]), one(), false).await;

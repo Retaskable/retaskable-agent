@@ -40,7 +40,7 @@ impl Look {
     }
 }
 
-/// Whether the row waits for a person with no word to say: a plan for approval, its design review or a release note.
+/// Whether the row waits for a person with no word to say: a plan for approval or a release note.
 fn let_go_state(row: &Draft) -> bool {
     row.status.as_deref() == Some("needs_person") && row.detail.as_deref() == Some("awaiting_approval")
 }

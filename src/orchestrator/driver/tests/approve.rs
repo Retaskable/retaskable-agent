@@ -9,8 +9,6 @@ use crate::test_support::{git, repo_with_origin, run};
 use crate::view::DraftCommand;
 use std::path::{Path, PathBuf};
 
-mod design;
-
 /// Every call the host was asked for, in order, and what `gh pr merge` and the rebase answer.
 #[derive(Default)]
 pub(super) struct Host {
@@ -113,8 +111,7 @@ async fn store(intake: Value) -> (String, Asked) {
                     "draft_take" => json!({ "token": "lease-d", "draft": { "intake": intake,
                         "id": "d1", "status": "needs_person", "detail": "awaiting_approval", "titles": ["Charts"],
                         "prUrl": "https://github.com/o/r/pull/9", "branch": "retaskable/spec-d1-charts",
-                        "itemIds": ["charts-1"], "requestedBy": "ada", "sessionId": "sess-1",
-                        "needsDesign": intake["needsDesign"] } }),
+                        "itemIds": ["charts-1"], "requestedBy": "ada", "sessionId": "sess-1" } }),
                     "upsert_from_specs" => json!({ "added": ["charts-1"] }),
                     "specs_commit" => Value::Null,
                     "list" => json!([]),
@@ -488,20 +485,4 @@ async fn a_merge_into_main_squashes_and_deletes_its_branch_whatever_the_settings
     .await;
     assert_eq!(host.calls()[0], "merge 9 delete=false");
     assert_eq!(*host.squashes.lock().unwrap(), [false]);
-}
-
-#[tokio::test]
-async fn an_approve_on_a_plan_waiting_for_its_design_review_merges_nothing_and_lets_go_of_the_draft() {
-    let (host, asked, sent, _root) = press(Setup {
-        intake: json!({ "needsDesign": true }),
-        ..Default::default()
-    })
-    .await;
-    assert!(host.calls().is_empty(), "no merge, no rebase: {:?}", host.calls());
-    assert!(sent.is_empty() && upserts(&asked).is_empty());
-    assert!(ops(&asked).contains(&"draft_release".to_string()));
-    // A plan whose review is over (or never was) is approved as before.
-    let (host, _asked, sent, _root) = press(Setup::default()).await;
-    assert_eq!(host.calls()[0], "merge 9 delete=true");
-    assert_eq!(sent[0]["status"], "merged");
 }

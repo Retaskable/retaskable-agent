@@ -2,14 +2,14 @@ use super::*;
 use crate::view::DraftCommand;
 
 #[test]
-fn the_design_presses_are_rows_now_and_refused_pushed() {
+fn a_design_command_from_an_old_hub_is_refused_not_run() {
     let v = view();
     v.item_commands.set_runs(true);
     let noop = |_: i32| {};
     for name in ["draft_skip_design", "board_design_write"] {
         let answer = run_cmd(&cmd(name, json!({ "draftId": "d1" })), &v, &noop);
         assert_eq!(answer["type"], "nack", "{name}");
-        assert_eq!(answer["reason"], PULLED_REFUSAL, "{name}");
+        assert_ne!(answer["reason"], PULLED_REFUSAL, "{name}");
     }
     assert!(v.item_commands.take_drafts("one").is_empty(), "nothing was queued");
 }

@@ -1,13 +1,13 @@
 //! A spec draft's details on the shared backlog, from the holder's side (`draft_details_get`, `draft_details_report`;
 //! team-state-on-server.md section 3.3, TS `draftDetailsSync.ts`). The store keeps what the plan's page shows beside its status
-//! (its request, questions, timeline, files, and, for a plan whose change people will see, `designReview`); the holder writes a
+//! (its request, questions, timeline, files); the holder writes a
 //! patch of only the changed fields, over the version it read: a stale version is refused with `conflict`.
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
 
 use super::{BacklogError, Client};
 
-/// A draft's details record: its version, and the fields (`designReview` is the review's JSON as text).
+/// A draft's details record: its version, and the fields.
 #[derive(Debug, Clone, Default, PartialEq, Deserialize)]
 pub struct DraftDetailsRecord {
     #[serde(default)]

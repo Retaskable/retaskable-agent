@@ -10,8 +10,6 @@ use futures_util::future::BoxFuture;
 use super::driver::{DraftHost, DraftJob};
 use super::session::watch_for;
 use crate::config::{CursorModels, Engine, EngineChoiceConfig, ProjectConfig};
-use crate::design_board::DesignError;
-use crate::design_board::session::{layout_spec, sentence_spec};
 use crate::drafts::failure::{failure_reason, retry_text};
 use crate::drafts::land;
 use crate::drafts::session::{Session, Start, drafter_tier, parse_result, session_spec};
@@ -20,6 +18,7 @@ use crate::engines::cursor::with_project;
 use crate::engines::engine::{LocalTarget, SessionSpec};
 use crate::engines::{Role, TranscriptSink, describe_failure, engine_for, engine_of, place, run_session, start_engine};
 use crate::env::Env;
+use crate::ideas::ask_error::AskError;
 use crate::ideas::sort_idea::spec as sort_spec;
 use crate::implementer::{Interrupted, publish};
 use crate::tiers::{LOCAL, SONNET, floor};
@@ -152,7 +151,6 @@ impl DraftHost for ClaudeDrafts {
                         branch: &job.branch,
                         base_branch: &project.base_branch,
                         retry: &retry,
-                        design_kit: &job.design_kit,
                         engine: chosen,
                         tier,
                         budget: &project.budget,
@@ -292,7 +290,7 @@ impl DraftHost for ClaudeDrafts {
         .filter(|s| !s.is_empty())
     }
 
-    fn design_files(&self, project: &ProjectConfig, dir: &Path) -> Result<Vec<crate::drafts::files::DraftFile>> {
+    fn changed_files(&self, project: &ProjectConfig, dir: &Path) -> Result<Vec<crate::drafts::files::DraftFile>> {
         crate::drafts::files::draft_files(dir, &project.base_branch)
     }
 
@@ -300,66 +298,14 @@ impl DraftHost for ClaudeDrafts {
         crate::drafts::files::draft_files(dir, &project.base_branch).map(|f| f.is_empty())
     }
 
-    /// One read-only Claude session on the scout tier with no shell, in a scratch directory (`design_board::session`).
-    fn design_layout(
-        &self,
-        project: &ProjectConfig,
-        prompt: String,
-    ) -> BoxFuture<'static, Result<serde_json::Value, DesignError>> {
-        let (env, models, budget) = (self.env.clone(), self.cursor_models.clone(), project.budget.ask_usd);
-        Box::pin(design_session(env, models, budget, prompt, layout_spec, "a layout"))
-    }
-
-    /// The same kind of session, asked for one plain sentence again (`design_board::keep`).
-    fn design_sentence(
-        &self,
-        project: &ProjectConfig,
-        prompt: String,
-    ) -> BoxFuture<'static, Result<serde_json::Value, DesignError>> {
-        let (env, models, budget) = (self.env.clone(), self.cursor_models.clone(), project.budget.ask_usd);
-        Box::pin(design_session(env, models, budget, prompt, sentence_spec, "a sentence"))
-    }
-
-    /// The project's kit: the stored one while its fingerprint still matches, else a fresh read-only look at the checkout, its names
-    /// tidied by one session (`kit::store::kit_for`). Retaskable's library when the project has no folder here.
-    fn project_kit(
-        &self,
-        project: &ProjectConfig,
-        client: Arc<crate::backlog::Client>,
-        repo: u64,
-        token: String,
-        machine: String,
-    ) -> BoxFuture<'static, crate::kit::Kit> {
-        let (env, models, budget) = (self.env.clone(), self.cursor_models.clone(), project.budget.ask_usd);
-        let root = PathBuf::from(&project.repo_path);
-        Box::pin(async move {
-            if !root.is_dir() {
-                return crate::kit::library();
-            }
-            let store = crate::kit::store::KitStore {
-                client: &client,
-                repo,
-                token: &token,
-                machine: &machine,
-            };
-            let summarise = |digest: String| async move {
-                let prompt = crate::kit::summary_prompt(&digest).ok()?;
-                design_session(env, models, budget, prompt, crate::kit::summary_spec, "a kit")
-                    .await
-                    .ok()
-            };
-            crate::kit::store::kit_for(&root, Some(&store), Some(summarise), false).await
-        })
-    }
-
     /// One read-only session sorting a person's idea (`ideas::sort_idea`).
     fn sort_idea(
         &self,
         project: &ProjectConfig,
         prompt: String,
-    ) -> BoxFuture<'static, Result<serde_json::Value, DesignError>> {
+    ) -> BoxFuture<'static, Result<serde_json::Value, AskError>> {
         let (env, models, budget) = (self.env.clone(), self.cursor_models.clone(), project.budget.ask_usd);
-        Box::pin(design_session(env, models, budget, prompt, sort_spec, "a sort"))
+        Box::pin(ask_session(env, models, budget, prompt, sort_spec, "a sort"))
     }
 
     /// One read-only session naming the Map's parts (`map::label`).
@@ -367,9 +313,9 @@ impl DraftHost for ClaudeDrafts {
         &self,
         project: &ProjectConfig,
         prompt: String,
-    ) -> BoxFuture<'static, Result<serde_json::Value, DesignError>> {
+    ) -> BoxFuture<'static, Result<serde_json::Value, AskError>> {
         let (env, models, budget) = (self.env.clone(), self.cursor_models.clone(), project.budget.ask_usd);
-        Box::pin(design_session(
+        Box::pin(ask_session(
             env,
             models,
             budget,
@@ -427,7 +373,6 @@ mod tests {
             follow_up: "Revise it.".into(),
             usage: None,
             sessions: Default::default(),
-            design_kit: String::new(),
         };
         let first = host.run(job("fresh-id", false)).await.unwrap();
         assert_eq!(first.session_id.as_deref(), Some("chat-1"));
@@ -473,7 +418,6 @@ mod tests {
             follow_up: "Revise it.".into(),
             usage: Some(usage),
             sessions: Default::default(),
-            design_kit: String::new(),
         })
         .await
         .unwrap();
@@ -530,7 +474,6 @@ mod tests {
                 follow_up: String::new(),
                 usage: None,
                 sessions: Default::default(),
-                design_kit: String::new(),
             })
             .await
             .unwrap();
@@ -595,7 +538,6 @@ mod tests {
             follow_up: String::new(),
             usage: None,
             sessions: sessions.clone(),
-            design_kit: String::new(),
         };
         let task = tokio::spawn(host.run(job));
         let rows = sessions.rows_when_running().await;
@@ -610,29 +552,29 @@ mod tests {
     }
 }
 
-/// One read-only session of the design board (`designSession`): the answer's structured part, or the reason there is none.
-async fn design_session(
+/// One read-only session on the scout tier with no shell, in a scratch directory: the answer's structured part, or the reason there is none.
+async fn ask_session(
     env: Env,
     models: CursorModels,
     budget: f64,
     prompt: String,
     spec: fn(String, &str, f64, std::path::PathBuf, Option<LocalTarget>) -> SessionSpec,
     answer: &str,
-) -> Result<serde_json::Value, DesignError> {
+) -> Result<serde_json::Value, AskError> {
     let placed = place(Engine::Claude, Role::Assistant, &env, &models)
-        .map_err(|e| DesignError::conflict(format!("the designs can't be drawn: {e:#}")))?;
+        .map_err(|e| AskError::conflict(format!("the session can't be run: {e:#}")))?;
     let spec = spec(prompt, "haiku", budget, std::env::temp_dir(), None);
-    let engine = engine_of(spec.engine).map_err(|e| DesignError::conflict(format!("{e:#}")))?;
-    let result = run_session(engine.as_ref(), &placed.bin, &spec, "design", None, Default::default())
+    let engine = engine_of(spec.engine).map_err(|e| AskError::conflict(format!("{e:#}")))?;
+    let result = run_session(engine.as_ref(), &placed.bin, &spec, "ask", None, Default::default())
         .await
-        .map_err(|e| DesignError::conflict(format!("{e:#}")))?;
+        .map_err(|e| AskError::conflict(format!("{e:#}")))?;
     if !result.ok {
-        return Err(DesignError::conflict(crate::text::truncate(
+        return Err(AskError::conflict(crate::text::truncate(
             &format!("Claude {}.", describe_failure(&result, budget)),
             280,
         )));
     }
     result
         .structured
-        .ok_or_else(|| DesignError::conflict(format!("Claude finished without {answer}.")))
+        .ok_or_else(|| AskError::conflict(format!("Claude finished without {answer}.")))
 }

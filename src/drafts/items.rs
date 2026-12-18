@@ -159,7 +159,7 @@ pub fn with_milestones(items: Vec<PlanItem>, dir: &Path) -> Vec<PlanItem> {
 }
 
 /// Each item's kind by id, and the kinds of all of them in order when every one is a tweak or a feature (none otherwise): the
-/// facts the store decides a plan's tier and design review from (`itemKinds`).
+/// facts the store decides a plan's tier from (`itemKinds`).
 pub fn kinds_of(items: &[PlanItem]) -> (std::collections::BTreeMap<String, String>, Vec<String>) {
     let by_id = (items.iter())
         .filter_map(|i| Some((i.id.clone(), i.kind.clone()?)))
