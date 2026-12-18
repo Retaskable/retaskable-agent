@@ -105,7 +105,7 @@ impl Default for CompanionPrefs {
     fn default() -> Self {
         Self {
             on: false,
-            height: 150,
+            height: 200,
             text: 1.0,
             edge: Edge::Bottom,
             width: Width::Full,

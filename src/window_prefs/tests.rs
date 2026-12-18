@@ -16,7 +16,7 @@ fn the_defaults_are_the_contracts() {
         json!({
             "mode": "windowed", "size": "1200x800", "zoom": 1.0, "onTop": false, "rememberPlace": true,
             "launchAtLogin": false, "backgroundSaver": true, "closeKeepsRunning": true,
-            "companion": {"on": false, "height": 150, "text": 1.0, "edge": "bottom", "width": "full",
+            "companion": {"on": false, "height": 200, "text": 1.0, "edge": "bottom", "width": "full",
                           "startWithApp": false, "hideWhenIdle": false, "only": false},
             "can": {"onTop": true, "launchAtLogin": true, "borderless": true, "fullscreen": true, "companion": true}
         })
@@ -48,7 +48,7 @@ fn a_partial_update_changes_only_what_it_names_and_drops_unknown_keys_and_place(
         .unwrap();
     assert_eq!(p.mode, Mode::Borderless);
     assert_eq!(p.companion.edge, Edge::Top);
-    assert_eq!(p.companion.height, 150);
+    assert_eq!(p.companion.height, 200);
     assert_eq!(p.place, base.place);
     assert_eq!(p.merged(&json!({})).unwrap(), p);
 }
@@ -153,9 +153,9 @@ fn the_companion_hugs_the_bottom_or_top_edge_at_the_screens_width() {
         companion_rect(&SCREEN, 1.0, &c),
         Rect {
             x: 0,
-            y: 930,
+            y: 880,
             w: 1920,
-            h: 150
+            h: 200
         }
     );
     let top = CompanionPrefs {
@@ -182,9 +182,9 @@ fn the_companion_hugs_the_bottom_or_top_edge_at_the_screens_width() {
         companion_rect(&offset, 2.0, &c),
         Rect {
             x: 1920,
-            y: -200 + 1440 - 300,
+            y: -200 + 1440 - 400,
             w: 2560,
-            h: 300
+            h: 400
         }
     );
 }
@@ -200,9 +200,9 @@ fn a_card_is_centred_and_never_wider_than_the_screen() {
         companion_rect(&SCREEN, 1.0, &card),
         Rect {
             x: 460,
-            y: 930,
+            y: 880,
             w: 1000,
-            h: 150
+            h: 200
         }
     );
     let small = Rect {
