@@ -108,6 +108,8 @@ impl DraftHost for ClaudeDrafts {
                 draft.open_items.clone().unwrap_or_default(),
                 // The project's phase and planning notes, as the store handed them over; none from an older store.
                 crate::drafts::planning::planning_text(&draft.other),
+                // The project's envelope and what its last plans measured against their size limits; none from an older store.
+                crate::budget::text::context_text(&draft.other),
             ]
             .into_iter()
             .filter(|t| !t.is_empty())

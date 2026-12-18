@@ -867,6 +867,23 @@ async fn open_pr(
         requirement: r.requirement.clone(),
         reverses_locked_in: r.reverses_locked_in,
     });
+    // The size budget the drafter proposed, checked against the envelope the store handed over; kept so the build's checks
+    // measure against it (`budget::check`). A plan that builds no code and proposed none has none.
+    let sizes: Vec<&str> = (checked.as_ref().into_iter().flat_map(|b| &b.build))
+        .map(|p| p.size.as_str())
+        .collect();
+    let budget = (!release)
+        .then(|| {
+            crate::budget::model::propose(
+                r.budget.as_ref(),
+                &crate::budget::model::envelope_of(&draft.other),
+                &sizes,
+            )
+        })
+        .flatten();
+    if let Some(b) = &budget {
+        crate::budget::kept::put_budget(&ctx.runs, id, b);
+    }
     // Listed before the report, so a restart after it can still let go, and its items before it too (`plan_items.rs`).
     ctx.held.keep(id, &ctx.lease);
     let asker = draft.other.get("requestedBy").and_then(Value::as_str);
@@ -888,6 +905,7 @@ async fn open_pr(
                 metrics: Some(r.metrics.clone().unwrap_or_else(|| json!([]))),
                 rollout: Some(r.rollout.clone().filter(Value::is_object).unwrap_or_else(|| json!({}))),
                 plan: facts,
+                budget: budget.as_ref().map(crate::budget::Budget::to_value),
                 // Only on a plan that revises an item: what is left of it, or `null` for new work after all.
                 revises: revised.as_ref().map(|r| match r {
                     Revised::Keeps { .. } => revises.clone(),

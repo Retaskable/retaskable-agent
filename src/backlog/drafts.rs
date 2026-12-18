@@ -159,6 +159,13 @@ pub struct DraftReport {
     /// the yes given when it was asked for and whether it waits for a design review. Sent with that report only.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub plan: Option<PlanFacts>,
+    /// The plan's size budget the drafter proposed, sent with the breakdown: `{ limits, run?, proposedBy: "agent" }`
+    /// (`budget::Budget::to_value`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub budget: Option<Value>,
+    /// What was measured against the plan's budget: `{ at, ok, rows, unmeasured, over }` (`budget::BudgetResult::to_value`).
+    #[serde(rename = "budgetResult", skip_serializing_if = "Option::is_none")]
+    pub budget_result: Option<Value>,
 }
 
 /// One build step of a plan's breakdown, as the store's `tierOf` reads it (`FactPiece`).
@@ -398,6 +405,20 @@ impl Client {
             .plan
             .as_ref()
             .and_then(|_| PlanDecision::of(answer.value.as_ref())))
+    }
+
+    /// `draft_report { id, budgetResult }` with no lease: the measured size of a plan whose build is under way. The plan
+    /// has no holder then (its drafter let go when it merged), so the store takes this one field from the agent's own
+    /// link. The caller keeps the result and sends it again after a failure that is not a refusal.
+    pub async fn draft_budget_result(
+        &self,
+        repo_id: u64,
+        token: Option<&str>,
+        id: &str,
+        result: &Value,
+    ) -> Result<(), BacklogError> {
+        let args = json!({ "id": id, "budgetResult": result });
+        self.send(repo_id, token, "draft_report", args).await.map(|_| ())
     }
 
     /// `draft_skip_design { id }`: clears a plan's `needsDesign` and `designNote`, held or not (backlog/06.2). No lease
