@@ -8,6 +8,7 @@ use serde::{Deserialize, Serialize, Serializer};
 use serde_json::{Map, Value, json};
 
 use super::{BacklogError, Client};
+use crate::text::truncate_utf16;
 
 /// The longest title sent.
 const TITLE_MAX: usize = 200;
@@ -16,25 +17,12 @@ const WHAT_MAX: usize = 4000;
 /// The most logs sent: the store refuses more.
 const LOGS_MAX: usize = 10;
 
-/// `s` within `max` UTF-16 units, as the store counts a text (JavaScript's `length`); a character the limit falls inside
-/// is dropped.
-fn cut(s: &str, max: usize) -> &str {
-    let mut used = 0;
-    for (i, c) in s.char_indices() {
-        used += c.len_utf16();
-        if used > max {
-            return &s[..i];
-        }
-    }
-    s
-}
-
 fn title_cut<S: Serializer>(title: &str, s: S) -> Result<S::Ok, S::Error> {
-    s.serialize_str(cut(title, TITLE_MAX))
+    s.serialize_str(&truncate_utf16(title, TITLE_MAX))
 }
 
 fn what_cut<S: Serializer>(what: &str, s: S) -> Result<S::Ok, S::Error> {
-    s.serialize_str(cut(what, WHAT_MAX))
+    s.serialize_str(&truncate_utf16(what, WHAT_MAX))
 }
 
 /// The most a `did` summary may be (the store refuses a longer one).
@@ -42,7 +30,7 @@ pub const SUMMARY_MAX: usize = 1000;
 
 fn summary_cut<S: Serializer>(summary: &Option<String>, s: S) -> Result<S::Ok, S::Error> {
     match summary {
-        Some(t) => s.serialize_str(cut(t.trim(), SUMMARY_MAX)),
+        Some(t) => s.serialize_str(&truncate_utf16(t.trim(), SUMMARY_MAX)),
         None => s.serialize_none(),
     }
 }
@@ -51,7 +39,7 @@ fn logs_cut<S: Serializer>(logs: &[Option<String>], s: S) -> Result<S::Ok, S::Er
     s.collect_seq(
         logs.iter()
             .take(LOGS_MAX)
-            .map(|l| l.as_deref().map(|l| cut(l, WHAT_MAX))),
+            .map(|l| l.as_deref().map(|l| truncate_utf16(l, WHAT_MAX))),
     )
 }
 
