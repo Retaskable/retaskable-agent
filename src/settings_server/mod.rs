@@ -36,7 +36,7 @@ mod project_routes;
 pub(crate) mod save;
 mod secrets;
 mod status;
-mod wizard;
+pub(crate) mod wizard;
 pub(crate) use crate::page_host::not_found_response;
 pub use computer_routes::Computer;
 use save::{SettingsUpdate, save_error_response};
@@ -373,6 +373,7 @@ pub fn router(settings: Arc<SettingsServer>) -> Router {
             get(project_routes::get_projects).post(project_routes::post_project),
         )
         .route("/api/projects/{id}/paused", post(project_routes::post_paused))
+        .route("/api/projects/check", post(project_routes::post_check))
         .route("/api/projects/owners", get(project_routes::get_owners))
         .route("/api/projects/repos", get(project_routes::get_repos))
         .layer(DefaultBodyLimit::max(page_host::MAX_BODY_BYTES))

@@ -71,8 +71,10 @@ pub(super) async fn get_projects(
             row
         })
         .collect();
+    let eligible = settings.agent_view().map(|v| eligible_json(&v.stubs));
     Json(json!({
         "projects": projects,
+        "eligible": eligible,
         "add": add.status().json(),
         "cloneFolder": add.clone_folder("").to_string_lossy(),
         // Only this computer adds one; another computer signed in by password sees the list.
@@ -81,6 +83,38 @@ pub(super) async fn get_projects(
         "canPause": settings.agent_view().is_some() && settings.is_this_computer(peer.ip(), &headers),
     }))
     .into_response()
+}
+
+/// The owner's other projects: those ready as stubs (no checkout yet), those this computer can't reach and why, and
+/// why the list couldn't be read, when it couldn't (eligible.rs).
+fn eligible_json(stubs: &crate::eligible::Stubs) -> Value {
+    json!({
+        "ready": stubs.list().iter().map(|s| json!({ "id": s.id, "repo": s.repo })).collect::<Vec<_>>(),
+        "cant": stubs.cant().iter().map(|c| json!({ "repo": c.repo, "why": c.why })).collect::<Vec<_>>(),
+        "note": stubs.note(),
+    })
+}
+
+/// `POST /api/projects/check`: Check again, reading the owner's projects from retaskable.com now. Answers at once.
+pub(super) async fn post_check(
+    State(settings): State<Arc<SettingsServer>>,
+    ConnectInfo(peer): ConnectInfo<SocketAddr>,
+    headers: HeaderMap,
+) -> Response {
+    let Some(session) = settings.authenticate(&headers) else {
+        return unauthorized("Sign in first.");
+    };
+    if !csrf_ok(&headers, &session.csrf) {
+        return unauthorized("Missing or wrong CSRF token.");
+    }
+    let Some(view) = settings
+        .agent_view()
+        .filter(|_| settings.is_this_computer(peer.ip(), &headers))
+    else {
+        return json_error(StatusCode::FORBIDDEN, "Only this computer can check again.");
+    };
+    view.stubs.check_again();
+    (StatusCode::ACCEPTED, Json(json!({ "checking": true }))).into_response()
 }
 
 #[derive(Deserialize, Default)]

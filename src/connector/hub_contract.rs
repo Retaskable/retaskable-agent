@@ -318,7 +318,9 @@ fn hello(o: &Map<String, Value>) -> Check {
             "project",
         )?;
         text(required(p, "githubRepo")?, "project.githubRepo", 0, 200)?;
-        if o.get("role").and_then(Value::as_str) != Some("chat") && !p.contains_key("backlogPath") {
+        // A stub (eligible.rs) has no checkout and so no backlog file: it names its repo and says none.
+        let stub = p.contains_key("codeHostRef");
+        if o.get("role").and_then(Value::as_str) != Some("chat") && !stub && !p.contains_key("backlogPath") {
             return Err("project.backlogPath is required".into());
         }
         optional(p, "backlogPath", |v| text(v, "backlogPath", 0, 500))?;
@@ -847,6 +849,9 @@ mod tests {
         let hello_without_backlog = json!({ "type": "hello", "agentVersion": "1", "os": "linux", "machine": "m",
             "capabilities": [], "policy": {}, "project": { "githubRepo": "a/b" } });
         assert!(check(&hello_without_backlog).unwrap_err().contains("backlogPath"));
+        let stub_hello = json!({ "type": "hello", "agentVersion": "1", "os": "linux", "machine": "m",
+            "capabilities": [], "policy": {}, "project": { "githubRepo": "a/b", "codeHost": "github", "codeHostRef": "a/b" } });
+        assert!(check(&stub_hello).is_ok());
         let hello_with = |computer: serde_json::Value, policy: serde_json::Value| {
             let mut c = json!({ "lanes": 1, "concurrency": 1, "pollIntervalSec": 10, "port": 4700,
                 "models": { "opusAbovePct": 1, "sonnetAbovePct": 1, "pauseBelowPct": 1 },

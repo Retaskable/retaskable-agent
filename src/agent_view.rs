@@ -47,5 +47,6 @@ pub fn agent_view(
         github: Default::default(),
         backlog_link: Default::default(),
         add_project: Default::default(),
+        stubs: retaskable_agent::eligible::Stubs::persisted(&dir.join("stubs.json")),
     }
 }

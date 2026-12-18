@@ -414,6 +414,7 @@ pub(crate) fn agent_view(
         github: Default::default(),
         backlog_link: Default::default(),
         add_project: Default::default(),
+        stubs: Default::default(),
     }
 }
 

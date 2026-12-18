@@ -437,6 +437,12 @@ async fn serve(args: ServeArgs<'_>, env: &Env) -> Result<()> {
         view.item_commands.organisations.set_primary(&own);
     }
     let connectors = link_clouds(&cloud_urls, &keychain, &http, &view, &exit, dir, version, env, &links);
+    // Every one of the owner's projects is a stub here until it is cloned (eligible.rs).
+    retaskable_agent::eligible::spawn(
+        view.clone(),
+        retaskable_agent::eligible::cloud_source(view.clone(), http.clone()),
+        std::sync::Arc::new(retaskable_agent::github_pick::real_gh),
+    );
     let cloud_handles: Vec<_> = cloud_urls
         .iter()
         .cloned()

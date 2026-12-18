@@ -39,6 +39,7 @@ pub mod disk_keeper;
 pub mod docker_probe;
 pub mod draft_worktree;
 pub mod drafts;
+pub mod eligible;
 pub mod engines;
 pub mod env;
 pub mod env_path;

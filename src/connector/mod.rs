@@ -10,6 +10,7 @@ pub mod bug_link;
 #[cfg(test)]
 pub(crate) mod hub_contract;
 mod organisations;
+mod stubs;
 #[cfg(test)]
 mod tests;
 mod watching;
@@ -160,6 +161,26 @@ struct Cloud {
     organisations_due: tokio::sync::Notify,
 }
 
+impl Cloud {
+    /// Starts `project`'s connection, which keeps itself up. `opened` is told once it has connected; `after` makes it
+    /// wait until the first project's has (so the first keeps the agent's own hub). Also how a project added after start
+    /// gets its socket (stubs.rs).
+    fn spawn_project(
+        cloud: &Arc<Cloud>,
+        project: String,
+        opened: Option<watch::Sender<bool>>,
+        after: Option<watch::Receiver<bool>>,
+    ) -> JoinHandle<()> {
+        let cloud = cloud.clone();
+        tokio::spawn(async move {
+            if let Some(mut first) = after {
+                let _ = first.wait_for(|o| *o).await;
+            }
+            run(cloud, project, opened).await;
+        })
+    }
+}
+
 impl Connector {
     /// Starts a connection for each of `view`'s projects to the cloud at `url`. Projects after the first wait until
     /// the first has connected once, so the first is the one that keeps the agent's own hub (projects.md section 9.2).
@@ -206,18 +227,13 @@ impl Connector {
             .into_iter()
             .enumerate()
             .map(|(i, project)| {
-                let cloud = cloud.clone();
                 let opened = if i == 0 { opened.take() } else { None };
-                let mut first_opened = first_opened.clone();
-                tokio::spawn(async move {
-                    if i > 0 {
-                        let _ = first_opened.wait_for(|o| *o).await;
-                    }
-                    run(cloud, project, opened).await;
-                })
+                Cloud::spawn_project(&cloud, project, opened, (i > 0).then(|| first_opened.clone()))
             })
             .collect();
         let mut tasks: Vec<JoinHandle<()>> = tasks;
+        // The owner's projects with no checkout yet get their hubs as they appear (eligible.rs).
+        tasks.push(tokio::spawn(stubs::follow(cloud.clone(), first_opened)));
         tasks.push(tokio::spawn(organisations::keep_asking(cloud.clone())));
         Self { tokens, tasks, cloud }
     }
@@ -387,6 +403,8 @@ async fn connected(
     if let Some(bugs) = bugs {
         bugs.opened(out_tx.clone());
     }
+    // Undone on the way out however this ends, a task aborted when its stub goes included.
+    let _open = Open { cloud, project, bugs };
     // `run_dir` of no item is the folder of them all.
     let runs = crate::paths::run_dir(&cloud.dir, project, "");
     let watching = Watching::new(runs, out_tx.clone());
@@ -398,12 +416,24 @@ async fn connected(
         closed = session(ws, cloud, project, log, seen, out_rx, watching) => closed,
         _ = forgotten.changed() => (1000, "forgotten".to_string()),
     };
-    cloud.open.fetch_sub(1, Ordering::SeqCst);
-    cloud.view.item_commands.set_out(project, None);
-    if let Some(bugs) = bugs {
-        bugs.closed();
-    }
     closed
+}
+
+/// A project's open connection, as the cloud counts it; dropping it closes the count.
+struct Open<'a> {
+    cloud: &'a Cloud,
+    project: &'a str,
+    bugs: Option<&'a Arc<BugLink>>,
+}
+
+impl Drop for Open<'_> {
+    fn drop(&mut self) {
+        self.cloud.open.fetch_sub(1, Ordering::SeqCst);
+        self.cloud.view.item_commands.set_out(self.project, None);
+        if let Some(bugs) = self.bugs {
+            bugs.closed();
+        }
+    }
 }
 
 async fn session(
