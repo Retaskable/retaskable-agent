@@ -70,9 +70,13 @@ fn reach(gh: &Runner, repo: &str) -> Reach {
         let reset = crate::gh_limit::reset_in(&said, crate::gh_limit::now());
         return Reach::Unknown(crate::gh_limit::message(reset));
     }
-    let first = crate::text::first_line(if out.stderr.is_empty() { &out.stdout } else { &out.stderr })
-        .unwrap_or("gh failed")
-        .to_string();
+    let first = crate::text::first_line(if out.stderr.is_empty() {
+        &out.stdout
+    } else {
+        &out.stderr
+    })
+    .unwrap_or("gh failed")
+    .to_string();
     let lower = said.to_lowercase();
     if lower.contains("404") || lower.contains("not found") || lower.contains("could not resolve") {
         Reach::Gone(format!("This computer's GitHub can't see {repo} ({first})"))
@@ -161,7 +165,8 @@ pub fn check(
 /// One look: reads the list and brings the stubs up to it. `false` when the list couldn't be read (the stubs stay).
 pub async fn run_once(view: &Arc<AgentView>, source: &Source, gh: &Runner) -> bool {
     let Some(source) = source() else {
-        view.stubs.set_note(Some("Link this agent to retaskable.com first.".into()));
+        view.stubs
+            .set_note(Some("Link this agent to retaskable.com first.".into()));
         return false;
     };
     match source.list().await {
@@ -196,7 +201,11 @@ pub async fn run_once(view: &Arc<AgentView>, source: &Source, gh: &Runner) -> bo
 pub fn spawn(view: Arc<AgentView>, source: Source, gh: Runner) -> JoinHandle<()> {
     tokio::spawn(async move {
         loop {
-            let wait = if run_once(&view, &source, &gh).await { EVERY } else { RETRY };
+            let wait = if run_once(&view, &source, &gh).await {
+                EVERY
+            } else {
+                RETRY
+            };
             tokio::select! {
                 () = tokio::time::sleep(wait) => {}
                 () = view.stubs.asked() => {}

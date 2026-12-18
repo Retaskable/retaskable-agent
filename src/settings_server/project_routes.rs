@@ -107,7 +107,10 @@ pub(super) async fn post_check(
     if !csrf_ok(&headers, &session.csrf) {
         return unauthorized("Missing or wrong CSRF token.");
     }
-    let Some(view) = settings.agent_view().filter(|_| settings.is_this_computer(peer.ip(), &headers)) else {
+    let Some(view) = settings
+        .agent_view()
+        .filter(|_| settings.is_this_computer(peer.ip(), &headers))
+    else {
         return json_error(StatusCode::FORBIDDEN, "Only this computer can check again.");
     };
     view.stubs.check_again();

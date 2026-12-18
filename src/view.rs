@@ -759,7 +759,10 @@ impl AgentView {
 
     /// [`hello`](Self::hello) to the cloud at `cloud`, which is told its own id for the project's organisation.
     pub async fn hello_on(&self, project: &str, cloud: &str) -> Value {
-        let stub = self.stubs.get(project).filter(|_| !self.projects.iter().any(|p| p.id == project));
+        let stub = self
+            .stubs
+            .get(project)
+            .filter(|_| !self.projects.iter().any(|p| p.id == project));
         let stub = stub.map(|s| s.view());
         let repo = self
             .projects
