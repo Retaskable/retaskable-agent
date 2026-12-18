@@ -159,6 +159,19 @@ pub trait DraftHost: Send + Sync {
     ) -> BoxFuture<'static, Result<Value, crate::design_board::DesignError>> {
         Box::pin(async { Err(crate::design_board::DesignError::conflict("this host can't sort ideas")) })
     }
+    /// Asks the Map's naming session (`map::label`, one read-only Haiku call): its prompt in, its structured answer out. A host that
+    /// can't leaves the parts with their folder names.
+    fn map_label(
+        &self,
+        _project: &ProjectConfig,
+        _prompt: String,
+    ) -> BoxFuture<'static, Result<Value, crate::design_board::DesignError>> {
+        Box::pin(async {
+            Err(crate::design_board::DesignError::conflict(
+                "this host can't name the Map's parts",
+            ))
+        })
+    }
 }
 
 /// The draft this project is drafting: only ids, never the draft itself.

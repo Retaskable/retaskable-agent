@@ -44,6 +44,7 @@ mod lane_resumes;
 mod main_facts;
 mod main_pr;
 mod main_sync;
+mod map_pass;
 mod merge_item;
 mod nothing_left;
 mod outbox;

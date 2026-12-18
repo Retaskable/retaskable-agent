@@ -36,6 +36,7 @@ Only the specs whose subject is the computer itself:
 - [plan-impact-facts.md](plan-impact-facts.md): the plan says which built items, requirement and locked-in decision it touches.
 - [one-install.md](one-install.md): the agent and the app are one install with one account, in the menu bar or tray.
 - [questions-and-triage.md](questions-and-triage.md): options for a question, triage tasks, the classifier, bugs typed as ideas.
+- [app-map.md](app-map.md): the Map's builder (`retaskable map`), the model's words for parts, and sending the snapshot after each merge.
 - [idea-sort.md](idea-sort.md): sorting what the plus box sent (idea, bug or unsure, visible, split), and designs only when visible.
 - [project-kits.md](project-kits.md): the project's UI kit (discovery, the `project_kit` fact) and designs made from its pieces, drafter `design` included.
 - [testflight-restart-wait.md](testflight-restart-wait.md): a restart waits for a TestFlight build.

@@ -151,6 +151,7 @@ impl Machine {
             lp.resume_final_reports(&shared).await;
             if !paused {
                 lp.understand_pass(&host, &shared).await;
+                lp.map_pass(&host, &shared).await;
                 lp.draft_pass(slots, &host, &shared, lanes).await;
             }
             lp.land_drafts(&host, &shared, self.merge_wait, lanes).await;
