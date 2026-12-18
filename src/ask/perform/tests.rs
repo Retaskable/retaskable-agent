@@ -48,6 +48,7 @@ fn view(project: &str, repo: PathBuf, command: &str) -> AgentView {
         github: Default::default(),
         backlog_link: Default::default(),
         add_project: Default::default(),
+        stubs: Default::default(),
     };
     v.item_commands.gates().open_unrecorded(project);
     v

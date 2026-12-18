@@ -73,6 +73,8 @@ pub struct AgentView {
     pub backlog_link: BacklogLinker,
     /// Adds a project (`link_project`, the settings page's Add project); empty until the agent has made it.
     pub add_project: AddProjectSlot,
+    /// The owner's other projects this computer can reach but has no checkout of (eligible.rs): hello only.
+    pub stubs: crate::eligible::Stubs,
 }
 
 /// The agent's one Add project flow ([`crate::add_project::AddProject`]), filled in once the agent has made it.
@@ -726,6 +728,7 @@ impl AgentView {
             github: Default::default(),
             backlog_link: Default::default(),
             add_project: Default::default(),
+            stubs: Default::default(),
         }
     }
 
@@ -756,10 +759,13 @@ impl AgentView {
 
     /// [`hello`](Self::hello) to the cloud at `cloud`, which is told its own id for the project's organisation.
     pub async fn hello_on(&self, project: &str, cloud: &str) -> Value {
+        let stub = self.stubs.get(project).filter(|_| !self.projects.iter().any(|p| p.id == project));
+        let stub = stub.map(|s| s.view());
         let repo = self
             .projects
             .iter()
-            .find(|p| p.id == project && !p.github_repo.is_empty());
+            .find(|p| p.id == project && !p.github_repo.is_empty())
+            .or(stub.as_ref());
         let mut hello = json!({
             "type": "hello",
             "agentVersion": truncate(&self.version, 50),
@@ -795,10 +801,13 @@ impl AgentView {
     fn hello_project(&self, p: &ProjectView, cloud: &str) -> Value {
         let mut project = json!({
             "githubRepo": p.github_repo,
-            "backlogPath": p.backlog_path,
             "codeHost": p.code_host,
             "codeHostRef": p.code_host_ref,
         });
+        // A stub has no checkout, so no backlog file: none is said rather than an empty one.
+        if !p.backlog_path.is_empty() {
+            project["backlogPath"] = json!(p.backlog_path);
+        }
         let named = self.item_commands.organisations.naming(
             &p.id,
             cloud,

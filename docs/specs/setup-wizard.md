@@ -174,3 +174,7 @@ The owner saved `GH_TOKEN` on the page and no `config.json` or `secrets.key` app
 
 - **One project is ticked for you.** When retaskable.com lists exactly one project this computer could take, step 4 ticks it to begin with (once; unticking it sticks). Link is still the person's press: nothing is cloned until then.
 - **Failures read in plain words.** The page's failure lines for a store error say what happened and what to do ("Can't reach the shared backlog right now...", "Open Setup and link this computer again", "Another computer took over that work...") through `BacklogError::plain`; the event log keeps the exact error.
+
+### 3.11 The other projects are stubs (2026-12-18)
+
+**[Decided 2026-12-18, the owner]** Step 4 lists the person's projects to link, but linking the computer already puts it on every one of the owner's projects: the ones it can reach on GitHub that have no checkout here are **stubs** (a hub open at once, cloned later), so the wizard no longer has to be the way a project gets its page. Picking one in step 4 still clones it now. How stubs are found, kept and shown is agent-settings.md section 4.9; the rules are Retaskable.com's `docs/specs/auto-projects.md` sections 4.1-4.3 and 10.
