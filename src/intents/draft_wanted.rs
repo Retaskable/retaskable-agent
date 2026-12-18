@@ -18,9 +18,9 @@ use crate::backlog::Client;
 use crate::backlog::intents::IntentRow;
 use crate::ideas::{self, Ideas};
 
-/// A request is at most this many characters (`DRAFT_REQUEST_MAX`).
+/// A request is at most this many UTF-16 units, as the store counts a text (`DRAFT_REQUEST_MAX`).
 const REQUEST_MAX: usize = 20_000;
-/// A draft's title is at most this many (`createDraft`).
+/// A draft's title is at most this many UTF-16 units (`createDraft`).
 const TITLE_MAX: usize = 300;
 /// An idea's id is at most this many characters (`idea_accept`'s schema).
 const IDEA_MAX: usize = 80;
@@ -83,7 +83,7 @@ struct Spec {
 
 fn spec_of(args: &Value) -> Result<Spec, String> {
     let request = match args.get("request") {
-        Some(Value::String(r)) if r.chars().count() <= REQUEST_MAX => r.clone(),
+        Some(Value::String(r)) if r.encode_utf16().count() <= REQUEST_MAX => r.clone(),
         Some(Value::String(_)) => {
             return Err(format!(
                 "request: String must contain at most {REQUEST_MAX} character(s)"
@@ -215,9 +215,9 @@ async fn create(cx: &RowCx, spec: Spec, by: &str) -> Result<String, Outcome> {
 /// tag names, and an intake that says the chat follows it (and that it is the trial change).
 fn queued(request: &str, audience: &Audience, trial: bool, by: &str) -> Value {
     let first = request.trim().lines().next().unwrap_or("").trim();
-    let title = crate::text::truncate(first, TITLE_MAX);
+    let title = crate::text::truncate_utf16(first, TITLE_MAX);
     let mut args = json!({
-        "request": crate::text::truncate(request.trim(), REQUEST_MAX),
+        "request": crate::text::truncate_utf16(request.trim(), REQUEST_MAX),
         "titles": [if title.trim().is_empty() { "Spec draft".to_string() } else { title }],
         "intake": if trial { json!({ "trial": true, "chat": true }) } else { json!({ "chat": true }) },
     });

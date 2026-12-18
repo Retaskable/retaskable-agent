@@ -232,3 +232,20 @@ async fn a_store_that_cannot_be_reached_queues_nothing_and_says_so() {
         matches!(done, Outcome::Failed(why) if why.starts_with("Can't reach the shared backlog, so no new spec starts until it can be"))
     );
 }
+
+#[test]
+fn the_request_and_title_are_cut_to_the_stores_utf16_limits() {
+    let args = queued(&"😀".repeat(REQUEST_MAX), &Audience::Unnamed, false, "");
+    let request = args["request"].as_str().unwrap();
+    assert_eq!(request.encode_utf16().count(), REQUEST_MAX);
+    let title = args["titles"][0].as_str().unwrap();
+    assert_eq!(title.encode_utf16().count(), TITLE_MAX);
+}
+
+#[test]
+fn a_request_over_the_limit_in_utf16_units_is_refused() {
+    let args = json!({ "request": "😀".repeat(REQUEST_MAX / 2 + 1) });
+    assert!(spec_of(&args).is_err());
+    let args = json!({ "request": "😀".repeat(REQUEST_MAX / 2) });
+    assert!(spec_of(&args).is_ok());
+}
