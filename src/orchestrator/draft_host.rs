@@ -361,6 +361,23 @@ impl DraftHost for ClaudeDrafts {
         let (env, models, budget) = (self.env.clone(), self.cursor_models.clone(), project.budget.ask_usd);
         Box::pin(design_session(env, models, budget, prompt, sort_spec, "a sort"))
     }
+
+    /// One read-only session naming the Map's parts (`map::label`).
+    fn map_label(
+        &self,
+        project: &ProjectConfig,
+        prompt: String,
+    ) -> BoxFuture<'static, Result<serde_json::Value, DesignError>> {
+        let (env, models, budget) = (self.env.clone(), self.cursor_models.clone(), project.budget.ask_usd);
+        Box::pin(design_session(
+            env,
+            models,
+            budget,
+            prompt,
+            crate::map::label::spec,
+            "the Map's words",
+        ))
+    }
 }
 
 #[cfg(all(test, unix))]

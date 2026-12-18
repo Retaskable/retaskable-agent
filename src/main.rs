@@ -76,6 +76,11 @@ async fn run() -> Result<()> {
         println!("{}", setup_check::setup_check_report(&checks));
         std::process::exit(if setup_check::setup_checks_pass(&checks) { 0 } else { 1 });
     }
+    // `retaskable map [--json] [--svg <file>] [--repo <dir>]` (docs/specs/app-map.md): the Map's builder by hand.
+    if std::env::args().nth(1).as_deref() == Some("map") {
+        let args: Vec<String> = std::env::args().skip(2).collect();
+        std::process::exit(retaskable_agent::map::cli::run(&args));
+    }
     // installers/03-the-bundle-agent-bundle.md section 3.3: a release build keeps its files in
     // the OS's own place, not the `.retaskable` a checkout uses, unless `RETASKABLE_DATA_DIR`
     // says otherwise.

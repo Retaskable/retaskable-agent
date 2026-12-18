@@ -79,6 +79,7 @@ pub mod main_ci;
 pub mod main_look;
 pub mod main_rebase;
 pub mod main_sync;
+pub mod map;
 pub mod merge_update;
 pub mod native_app;
 pub mod network;
