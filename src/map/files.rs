@@ -354,4 +354,77 @@ mod tests {
         std::fs::write(r.join("src/a.ts"), "x").unwrap();
         assert_eq!(list_files(r).unwrap(), vec!["src/a.ts".to_string()]);
     }
+
+    #[test]
+    fn a_folder_is_noise_when_any_segment_is_vendored_generated_or_docs() {
+        for d in [
+            "node_modules",
+            "web/Node_Modules/x",
+            "a/target",
+            "pkg/dist/js",
+            "docs",
+            "a/specs/b",
+        ] {
+            assert!(dir_is_noise(d), "{d}");
+        }
+        for d in ["", "src", "src/documents", "crates/builder", "tests"] {
+            assert!(!dir_is_noise(d), "{d}");
+        }
+    }
+
+    #[test]
+    fn generated_file_names_and_any_lock_suffix_are_skipped_whatever_the_case() {
+        use PathClass::*;
+        assert_eq!(classify_path("lib/model.g.dart"), Skip);
+        assert_eq!(classify_path("api/svc.pb.go"), Skip);
+        assert_eq!(classify_path("api/svc_pb2_grpc.py"), Skip);
+        assert_eq!(classify_path("deps/anything.lock"), Skip);
+        assert_eq!(classify_path("SRC/App.TS"), Code);
+        assert_eq!(classify_path("Vendor/x.go"), Skip);
+        assert_eq!(classify_path(""), Skip);
+        assert_eq!(classify_path("Makefile"), Skip);
+    }
+
+    #[test]
+    fn a_test_file_counts_all_its_lines_as_test_lines() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(dir.path().join("tests")).unwrap();
+        std::fs::write(dir.path().join("tests/it.rs"), "fn a() {}\nfn b() {}\nfn c() {}\n").unwrap();
+        let f = count_file(dir.path(), "tests/it.rs").unwrap();
+        assert!(f.test);
+        assert_eq!((f.lines, f.test_lines), (0, 3));
+    }
+
+    #[test]
+    fn a_file_over_the_size_cap_is_not_counted_but_one_at_it_is() {
+        let dir = tempfile::tempdir().unwrap();
+        let line = "x\n";
+        std::fs::write(dir.path().join("at.ts"), line.repeat(MAX_BYTES as usize / line.len())).unwrap();
+        std::fs::write(
+            dir.path().join("over.ts"),
+            line.repeat(MAX_BYTES as usize / line.len() + 1),
+        )
+        .unwrap();
+        assert!(count_file(dir.path(), "at.ts").is_some());
+        assert!(count_file(dir.path(), "over.ts").is_none());
+    }
+
+    #[test]
+    fn count_all_keeps_order_drops_uncounted_files_and_stops_at_the_deadline() {
+        let dir = tempfile::tempdir().unwrap();
+        let r = dir.path();
+        std::fs::write(r.join("b.ts"), "x\n").unwrap();
+        std::fs::write(r.join("a.ts"), "x\ny\n").unwrap();
+        let paths: Vec<String> = ["b.ts", "README.md", "a.ts", "gone.ts"].map(String::from).to_vec();
+        let live = Deadline::after(std::time::Duration::from_secs(60));
+        let got = count_all(r, &paths, &live).unwrap();
+        let names: Vec<&str> = got.iter().map(|f| f.path.as_str()).collect();
+        assert_eq!(names, ["b.ts", "a.ts"]);
+        let past = Deadline::after(std::time::Duration::ZERO);
+        assert!(matches!(
+            count_all(r, &paths, &past),
+            Err(crate::map::MapError::TimedOut)
+        ));
+        assert!(count_all(r, &[], &past).unwrap().is_empty());
+    }
 }
