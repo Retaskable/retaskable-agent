@@ -184,7 +184,7 @@ mod tests {
         let r = build(&budget(&[("deps", 0), ("memMb", 64)]), &measured(&[("deps", 2.0)]), 7);
         assert!(!r.ok);
         assert_eq!(
-            (r.over.clone(), r.unmeasured.clone()),
+            (r.over.clone(), r.unmeasured),
             (vec!["deps".to_string()], vec!["memMb".to_string()])
         );
     }

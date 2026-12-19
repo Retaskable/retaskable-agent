@@ -60,7 +60,7 @@ fn without_a_lease_our_own_pending_wants_a_run_and_anothers_only_once_stale() {
     let other = st("agent-ci b: running", "pending", T0);
     assert!(!wants_run(Some(&other), ME, T0 + 8 * MIN, false, STALE));
     assert!(wants_run(Some(&other), ME, T0 + 8 * MIN + 1, false, STALE));
-    let mut unreadable = other.clone();
+    let mut unreadable = other;
     unreadable.updated_at = "nope".into();
     assert!(!wants_run(Some(&unreadable), ME, T0 + 99 * MIN, false, STALE));
 }

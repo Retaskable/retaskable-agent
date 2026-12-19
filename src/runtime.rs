@@ -612,7 +612,7 @@ mod tests {
     /// A wait whose held count is `n`, dropping to 0 once `end` is flipped; `begun` records the wind-down.
     fn wait_on(n: usize, limit: Duration, end: &Arc<AtomicBool>, begun: &Arc<AtomicBool>) -> RunWait {
         let (end, begun) = (end.clone(), begun.clone());
-        let begin = begun.clone();
+        let begin = begun;
         RunWait {
             limit,
             held: Box::new(move || if end.load(Ordering::SeqCst) { 0 } else { n }),
@@ -642,7 +642,7 @@ mod tests {
         process_tree::reset_for_tests();
         let (end, begun) = (Arc::new(AtomicBool::new(false)), Arc::new(AtomicBool::new(false)));
         let wait = wait_on(1, Duration::from_secs(60), &end, &begun);
-        let ender = end.clone();
+        let ender = end;
         let fake_run = std::thread::spawn(move || {
             std::thread::sleep(Duration::from_millis(300));
             ender.store(true, Ordering::SeqCst);

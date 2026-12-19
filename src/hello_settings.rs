@@ -311,7 +311,7 @@ mod tests {
         let secrets = Secrets::new(
             dir.path(),
             &Env::empty(),
-            host.clone(),
+            host,
             Some(Arc::new(MemStore::default())),
             Arc::new(MemStore::default()),
         );
@@ -464,7 +464,7 @@ mod tests {
             ("SOFASHIP_LANE", "2"),
             ("SOFASHIP_TAGS", "a"),
         ]);
-        let h = HelloSettings::new(dir.path().to_path_buf(), env.clone());
+        let h = HelloSettings::new(dir.path().to_path_buf(), env);
         let computer = h.computer("a").unwrap();
         let keys: Vec<&str> = computer["secrets"]
             .as_array()

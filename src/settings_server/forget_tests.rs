@@ -49,7 +49,7 @@ impl Rig {
         ));
         let conn = Arc::new(Conn::default());
         if with_clouds {
-            settings.set_clouds(vec![(cloud.base().to_string(), conn.clone() as Arc<dyn CloudConn>)]);
+            settings.set_clouds(vec![(cloud.base(), conn.clone() as Arc<dyn CloudConn>)]);
         }
         let app = app(settings.clone());
         let (cookie, csrf) = sign_in(&app, &settings).await;

@@ -33,7 +33,7 @@ fn continue_retry_and_skip_take_the_hubs_item_id() {
             ItemCommand::StartOver { item: b, notes: None, .. },
             ItemCommand::Skip { item: c, .. },
             ItemCommand::Continue { item: d, notes: None, attached: Some(at), .. },
-        ] if [a, b, c, d].iter().all(|i| *i == "7") && n == "Go on." && at.ids == [png.clone()]
+        ] if [a, b, c, d].iter().all(|i| *i == "7") && n == "Go on." && at.ids == [png]
     ));
 }
 

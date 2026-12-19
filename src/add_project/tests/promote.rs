@@ -144,7 +144,7 @@ async fn a_project_already_cloned_is_not_a_stub_and_resumes_as_before() {
     let rig = Rig::new(false);
     rig.seed_first();
     let view = view_for(&rig);
-    let mut cloned = view.clone();
+    let mut cloned = view;
     cloned.projects.push(crate::view::ProjectView {
         id: "app".into(),
         github_repo: "Org/app".into(),

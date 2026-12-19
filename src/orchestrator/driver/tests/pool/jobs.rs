@@ -63,7 +63,7 @@ impl JobSession for Planner {
         &self,
         spec: crate::engines::SessionSpec,
     ) -> BoxFuture<'static, anyhow::Result<crate::engines::SessionResult>> {
-        self.prompts.lock().unwrap().push(spec.prompt.clone());
+        self.prompts.lock().unwrap().push(spec.prompt);
         let answer = self.groups.clone();
         Box::pin(async move { Ok(crate::engines::engine::test_result(true, "success", Some(answer), None)) })
     }
