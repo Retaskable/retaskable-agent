@@ -187,6 +187,12 @@ mod tests {
     }
 
     #[test]
+    fn first_and_last_line_agree_on_a_single_line() {
+        assert_eq!(first_line("  Just a test \n"), Some("Just a test"));
+        assert_eq!(last_line("  Just a test \n"), Some("Just a test"));
+    }
+
+    #[test]
     fn clip_to_nothing_is_empty_not_an_ellipsis() {
         assert_eq!(clip("hello", 0), "");
         assert_eq!(clip("", 0), "");
