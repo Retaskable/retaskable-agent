@@ -49,12 +49,17 @@ pub fn real_gh(args: &[&str]) -> Result<Out, String> {
 
 /// The first line of what `gh` said, or its exit code (`firstLine`).
 fn first_line(out: &Out) -> String {
+    said_line(out).map_or_else(|| format!("exit code {}", out.code), str::to_string)
+}
+
+/// The first line of `gh`'s stderr, or of its stdout when stderr is empty.
+fn said_line(out: &Out) -> Option<&str> {
     let text = if out.stderr.is_empty() {
         &out.stdout
     } else {
         &out.stderr
     };
-    crate::text::first_line(text).map_or_else(|| format!("exit code {}", out.code), str::to_string)
+    crate::text::first_line(text)
 }
 
 /// `gh api user`'s answer as the login, or why there is none (`parseProfile`).
@@ -67,17 +72,9 @@ fn login_of(out: &Out) -> Result<String, String> {
                 crate::gh_limit::now(),
             )));
         }
-        let first = crate::text::first_line(if out.stderr.is_empty() {
-            &out.stdout
-        } else {
-            &out.stderr
-        })
-        .unwrap_or("")
-        .to_string();
-        return Err(if first.is_empty() || SIGNED_OUT.is_match(&first) {
-            NOT_SIGNED_IN.to_string()
-        } else {
-            first
+        return Err(match said_line(out) {
+            Some(first) if !SIGNED_OUT.is_match(first) => first.to_string(),
+            _ => NOT_SIGNED_IN.to_string(),
         });
     }
     let user: Value =
