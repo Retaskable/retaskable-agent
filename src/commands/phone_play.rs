@@ -11,7 +11,7 @@ use crate::view::AgentView;
 
 pub(super) fn play(cmd: &Command, project: &str, view: &AgentView, data_dir: &std::path::Path) -> Value {
     let Some(serial) = cmd.args.get("serial").and_then(Value::as_str).filter(|s| !s.is_empty()) else {
-        return nack(&cmd.id, "That phone isn't connected with USB debugging allowed.".into());
+        return nack(&cmd.id, "That phone isn't connected with USB debugging allowed.");
     };
     let flag = |k: &str| cmd.args.get(k).and_then(Value::as_bool) == Some(true);
     let Some(p) = allowed_project(view, project) else {

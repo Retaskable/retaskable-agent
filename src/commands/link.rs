@@ -25,7 +25,7 @@ const NOT_OURS: &str = "That organisation isn't one this computer is linked to: 
 
 pub(super) fn link_project(cmd: &Command, project: &str, view: &AgentView) -> Value {
     let Some(adder) = view.add_project.get() else {
-        return nack(&cmd.id, "This agent can't link a project from retaskable.com.".into());
+        return nack(&cmd.id, "This agent can't link a project from retaskable.com.");
     };
     let args = cmd.args.as_object().cloned().unwrap_or_default();
     if let Some(other) = args
@@ -41,10 +41,10 @@ pub(super) fn link_project(cmd: &Command, project: &str, view: &AgentView) -> Va
         );
     }
     let Some(repo) = args.get("repo").and_then(Value::as_str).filter(|r| !r.is_empty()) else {
-        return nack(&cmd.id, "Name a repo to link.".into());
+        return nack(&cmd.id, "Name a repo to link.");
     };
     let Some(name) = crate::add_project::parse_repo(repo) else {
-        return nack(&cmd.id, "repo must be owner/name.".into());
+        return nack(&cmd.id, "repo must be owner/name.");
     };
     let slug = args
         .get(ORGANISATION_SLUG)
@@ -56,7 +56,7 @@ pub(super) fn link_project(cmd: &Command, project: &str, view: &AgentView) -> Va
         .pick(slug, args.get(ORGANISATION_ID).and_then(Value::as_u64))
     {
         Ok(pick) => pick,
-        Err(crate::store_organisation::NotOurs) => return nack(&cmd.id, NOT_OURS.into()),
+        Err(crate::store_organisation::NotOurs) => return nack(&cmd.id, NOT_OURS),
     };
     let (picker, commands) = (view.github.clone(), view.item_commands.clone());
     let linked: Vec<String> = view.projects.iter().map(|p| p.github_repo.clone()).collect();

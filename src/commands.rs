@@ -161,10 +161,10 @@ pub fn run(cmd: &Command, project: &str, seen: &mut Seen, view: &AgentView, exit
             resume_computer(view, project);
             ack(&cmd.id)
         }
-        "pause" | "resume" | "idea_later" | "idea_never" => nack(&cmd.id, SITE_ANSWERS.to_string()),
-        name if SITE_COMMANDS.contains(&name) => nack(&cmd.id, SITE_ANSWERS.to_string()),
+        "pause" | "resume" | "idea_later" | "idea_never" => nack(&cmd.id, SITE_ANSWERS),
+        name if SITE_COMMANDS.contains(&name) => nack(&cmd.id, SITE_ANSWERS),
         // The site writes these as intent rows a computer pulls (`INTENT_COMMANDS`); pushed, they are refused.
-        name if PULLED.contains(&name) => nack(&cmd.id, PULLED_REFUSAL.to_string()),
+        name if PULLED.contains(&name) => nack(&cmd.id, PULLED_REFUSAL),
         "setup_check" => setup_check(cmd, project, view),
         "install_tool" => setup_tools::install_tool(cmd, project, view),
         "tool_sign_in" => setup_tools::tool_sign_in(cmd, view),
@@ -188,14 +188,11 @@ pub fn run(cmd: &Command, project: &str, seen: &mut Seen, view: &AgentView, exit
         "backlog_link" => computer::backlog_link(cmd, view),
         "settings_request" => computer::settings_request(cmd),
         "release_status" | "go_live" | "confirm" | "draft_files" => release_status(cmd, project, view),
-        "change_files" => nack(
-            &cmd.id,
-            "This project's changes are on its code host: open them there.".into(),
-        ),
+        "change_files" => nack(&cmd.id, "This project's changes are on its code host: open them there."),
         // The Chat Agent takes chat (docs/specs/agent/06.6): the hub sends a Coding Agent an `ask` only from Discord.
         "ask" => nack(
             &cmd.id,
-            "Chat is answered by the Chat Agent, not by this computer's coding agent.".into(),
+            "Chat is answered by the Chat Agent, not by this computer's coding agent.",
         ),
         "github_owners" | "github_repos" => github::run(cmd, project, view),
         "phone_play" => phone_play::play(cmd, project, view, data_dir),
@@ -297,12 +294,12 @@ fn playtest(cmd: &Command, project: &str, view: &AgentView) -> Value {
     };
     let id = text("itemId").unwrap_or("");
     if id.is_empty() {
-        return nack(&cmd.id, "A playtest answer needs the item's id.".into());
+        return nack(&cmd.id, "A playtest answer needs the item's id.");
     }
     let passed = match cmd.args.get("result").and_then(Value::as_str) {
         Some("pass") => true,
         Some("fail") => false,
-        _ => return nack(&cmd.id, "A playtest answer's result must be pass or fail.".into()),
+        _ => return nack(&cmd.id, "A playtest answer's result must be pass or fail."),
     };
     if let Err(reason) = acts_check(view) {
         return nack(&cmd.id, reason);
@@ -350,7 +347,7 @@ fn setup_check(cmd: &Command, project: &str, view: &AgentView) -> Value {
         _ => false,
     };
     if !no_args {
-        return nack(&cmd.id, "setup_check takes no arguments.".into());
+        return nack(&cmd.id, "setup_check takes no arguments.");
     }
     let (runner, commands) = (view.checks.clone(), view.item_commands.clone());
     let (id, project) = (cmd.id.clone(), project.to_string());
@@ -459,14 +456,14 @@ fn play(cmd: &Command, project: &str, view: &AgentView) -> Value {
         .and_then(Value::as_str)
         .is_some_and(|i| !i.is_empty());
     if item && lane.is_some() {
-        return nack(&cmd.id, "Name an item or a lane, not both.".into());
+        return nack(&cmd.id, "Name an item or a lane, not both.");
     }
     if item {
         // Play this build, its Stop and its Restart: queued for the loop, which has the item (`orchestrator::driver::build_play`).
         return item_actions::play_item(cmd, project, view);
     }
     if cmd.name == "restart_play" && lane.is_none() {
-        return nack(&cmd.id, "Name an item or a lane.".into());
+        return nack(&cmd.id, "Name an item or a lane.");
     }
     let lane = lane.or(Some(0));
     let result = if cmd.name == "restart_play" {
@@ -548,15 +545,12 @@ fn restart_lane(view: &AgentView, project: &str, lane: Option<i64>) -> Result<()
 /// version waiting.
 fn approve_commands(cmd: &Command, project: &str, view: &AgentView) -> Value {
     let Some(version) = cmd.args.get("version").and_then(Value::as_u64) else {
-        return nack(
-            &cmd.id,
-            "approve_commands needs the version it shows (a number).".into(),
-        );
+        return nack(&cmd.id, "approve_commands needs the version it shows (a number).");
     };
     if view.owner().as_deref() != Some(cmd.issued_by.as_str()) {
         return nack(
             &cmd.id,
-            "Only this computer's owner can approve its project's commands.".into(),
+            "Only this computer's owner can approve its project's commands.",
         );
     }
     match view.item_commands.gates().approve(project, version) {
@@ -593,7 +587,7 @@ pub fn is_release_page(name: &str) -> bool {
 
 /// The refusal for such a command that came over another cloud's connection.
 pub fn refuse_other_cloud(cmd: &Command) -> Value {
-    nack(&cmd.id, release_publish::NOT_OWN_CLOUD.into())
+    nack(&cmd.id, release_publish::NOT_OWN_CLOUD)
 }
 
 /// `ack`, or `nack` with the reason.
@@ -608,8 +602,8 @@ pub(crate) fn ack(id: &str) -> Value {
     json!({ "type": "ack", "id": id })
 }
 
-pub(crate) fn nack(id: &str, reason: String) -> Value {
-    json!({ "type": "nack", "id": id, "reason": reason })
+pub(crate) fn nack(id: &str, reason: impl Into<String>) -> Value {
+    json!({ "type": "nack", "id": id, "reason": reason.into() })
 }
 
 mod attach;

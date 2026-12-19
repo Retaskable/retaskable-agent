@@ -22,7 +22,7 @@ pub(super) fn run(cmd: &Command, project: &str, view: &AgentView) -> Value {
             _ => {
                 return nack(
                     &cmd.id,
-                    "Not a command this agent takes: github_repos with a GitHub login as owner".into(),
+                    "Not a command this agent takes: github_repos with a GitHub login as owner",
                 );
             }
         },
@@ -39,8 +39,8 @@ pub(super) fn run(cmd: &Command, project: &str, view: &AgentView) -> Value {
         let answer = match tokio::time::timeout(LIMIT, asked).await {
             Ok(Ok(Ok(result))) => json!({ "type": "ack", "id": id, "result": result }),
             Ok(Ok(Err(why))) => nack(&id, why),
-            Ok(Err(_)) => nack(&id, "Couldn't ask GitHub just now.".into()),
-            Err(_) => nack(&id, "GitHub didn't answer in time.".into()),
+            Ok(Err(_)) => nack(&id, "Couldn't ask GitHub just now."),
+            Err(_) => nack(&id, "GitHub didn't answer in time."),
         };
         commands.answer(&project, answer);
     });

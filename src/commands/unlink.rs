@@ -11,10 +11,10 @@ use crate::view::{AgentView, ProjectCommand, Reply};
 
 pub(super) fn unlink_project(cmd: &Command, project: &str, view: &AgentView) -> Value {
     let Some(adder) = view.add_project.get() else {
-        return nack(&cmd.id, "This agent can't unlink a project from retaskable.com.".into());
+        return nack(&cmd.id, "This agent can't unlink a project from retaskable.com.");
     };
     let Some(dir) = view.settings.dir().map(std::path::Path::to_path_buf) else {
-        return nack(&cmd.id, "This computer's settings can't be found.".into());
+        return nack(&cmd.id, "This computer's settings can't be found.");
     };
     if let Err(reason) = acts_check(view) {
         return nack(&cmd.id, reason);

@@ -14,7 +14,7 @@ pub(crate) const NOT_OWN_CLOUD: &str =
 
 pub(super) fn release_page(cmd: &Command, project: &str, view: &AgentView) -> Value {
     let Some(link) = view.item_commands.cloud.get() else {
-        return nack(&cmd.id, NOT_OWN_CLOUD.into());
+        return nack(&cmd.id, NOT_OWN_CLOUD);
     };
     if let Err(reason) = acts_check(view) {
         return nack(&cmd.id, reason);
