@@ -319,7 +319,7 @@ impl ProjectLoop {
                 "{base} needs a rebase onto {main}: it conflicts in {}.",
                 files.join(", ")
             ))),
-            Ok(Ok(Ok(Rebased::Failed(why)))) | Ok(Ok(Err(why))) => Err(Why::Refused(why)),
+            Ok(Ok(Ok(Rebased::Failed(why)) | Err(why))) => Err(Why::Refused(why)),
             Ok(Err(e)) => Err(Why::Failed(format!("Couldn't rebase {base} onto {main}: {e:#}"))),
             Err(e) => Err(Why::Failed(format!("Couldn't rebase {base} onto {main}: {e}"))),
         }

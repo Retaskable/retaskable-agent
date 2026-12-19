@@ -157,7 +157,7 @@ pub fn discover(files: &[FileInfo], manifests: &[Manifest]) -> Layout {
     let agg = aggregate(files, &roots);
     let mut layout = Layout::default();
     let mut used: BTreeSet<String> = BTreeSet::new();
-    for dir in roots.iter() {
+    for dir in &roots {
         let a = agg.get(dir).copied().unwrap_or_default();
         let carried = merged.get(dir).cloned().unwrap_or_default();
         if a.all == 0 && carried.is_empty() {
