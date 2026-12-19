@@ -234,6 +234,17 @@ fn versions_compare_number_by_number() {
 }
 
 #[test]
+fn a_number_too_big_for_an_integer_still_compares_as_a_number() {
+    assert!(is_newer_version("99999999999999999999.0", "1.0"));
+    assert!(!is_newer_version("1.0", "99999999999999999999.0"));
+    assert!(is_newer_version(
+        "1.00000000000000000000000002",
+        "1.00000000000000000000000001"
+    ));
+    assert!(!is_newer_version("1.007", "1.7"));
+}
+
+#[test]
 fn asked_for_the_builds_own_target_on_its_environment() {
     const STAGING: &str = "https://staging.retaskable.com";
     assert_eq!(

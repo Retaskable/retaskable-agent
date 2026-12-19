@@ -66,12 +66,23 @@ pub fn parse_agent_release(value: &Value) -> Option<AgentRelease> {
 
 /// Whether `a` is a later version than `b`, number by number ("1.10.0" is later than "1.9.3").
 pub fn is_newer_version(a: &str, b: &str) -> bool {
-    let parts = |v: &str| -> Vec<i64> { v.split('.').map(|p| p.parse().unwrap_or(0)).collect() };
+    // Compared as digit strings (no leading zeros, then by length, then by text), so a number too big for
+    // an integer is still a number and not 0.
+    let parts = |v: &str| -> Vec<String> {
+        v.split('.')
+            .map(|p| match p.trim_start_matches('0') {
+                "" => "0".to_string(),
+                t => t.to_string(),
+            })
+            .collect()
+    };
     let (pa, pb) = (parts(a), parts(b));
+    let zero = "0".to_string();
     for i in 0..pa.len().max(pb.len()) {
-        let d = pa.get(i).copied().unwrap_or(0) - pb.get(i).copied().unwrap_or(0);
-        if d != 0 {
-            return d > 0;
+        let (x, y) = (pa.get(i).unwrap_or(&zero), pb.get(i).unwrap_or(&zero));
+        let order = x.len().cmp(&y.len()).then_with(|| x.cmp(y));
+        if order.is_ne() {
+            return order.is_gt();
         }
     }
     false
