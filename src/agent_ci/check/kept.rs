@@ -160,7 +160,7 @@ mod tests {
     fn a_first_save_is_stamped_now_and_remove_forgets_it() {
         let dir = tempfile::tempdir().unwrap();
         let kept = Kept::of(dir.path(), "o/p", &args(7));
-        let before = crate::owed_file::now_secs();
+        let before = crate::telemetry::now_secs();
         let saved = kept.save("o/p", &args(7));
         assert!(saved.since >= before);
         assert!(saved.age() <= Duration::from_secs(1));
@@ -171,7 +171,7 @@ mod tests {
 
     #[test]
     fn a_record_is_older_the_longer_ago_it_was_first_kept_and_never_negative() {
-        let now = crate::owed_file::now_secs();
+        let now = crate::telemetry::now_secs();
         let owed = |since| Record {
             repo: "o/p".into(),
             args: Value::Null,
