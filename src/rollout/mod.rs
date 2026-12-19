@@ -99,7 +99,7 @@ fn is_sha(v: &Value) -> bool {
 
 /// The last non-empty line of `text`, cut to its last `max` characters.
 fn last_line(text: &str, max: usize) -> Option<String> {
-    let line = text.lines().rev().map(str::trim).find(|l| !l.is_empty())?;
+    let line = crate::text::last_line(text)?;
     let skip = line.chars().count().saturating_sub(max);
     Some(line.chars().skip(skip).collect())
 }
