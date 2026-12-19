@@ -49,10 +49,7 @@ pub fn login_entry(
 ) -> (PathBuf, String) {
     let staging = build.environment == Environment::Staging;
     let exe = start_path(appimage, exec_path);
-    let config = config_home
-        .filter(|v| !v.is_empty())
-        .map(PathBuf::from)
-        .unwrap_or_else(|| Path::new(home).join(".config"));
+    let config = crate::release::xdg_base(config_home).unwrap_or_else(|| Path::new(home).join(".config"));
     let text = format!(
         "[Desktop Entry]\nType=Application\nName={}\nExec={}\nTerminal=false\nX-GNOME-Autostart-enabled=true\n",
         release_name(build.environment),

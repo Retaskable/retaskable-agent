@@ -235,3 +235,13 @@ fn an_empty_xdg_variable_counts_as_unset() {
         std::path::PathBuf::from("/s")
     );
 }
+
+#[test]
+fn a_relative_xdg_variable_counts_as_unset() {
+    let env = Env::from_pairs([("HOME", "/home/j"), ("XDG_DATA_HOME", "data")]);
+    assert_eq!(
+        super::xdg(&env, "XDG_DATA_HOME", ".local/share"),
+        std::path::PathBuf::from("/home/j/.local/share")
+    );
+    assert_eq!(super::xdg_base(Some("rel/dir")), None);
+}

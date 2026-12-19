@@ -122,13 +122,14 @@ fn home(env: &Env) -> PathBuf {
     PathBuf::from(env.get("HOME").unwrap_or_default())
 }
 
+/// An `$XDG_*_HOME` value that counts: the XDG spec says one that is empty or not an absolute path is as
+/// good as unset (a relative path would put the data folder wherever the agent happens to be started).
+pub fn xdg_base(value: Option<&str>) -> Option<PathBuf> {
+    value.map(PathBuf::from).filter(|p| p.is_absolute())
+}
+
 fn xdg(env: &Env, var: &str, fallback: &str) -> PathBuf {
-    // The XDG spec: a variable that is empty is as good as unset (a relative path would put the data
-    // folder wherever the agent happens to be started).
-    env.get(var)
-        .filter(|v| !v.is_empty())
-        .map(PathBuf::from)
-        .unwrap_or_else(|| home(env).join(fallback))
+    xdg_base(env.get(var).as_deref()).unwrap_or_else(|| home(env).join(fallback))
 }
 
 /// `win-x64`/`mac-arm64`/`mac-x64`/`linux-x64` (section 3.1), or `None` for a machine the bundle

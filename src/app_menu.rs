@@ -49,10 +49,7 @@ pub fn menu_entry(
 ) -> Option<MenuEntry> {
     let appimage = appimage?;
     let id = app_id(build);
-    let data = data_home
-        .filter(|v| !v.is_empty())
-        .map(PathBuf::from)
-        .unwrap_or_else(|| Path::new(home).join(".local").join("share"));
+    let data = crate::release::xdg_base(data_home).unwrap_or_else(|| Path::new(home).join(".local").join("share"));
     let icon_dir = appdir
         .map(PathBuf::from)
         .unwrap_or_else(|| exec_path.parent().unwrap_or(Path::new(".")).to_path_buf());
