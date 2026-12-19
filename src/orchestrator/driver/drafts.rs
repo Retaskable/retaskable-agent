@@ -939,16 +939,13 @@ async fn plan_files(
     let (mut kinds, all_kinds) = kinds_of(planned);
     let mut paths: Vec<String> = planned.iter().flat_map(|i| i.spec_refs.clone()).collect();
     let (host, project, dir) = (ctx.host.clone(), ctx.project.clone(), dir.to_path_buf());
-    let files = match tokio::task::spawn_blocking(move || host.changed_files(&project, &dir)).await {
-        Ok(Ok(files)) => files,
-        _ => {
-            return PlanSeen {
-                title,
-                item_kinds: all_kinds,
-                kinds,
-                paths,
-            };
-        }
+    let Ok(Ok(files)) = tokio::task::spawn_blocking(move || host.changed_files(&project, &dir)).await else {
+        return PlanSeen {
+            title,
+            item_kinds: all_kinds,
+            kinds,
+            paths,
+        };
     };
     // An older plan's items are read from the Items headers of its changed specs, where no `items` came back.
     for (id, kind, refs) in plan_items(&files, ids) {

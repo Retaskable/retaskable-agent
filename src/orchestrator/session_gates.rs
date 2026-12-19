@@ -171,7 +171,7 @@ where
             );
             return Ok(Gated::GaveUp(a, notes, why));
         }
-        let follow_up = format!("{}\n\nFix them, commit, and return the result again.", message);
+        let follow_up = format!("{message}\n\nFix them, commit, and return the result again.");
         // A session resumes only on the engine it started on, and not past `maxResumeContextTokens`.
         let reason = g.fresh.and_then(|f| {
             // The takeover was picked for the engine the session started on, so it only counts until a fresh start moves it.
