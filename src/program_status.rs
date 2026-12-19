@@ -10,6 +10,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
 use crate::env::Env;
+use crate::telemetry::now_ms_u64 as now_ms;
 
 /// The file's name inside a program's folder.
 pub const FILE: &str = "status.json";
@@ -111,10 +112,6 @@ pub fn env_set(env: &Env, names: &[&str]) -> Vec<String> {
         .collect()
 }
 
-pub fn now_ms() -> u64 {
-    crate::telemetry::now_ms().max(0) as u64
-}
-
 /// Writes one program's file.
 #[derive(Debug, Clone)]
 pub struct StatusWriter {
@@ -159,7 +156,7 @@ impl StatusWriter {
             started_at: self.started_at,
             updated_at: now,
             linked: report.linked,
-            last_error: report.last_error.map(|e| e.chars().take(MAX_ERROR_CHARS).collect()),
+            last_error: report.last_error.map(|e| crate::text::truncate(&e, MAX_ERROR_CHARS)),
             env_set: report.env_set,
             extra,
         }

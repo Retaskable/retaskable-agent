@@ -362,7 +362,7 @@ fn health_why_fields_fit_the_stores_limits_in_utf16_units() {
     let why = stopped.why.unwrap();
     assert!(why.encode_utf16().count() <= STOPPED_WHY_MAX);
     assert_eq!(why.encode_utf16().count(), 800);
-    let own = utf16_cut(&wide, OWN_FAILURE_WHY_MAX);
+    let own = crate::text::truncate_utf16(wide.trim(), OWN_FAILURE_WHY_MAX);
     assert_eq!(own.encode_utf16().count(), 300);
     let long = "x".repeat(5000);
     assert_eq!(

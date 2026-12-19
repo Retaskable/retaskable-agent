@@ -74,7 +74,7 @@ fn the_view_is_every_machine_setting_in_computer_views_shapes() {
                 "drafter": "default", "chat": "default", "writer": "default" } },
             "cloud": "https://staging.retaskable.com", "backlog": BACKLOG,
             "tags": { "found": ["linux"], "added": [], "removed": [] },
-            "network": false,
+            "network": false, "trust": "guarded",
         })
     );
 }
@@ -109,6 +109,47 @@ fn the_tiers_say_what_smart_and_fast_mean_here_from_the_computers_own_settings()
 }
 
 #[test]
+fn the_view_says_expert_only_when_the_file_or_the_variable_turns_it_on() {
+    let dir = tempfile::tempdir().unwrap();
+    let cfg = config_in(dir.path(), json!({ "version": 2, "expertOnly": true }));
+    assert_eq!(view(&cfg, &Env::empty(), None, None, &[])["expertOnly"], json!(true));
+    let off = Env::from_pairs([("RETASKABLE_EXPERT_ONLY", "0")]);
+    assert!(!view(&cfg, &off, None, None, &[]).contains_key("expertOnly"));
+    let on = Env::from_pairs([("RETASKABLE_EXPERT_ONLY", "1")]);
+    let dir = tempfile::tempdir().unwrap();
+    let cfg = config_in(dir.path(), json!({ "version": 2 }));
+    assert_eq!(view(&cfg, &on, None, None, &[])["expertOnly"], json!(true));
+}
+
+#[test]
+fn the_view_always_says_the_trust_level_guarded_unless_the_file_or_the_variable_says_otherwise() {
+    let dir = tempfile::tempdir().unwrap();
+    let cfg = config_in(dir.path(), json!({ "version": 2 }));
+    assert_eq!(view(&cfg, &Env::empty(), None, None, &[])["trust"], json!("guarded"));
+    let cfg = config_in(dir.path(), json!({ "version": 2, "trust": "ask" }));
+    assert_eq!(view(&cfg, &Env::empty(), None, None, &[])["trust"], json!("ask"));
+    let full = Env::from_pairs([("RETASKABLE_TRUST", "full")]);
+    assert_eq!(view(&cfg, &full, None, None, &[])["trust"], json!("full"));
+    let junk = Env::from_pairs([("RETASKABLE_TRUST", "yolo")]);
+    assert_eq!(
+        view(&cfg, &junk, None, None, &[])["trust"],
+        json!("ask"),
+        "a bad word reads the file"
+    );
+}
+
+#[test]
+fn the_view_says_no_experts_when_it_is_on_and_expert_only_is_not() {
+    let dir = tempfile::tempdir().unwrap();
+    let cfg = config_in(dir.path(), json!({ "version": 2, "noExperts": true }));
+    assert_eq!(view(&cfg, &Env::empty(), None, None, &[])["noExperts"], json!(true));
+    let off = Env::from_pairs([("RETASKABLE_NO_EXPERTS", "0")]);
+    assert!(!view(&cfg, &off, None, None, &[]).contains_key("noExperts"));
+    let only = Env::from_pairs([("RETASKABLE_EXPERT_ONLY", "1")]);
+    assert!(!view(&cfg, &only, None, None, &[]).contains_key("noExperts"));
+}
+
+#[test]
 fn an_empty_config_reads_as_the_defaults_and_leaves_the_optional_keys_out() {
     let dir = tempfile::tempdir().unwrap();
     let cfg = config::load(dir.path()).unwrap();
@@ -120,6 +161,8 @@ fn an_empty_config_reads_as_the_defaults_and_leaves_the_optional_keys_out() {
         "releases",
         "lanesAuto",
         "usesEngines",
+        "expertOnly",
+        "noExperts",
     ] {
         assert!(!v.contains_key(absent), "{absent}");
     }

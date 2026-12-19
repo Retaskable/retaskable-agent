@@ -30,7 +30,7 @@ struct Rig {
 }
 
 fn install(root: &Path, program: &'static str, folder: PathBuf, env_set: &[&str]) {
-    let now = program_status::now_ms();
+    let now = crate::telemetry::now_ms_u64();
     StatusWriter::new(&folder, program, "1.2.3", now)
         .write(
             now,
@@ -88,7 +88,7 @@ impl Rig {
             4700,
             false,
             env.clone(),
-            || program_status::now_ms() / 1000,
+            crate::telemetry::now_secs_u64,
             |_: i32| {},
             test_keychain(root),
         ));

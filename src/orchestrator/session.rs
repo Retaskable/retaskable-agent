@@ -547,6 +547,7 @@ async fn attempt(
         path: paths::run_dir(data_dir, project_id, &item.id).join(name),
         lane: Some(*lane),
         append: false,
+        said: None,
     };
     let runner = engine_of(Some(placed.engine))?;
     let (runner, bin, id, sink) = (runner.as_ref(), &placed.bin, session_id, &sink);
@@ -850,7 +851,14 @@ async fn run(job: Job) -> Result<Ran> {
             String::new()
         } else {
             let base_ref = format!("origin/{}", job.project.base_branch);
-            start_files::render(&start_files::build(crate::git_bin::program(), &cwd, &base_ref, &job.item).await)
+            let start =
+                start_files::render(&start_files::build(crate::git_bin::program(), &cwd, &base_ref, &job.item).await);
+            // The plan's size budget and the rule "trim, do not add" (`budget::text`), when its plan has one.
+            crate::budget::kept::with_budget_text(
+                &paths::project_dir(&job.data_dir, &job.project_id),
+                job.item.draft_id.as_deref(),
+                start,
+            )
         };
         let a = attempt(
             &job,

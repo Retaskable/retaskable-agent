@@ -170,3 +170,13 @@ fn the_held_handle_carries_the_problem() {
     h.set(None);
     assert_eq!(h.problem(), None);
 }
+
+#[test]
+fn a_huge_limit_in_the_environment_saturates_instead_of_overflowing() {
+    let env = Env::from_pairs([
+        ("RETASKABLE_DISK_MIN_FREE_GB", "20000000000"),
+        ("RETASKABLE_DISK_RESUME_MARGIN_GB", "18446744073709551615"),
+    ]);
+    let l = Limits::from_env(&env);
+    assert_eq!((l.min_free, l.margin), (u64::MAX, u64::MAX));
+}

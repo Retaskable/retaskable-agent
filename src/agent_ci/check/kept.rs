@@ -22,7 +22,7 @@ pub struct Record {
 impl Record {
     /// How long it has been owed.
     pub fn age(&self) -> Duration {
-        Duration::from_secs(crate::owed_file::now_secs().saturating_sub(self.since).max(0) as u64)
+        Duration::from_secs(crate::telemetry::now_secs().saturating_sub(self.since).max(0) as u64)
     }
 }
 
@@ -57,7 +57,7 @@ impl Kept {
 
     /// Lists the record, keeping the time it was first kept, before it is sent.
     pub fn save(&self, repo: &str, args: &Value) -> Record {
-        let since = self.read().map_or_else(crate::owed_file::now_secs, |r| r.since);
+        let since = self.read().map_or_else(crate::telemetry::now_secs, |r| r.since);
         let record = Record {
             repo: repo.into(),
             args: args.clone(),

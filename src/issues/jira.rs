@@ -217,3 +217,79 @@ fn site_of(issue: &IssueRef) -> Result<String, String> {
         None => host.to_string(),
     })
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn issue(provider: Provider, url: &str) -> IssueRef {
+        IssueRef {
+            provider,
+            key: "ENG-7".into(),
+            url: url.into(),
+        }
+    }
+
+    #[test]
+    fn a_stored_key_splits_at_the_first_space_with_the_site_lowercased() {
+        assert_eq!(
+            parse_key(&jira_key("Acme.Atlassian.net", "ana@x.com:tok en")),
+            Some(("acme.atlassian.net".to_string(), "ana@x.com:tok en"))
+        );
+    }
+
+    #[test]
+    fn a_stored_key_without_a_site_or_a_space_is_refused() {
+        assert_eq!(parse_key("ana@x.com:tok"), None);
+        assert_eq!(parse_key(" ana@x.com:tok"), None);
+        assert_eq!(parse_key(""), None);
+    }
+
+    #[test]
+    fn a_key_with_nothing_after_the_space_has_an_empty_auth() {
+        assert_eq!(parse_key("acme.net "), Some(("acme.net".to_string(), "")));
+    }
+
+    #[test]
+    fn jql_quotes_a_value_and_escapes_backslashes_before_quotes() {
+        assert_eq!(jql("plain"), "\"plain\"");
+        assert_eq!(jql(r#"a"b"#), r#""a\"b""#);
+        assert_eq!(jql(r"a\b"), r#""a\\b""#);
+        assert_eq!(jql(r#"\""#), r#""\\\"""#);
+    }
+
+    #[test]
+    fn encode_keeps_what_encode_uri_component_keeps_and_escapes_the_rest() {
+        assert_eq!(encode("AZaz09-_.!~*'()"), "AZaz09-_.!~*'()");
+        assert_eq!(encode("a b&c=d/e?"), "a%20b%26c%3Dd%2Fe%3F");
+        assert_eq!(encode("é"), "%C3%A9");
+        assert_eq!(encode(""), "");
+    }
+
+    #[test]
+    fn the_site_of_an_issue_is_its_urls_host_and_port() {
+        let got = site_of(&issue(Provider::Jira, "https://acme.atlassian.net/browse/ENG-7"));
+        assert_eq!(got.unwrap(), "acme.atlassian.net");
+        let got = site_of(&issue(Provider::Jira, "http://127.0.0.1:8080/browse/ENG-7"));
+        assert_eq!(got.unwrap(), "127.0.0.1:8080");
+    }
+
+    #[test]
+    fn another_providers_issue_has_no_jira_site() {
+        let err = site_of(&issue(Provider::Github, "https://github.com/a/b/issues/1")).unwrap_err();
+        assert_eq!(err, "ENG-7 isn't a Jira issue");
+    }
+
+    #[test]
+    fn an_unparseable_issue_url_has_no_jira_site() {
+        assert!(
+            site_of(&issue(Provider::Jira, "not a url"))
+                .unwrap_err()
+                .starts_with("Jira: ")
+        );
+        assert_eq!(
+            site_of(&issue(Provider::Jira, "mailto:ana@x.com")).unwrap_err(),
+            "Jira: ENG-7 has no site"
+        );
+    }
+}

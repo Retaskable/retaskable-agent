@@ -302,7 +302,7 @@ async fn nothing_is_downloaded_for_the_same_or_an_older_version_or_a_404() {
         Feed::Status(404),
     ] {
         let data_dir = TempDir::new().unwrap();
-        let (base, fetch, state) = fake_cloud(BYTES, move |_| feed.clone());
+        let (base, fetch, state) = fake_cloud(BYTES, move |_| feed);
         let h = harness(&base, fetch, data_dir.path(), None);
         assert_eq!(h.updater.check().await, None);
         assert_eq!(state.download_calls.load(Ordering::SeqCst), 0);
@@ -317,7 +317,7 @@ async fn a_bad_answer_or_a_missing_field_logs_a_check_failure() {
         Feed::Json(json!({ "version": "1.4.3", "url": "https://x.test/ignored" })),
     ] {
         let data_dir = TempDir::new().unwrap();
-        let (base, fetch, state) = fake_cloud(BYTES, move |_| feed.clone());
+        let (base, fetch, state) = fake_cloud(BYTES, move |_| feed);
         let h = harness(&base, fetch, data_dir.path(), None);
         assert_eq!(h.updater.check().await, None);
         assert_eq!(state.download_calls.load(Ordering::SeqCst), 0);

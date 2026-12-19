@@ -20,10 +20,11 @@ use std::path::{Path, PathBuf};
 /// `/claude` save a token (a secret, as `POST /api/settings` does, then check it), `POST /api/wizard/ci` is the CI
 /// `GET /api/wizard/projects` only reads the person's retaskable.com projects through the agent's cloud link, and `POST /api/wizard/projects` is Add project (a setting change) naming the organisation.
 /// runner's slots (a setting, as the programs panel's save is), and `POST /api/wizard/claude/test` runs the one fixed,
-/// argument-less probe (a tiny `claude -p` call, like the setup checks' own probes): nothing in a request says what runs.
+/// argument-less probe (a tiny `claude -p` call, like the setup checks' own probes): nothing in a request says what runs. `POST
+/// /api/wizard/claude/login` is the same kind of fixed call (`claude auth login`, which opens the person's browser to sign in): no body, no argument.
 /// `POST /api/wizard/approve` `{ id, version }` is a settings save of this computer's own: the person at it allows the project's
 /// waiting command version here (`CommandGates::approve`). It is not a command from retaskable.com and it runs nothing.
-const ALLOWED: [&str; 29] = [
+const ALLOWED: [&str; 35] = [
     "GET /api/health",
     "GET /settings",
     "POST /api/settings/session",
@@ -34,14 +35,19 @@ const ALLOWED: [&str; 29] = [
     "POST /api/settings/programs/{program}",
     "POST /api/settings/programs/{program}/link",
     "POST /api/settings/restart",
+    "POST /api/settings/page-link",
+    "GET /api/computer",
+    "POST /api/computer",
     "GET /api/link",
     "POST /api/link/{target}",
+    "POST /api/link/{target}/forget",
     "GET /api/backlog/link",
     // A redirect to the page itself: people type the bare address (setup-wizard.md).
     "GET /",
     "GET /api/profile",
     "GET /api/projects",
     "POST /api/projects",
+    "POST /api/projects/check",
     "GET /api/projects/owners",
     "GET /api/projects/repos",
     "POST /api/projects/{id}/paused",
@@ -51,6 +57,7 @@ const ALLOWED: [&str; 29] = [
     "POST /api/wizard/projects",
     "POST /api/wizard/github",
     "POST /api/wizard/claude",
+    "POST /api/wizard/claude/login",
     "POST /api/wizard/claude/test",
     "POST /api/wizard/ci",
     "POST /api/wizard/approve",

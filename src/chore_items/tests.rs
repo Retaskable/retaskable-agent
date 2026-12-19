@@ -119,3 +119,49 @@ fn a_fix_main_the_store_queued_for_waitmain_carries_mains_excerpt_into_the_sessi
     // The flow forgives nothing main fails too: the session is against main itself.
     assert!(Flow::of(&work.item("t")).no_baseline);
 }
+
+#[test]
+fn every_kind_is_read_back_from_its_name_and_the_old_playtest_name_still_reads() {
+    for kind in [
+        ChoreKind::FixMain,
+        ChoreKind::PlaytestFix,
+        ChoreKind::Tidy,
+        ChoreKind::Tests,
+        ChoreKind::Bugs,
+        ChoreKind::Specs,
+        ChoreKind::SyncMain,
+    ] {
+        assert_eq!(kind_of(name_of(kind)), Some(kind), "{kind:?}");
+    }
+    assert_eq!(kind_of("playtest_fix"), Some(ChoreKind::PlaytestFix));
+    assert_eq!(
+        name_of(ChoreKind::PlaytestFix),
+        "fix_playtest",
+        "it is kept under the new name"
+    );
+    assert_eq!(kind_of(""), None);
+}
+
+#[test]
+fn only_a_fix_main_takes_the_extra_slot_and_a_blank_fix_title_falls_back_to_the_subject() {
+    let extra = json!({ "extraSlot": true });
+    assert!(work_of(&task("chore:fix_main", extra.clone()), ChoreKind::FixMain, None).extra_slot);
+    assert!(!work_of(&task("chore:tidy", extra), ChoreKind::Tidy, None).extra_slot);
+    let blank = task("fix_playtest:k2", json!({ "fix": { "title": "   " } }));
+    let work = work_of(&blank, ChoreKind::PlaytestFix, None);
+    assert_eq!(work.title, "Playtest fix: fix_playtest:k2");
+    assert_eq!(work.fixes_item, None);
+}
+
+#[test]
+fn a_main_sync_names_its_conflicts_only_when_there_are_some() {
+    let t = task("chore:sync_main:dev", json!({}));
+    let clean = sync_work(&t, "abc1234", "main", "dev", &[]);
+    assert_eq!(clean.title, "Sync main into dev");
+    assert_eq!(clean.sync.as_ref().unwrap().conflicts, "");
+    let files = ["a.rs".to_string(), "b/c.rs".to_string()];
+    let conflicted = sync_work(&t, "abc1234", "main", "dev", &files);
+    let sync = conflicted.sync.as_ref().unwrap();
+    assert_eq!(sync.conflicts, "Merging main into dev conflicts in: a.rs, b/c.rs");
+    assert_eq!(conflicted.item("task-1").branch, Some(sync_branch("abc1234")));
+}

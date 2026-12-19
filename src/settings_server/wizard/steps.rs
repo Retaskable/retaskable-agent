@@ -175,6 +175,8 @@ pub struct WaitingCommands {
     pub text: String,
     pub lines: Vec<crate::allowed_commands::CommandLine>,
     pub by: Option<String>,
+    /// Why Guarded auto left it waiting.
+    pub why: Option<String>,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -345,7 +347,7 @@ fn claude_step(f: &Facts) -> Step {
             .data(data),
         ClaudeStatus::SignedOut => step
             .needs(
-                "In a terminal on any computer with Claude Code, run `claude setup-token`, sign in, and paste the token it prints; or paste an Anthropic API key instead.",
+                "Press Sign in with Claude and finish in the browser. Or, on any computer with Claude Code, run `claude setup-token` and paste the token it prints, or paste an Anthropic API key.",
             )
             .data(data),
     }
@@ -404,7 +406,7 @@ fn commands_step(f: &Facts) -> Step {
     let rows: Vec<Value> = f
         .waiting
         .iter()
-        .map(|w| json!({ "id": w.id, "project": w.project, "version": w.version, "text": w.text, "lines": w.lines, "by": w.by }))
+        .map(|w| json!({ "id": w.id, "project": w.project, "version": w.version, "text": w.text, "lines": w.lines, "by": w.by, "why": w.why }))
         .collect();
     if f.waiting.is_empty() {
         return step

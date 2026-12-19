@@ -134,27 +134,31 @@ pub struct DraftReport {
     /// The user measures the drafter gave (an empty list when none): the store sends a plan with none back, or gives it the default, when the project has Growth on.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub metrics: Option<Value>,
+    /// How the plan releases a change people would notice (an empty object when the drafter said nothing): the store notes a Live
+    /// project's plan that leaves a part out.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub rollout: Option<Value>,
     /// The item the plan revises: `Some(None)` sends `null`, which clears it (the plan is new work after all).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub revises: Option<Option<String>>,
     /// What is left of that item once the change is in: `Some(None)` sends `null`.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub revision: Option<Option<Remaining>>,
-    /// The plan waits for a design review before **Approve plan** (design-view.md section 11): `true` when it is
-    /// written, `false` once **Skip the design** or **Approve design** ends the review.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub needs_design: Option<bool>,
-    /// Why the designs weren't drawn, for the plan's card; `Some(None)` sends `null`, which clears it.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub design_note: Option<Option<String>>,
     /// `false`: the plan the store marked as going ahead on its own yes is waiting for a person after all (its Approve couldn't
     /// merge), so it shows as waiting again. The store sets the yes itself when its decision says approve; the holder only takes it back.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub auto_approved: Option<bool>,
     /// The facts of a plan ready for approval, which the store decides from (pools-on-server.md section 18.2): whether it goes ahead on
-    /// the yes given when it was asked for and whether it waits for a design review. Sent with that report only.
+    /// the yes given when it was asked for. Sent with that report only.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub plan: Option<PlanFacts>,
+    /// The plan's size budget the drafter proposed, sent with the breakdown: `{ limits, run?, proposedBy: "agent" }`
+    /// (`budget::Budget::to_value`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub budget: Option<Value>,
+    /// What was measured against the plan's budget: `{ at, ok, rows, unmeasured, over }` (`budget::BudgetResult::to_value`).
+    #[serde(rename = "budgetResult", skip_serializing_if = "Option::is_none")]
+    pub budget_result: Option<Value>,
 }
 
 /// One build step of a plan's breakdown, as the store's `tierOf` reads it (`FactPiece`).
@@ -167,6 +171,9 @@ pub struct FactPiece {
     /// The plan's own call on who checks it (`manual`, ...); the drafter here gives none.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub checking: Option<String>,
+    /// What kind of step it is (`stepKind` in the store's `shared/stepKinds.ts`), when the drafter said.
+    #[serde(rename = "stepKind", skip_serializing_if = "Option::is_none")]
+    pub step_kind: Option<String>,
 }
 
 /// The facts of a plan the drafter just wrote (`PlanFactsSent` in shared/planFacts.ts). The agent holds no rule for them and works out
@@ -187,16 +194,28 @@ pub struct PlanFacts {
     pub title: String,
     /// The kinds of the items it adds, when each is a tweak or a feature (none otherwise).
     pub item_kinds: Vec<String>,
-    /// One of the files it adds is a preview that is safe to draw.
+    /// Always false: the store still requires the flag, but this agent draws no previews (Design was removed 2026-12-17).
     pub preview: bool,
-    /// This is the first time it is written: a plan already written and sent back is not moved to a design review again.
+    /// This is the first time it is written: a plan already written and sent back is not told to the store as new again.
     pub first: bool,
+    /// Built items the plan changes or reverses (plan-time-impact.md section 3.1): the store works the rework out from them.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub touches: Vec<String>,
+    /// A requirement the plan tightens or reverses.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub requirement: Option<crate::drafts::model::PlanRequirement>,
+    /// The plan reverses a decision that is locked in.
+    #[serde(rename = "reversesLockedIn", skip_serializing_if = "std::ops::Not::not")]
+    pub reverses_locked_in: bool,
 }
 
 /// A people step of a breakdown, as the tier rule reads it.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct PeopleBlocks {
     pub blocks: bool,
+    /// What kind of step it is, when the drafter said.
+    #[serde(rename = "stepKind", skip_serializing_if = "Option::is_none")]
+    pub step_kind: Option<String>,
 }
 
 /// What the store answers a report that carried [`PlanFacts`]: the decision it made from them.
@@ -204,8 +223,6 @@ pub struct PeopleBlocks {
 pub struct PlanDecision {
     /// The plan goes ahead on the yes given when it was asked for.
     pub approve: bool,
-    /// The plan waits for a design review, and the designs are to be drawn.
-    pub needs_design: bool,
     /// It is on a drafting table (the store works it out).
     pub table: bool,
     /// Its tier (`routine`, `tryfirst` or `needsyou`) for the project's risk profile and why; the store's, never worked out here.
@@ -238,7 +255,6 @@ impl PlanDecision {
         let a = answer?.as_object()?;
         Some(Self {
             approve: a.get("approve")?.as_bool()?,
-            needs_design: a.get("needsDesign").and_then(Value::as_bool) == Some(true),
             table: a.get("table").and_then(Value::as_bool) == Some(true),
             tier: a
                 .get("tier")
@@ -251,9 +267,6 @@ impl PlanDecision {
         })
     }
 }
-
-/// The longest `designNote` the store keeps (`DESIGN_NOTE_MAX`).
-const DESIGN_NOTE_MAX: usize = 500;
 
 /// A revision as `draft_report` takes it (`{ remaining }`).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -285,10 +298,10 @@ impl FixItem {
         };
         Self {
             id: id.into(),
-            title: crate::text::truncate(&title, 300),
+            title: crate::text::truncate_utf16(&title, 300),
             kind: "fix",
             spec_refs: Vec::new(),
-            remaining: crate::text::truncate(remaining.trim(), 4000),
+            remaining: crate::text::truncate_utf16(remaining.trim(), 4000),
             requested_by: None,
         }
     }
@@ -370,10 +383,6 @@ impl Client {
         let mut args = serde_json::to_value(report).unwrap_or_else(|_| json!({}));
         args["id"] = json!(id);
         args["token"] = json!(lease);
-        // The store keeps a `designNote` of at most DESIGN_NOTE_MAX (500) characters and refuses a longer one.
-        if let Some(note) = args.get("designNote").and_then(Value::as_str) {
-            args["designNote"] = json!(crate::text::truncate(note, DESIGN_NOTE_MAX));
-        }
         let (_, answer) = self.send(repo_id, token, "draft_report", args).await?;
         Ok(report
             .plan
@@ -381,12 +390,18 @@ impl Client {
             .and_then(|_| PlanDecision::of(answer.value.as_ref())))
     }
 
-    /// `draft_skip_design { id }`: clears a plan's `needsDesign` and `designNote`, held or not (backlog/06.2). No lease
-    /// goes with it, so it works whoever holds the plan; the store refuses a finished one.
-    pub async fn draft_skip_design(&self, repo_id: u64, token: Option<&str>, id: &str) -> Result<(), BacklogError> {
-        self.send(repo_id, token, "draft_skip_design", json!({ "id": id }))
-            .await
-            .map(|_| ())
+    /// `draft_report { id, budgetResult }` with no lease: the measured size of a plan whose build is under way. The plan
+    /// has no holder then (its drafter let go when it merged), so the store takes this one field from the agent's own
+    /// link. The caller keeps the result and sends it again after a failure that is not a refusal.
+    pub async fn draft_budget_result(
+        &self,
+        repo_id: u64,
+        token: Option<&str>,
+        id: &str,
+        result: &Value,
+    ) -> Result<(), BacklogError> {
+        let args = json!({ "id": id, "budgetResult": result });
+        self.send(repo_id, token, "draft_report", args).await.map(|_| ())
     }
 
     /// `draft_take { id, agent }`: takes a draft nobody holds (or this computer's own) to land or close it.
@@ -476,7 +491,7 @@ mod plan_decision_tests {
     fn the_stores_decision_is_read_and_no_answer_is_no_decision() {
         let said = |v: Value| PlanDecision::of(Some(&v));
         assert_eq!(
-            said(json!({ "approve": true, "needsDesign": false })),
+            said(json!({ "approve": true, "needsDesign": true })),
             Some(PlanDecision {
                 approve: true,
                 ..Default::default()
@@ -498,9 +513,10 @@ mod plan_decision_tests {
             assert!(why[0].contains("could not say"), "{why:?}");
         }
         assert_eq!(said(json!({ "approve": false })), Some(PlanDecision::default()));
+        // An older store's `needsDesign` is ignored.
         assert_eq!(
-            said(json!({ "approve": false, "needsDesign": true })).map(|d| d.needs_design),
-            Some(true)
+            said(json!({ "approve": false, "needsDesign": true })),
+            Some(PlanDecision::default())
         );
         for none in [
             json!(null),
@@ -515,5 +531,53 @@ mod plan_decision_tests {
             );
         }
         assert_eq!(PlanDecision::of(None), None);
+    }
+}
+
+#[cfg(test)]
+mod plan_impact_facts_tests {
+    use super::*;
+    use crate::drafts::model::PlanRequirement;
+
+    fn facts() -> PlanFacts {
+        PlanFacts {
+            risk: false,
+            pieces: vec![],
+            people: vec![],
+            paths: vec![],
+            build: 1,
+            title: "A plan".into(),
+            item_kinds: vec![],
+            preview: false,
+            first: true,
+            touches: vec![],
+            requirement: None,
+            reverses_locked_in: false,
+        }
+    }
+
+    #[test]
+    fn the_facts_leave_out_what_the_plan_does_not_touch() {
+        let v = serde_json::to_value(facts()).unwrap();
+        for k in ["touches", "requirement", "reversesLockedIn"] {
+            assert!(v.get(k).is_none(), "{k} is left out when empty");
+        }
+    }
+
+    #[test]
+    fn the_facts_carry_what_the_plan_touches() {
+        let v = serde_json::to_value(PlanFacts {
+            touches: vec!["store".into()],
+            requirement: Some(PlanRequirement {
+                id: "rel-offline".into(),
+                area: Some("Reliability".into()),
+            }),
+            reverses_locked_in: true,
+            ..facts()
+        })
+        .unwrap();
+        assert_eq!(v["touches"], json!(["store"]));
+        assert_eq!(v["requirement"], json!({ "id": "rel-offline", "area": "Reliability" }));
+        assert_eq!(v["reversesLockedIn"], json!(true));
     }
 }

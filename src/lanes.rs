@@ -23,7 +23,7 @@ mod on_branch;
 mod play_checkout;
 pub use build_output::clear_build_output;
 use manifest_scan::{file_or_link_values, path_eq_values, strip_line_comments};
-pub use on_branch::{ensure_on_branch, prepare_on_branch};
+pub use on_branch::{ensure_on_branch, prepare_on_branch, resume_on_branch};
 pub use play_checkout::{play_path, prepare_play_checkout};
 
 /// How recently a fetch of a repo must have begun for the next lane's prepare to skip its own
@@ -287,9 +287,8 @@ fn link_outside_deps(repo_path: &Path, worktrees_dir: &Path, dir: &Path) -> Resu
             continue;
         }
         let manifest_path = file.split('/').fold(dir.to_path_buf(), |p, part| p.join(part));
-        let text = match std::fs::read_to_string(&manifest_path) {
-            Ok(t) => t,
-            Err(_) => continue,
+        let Ok(text) = std::fs::read_to_string(&manifest_path) else {
+            continue;
         };
         for rel in outside_paths(&text) {
             let file_dir = Path::new(file).parent().unwrap_or_else(|| Path::new(""));
@@ -501,13 +500,11 @@ pub(crate) fn processes_in(dir: &Path) -> Result<Vec<u32>> {
         if line.is_empty() {
             continue;
         }
-        let (pid_str, rest) = match line.split_once(|c: char| c.is_whitespace()) {
-            Some(pair) => pair,
-            None => continue,
+        let Some((pid_str, rest)) = line.split_once(|c: char| c.is_whitespace()) else {
+            continue;
         };
-        let pid: u32 = match pid_str.parse() {
-            Ok(p) => p,
-            Err(_) => continue,
+        let Ok(pid) = pid_str.parse::<u32>() else {
+            continue;
         };
         if pid == self_pid {
             continue;
@@ -973,5 +970,29 @@ mod tests {
         assert_eq!(lane_number(Path::new("lane-x")), None);
         assert_eq!(lane_number(Path::new("lane--1")), None);
         assert_eq!(lane_number(Path::new("")), None);
+    }
+
+    #[test]
+    fn is_under_is_true_only_for_a_path_strictly_inside_the_root() {
+        let root = Path::new("worktrees").join("root");
+        assert!(is_under(&root.join("lane-1"), &root));
+        assert!(is_under(&root.join("a").join("b"), &root));
+        // The root itself isn't under itself.
+        assert!(!is_under(&root, &root));
+        // A sibling that merely shares the root's name as a prefix isn't inside it.
+        assert!(!is_under(
+            Path::new("worktrees").join("root-2").join("x").as_path(),
+            &root
+        ));
+        assert!(!is_under(Path::new("worktrees"), &root));
+    }
+
+    #[test]
+    fn lane_path_and_lane_number_round_trip() {
+        let dir = Path::new("worktrees");
+        for lane in [0, 1, 9, 10, 123] {
+            assert_eq!(lane_number(&lane_path(dir, lane)), Some(lane));
+        }
+        assert_eq!(lane_path(dir, 2), dir.join("lane-2"));
     }
 }

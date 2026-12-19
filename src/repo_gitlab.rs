@@ -78,11 +78,6 @@ pub fn login(program: &str) -> Option<String> {
         .filter(|u| !u.is_empty())
 }
 
-/// Whether `glab` is signed in (`glab auth status`'s exit code).
-pub fn authenticated(program: &str) -> bool {
-    run(program, None, &["auth", "status"]).is_ok_and(|o| o.status.success())
-}
-
 /// The person's own login, then their groups' full paths.
 pub fn list_owners(program: &str) -> Result<Vec<String>> {
     #[derive(Deserialize)]
@@ -227,64 +222,52 @@ esac"#;
     }
 
     #[test]
-    fn login_is_none_when_signed_out_or_the_name_is_empty() {
+    fn login_is_none_when_signed_out_or_blank() {
         let dir = tempfile::tempdir().unwrap();
-        assert_eq!(login(&fake(dir.path(), FAKE)).as_deref(), Some("jc"));
         assert_eq!(login(&fake(dir.path(), "exit 1")), None);
         assert_eq!(login(&fake(dir.path(), r#"echo '{"username":""}'"#)), None);
-        assert_eq!(login(&fake(dir.path(), "echo 'not json'")), None);
+        assert_eq!(login(&fake(dir.path(), "echo not json")), None);
+        assert_eq!(login(&fake(dir.path(), FAKE)).as_deref(), Some("jc"));
     }
 
     #[test]
-    fn authenticated_follows_the_exit_code() {
-        let dir = tempfile::tempdir().unwrap();
-        assert!(authenticated(&fake(dir.path(), "exit 0")));
-        assert!(!authenticated(&fake(dir.path(), "exit 1")));
-        assert!(!authenticated("/no/such/glab"));
-    }
-
-    #[test]
-    fn owners_fail_when_glab_is_signed_out() {
+    fn owners_fail_when_not_signed_in() {
         let dir = tempfile::tempdir().unwrap();
         let err = list_owners(&fake(dir.path(), "exit 1")).unwrap_err().to_string();
         assert!(err.contains("isn't signed in"), "{err}");
     }
 
     #[test]
-    fn owners_keep_the_pages_read_before_a_broken_one() {
+    fn owners_keep_the_groups_read_before_a_bad_page() {
         let dir = tempfile::tempdir().unwrap();
-        let glab = fake(
-            dir.path(),
-            r#"case "$*" in
+        let body = r#"case "$*" in
 "api user") echo '{"username":"jc"}';;
 *) echo '[{"full_path":"grp"}]garbage';;
-esac"#,
-        );
-        assert_eq!(list_owners(&glab).unwrap(), ["jc", "grp"]);
+esac"#;
+        assert_eq!(list_owners(&fake(dir.path(), body)).unwrap(), ["jc", "grp"]);
     }
 
     #[test]
-    fn list_repos_asks_for_the_persons_own_with_mine() {
+    fn own_repos_are_listed_with_mine_not_group() {
         let dir = tempfile::tempdir().unwrap();
-        let glab = fake(
-            dir.path(),
-            r#"case "$*" in
+        let body = r#"case "$*" in
 "api user") echo '{"username":"jc"}';;
 "repo list --per-page 100 --output json --mine") echo '[{"path_with_namespace":"jc/x"},{"description":"no path"}]';;
 *) echo "no $*" >&2; exit 1;;
-esac"#,
-        );
-        let repos = list_repos(&glab, "jc").unwrap();
+esac"#;
+        let repos = list_repos(&fake(dir.path(), body), "jc").unwrap();
         assert_eq!(repos.len(), 1, "a project without a path is dropped");
         assert_eq!(repos[0].name_with_owner, "jc/x");
         assert_eq!(repos[0].visibility, "");
     }
 
     #[test]
-    fn list_repos_reports_stderr_when_glab_fails() {
+    fn list_repos_reports_stderr_and_bad_json() {
         let dir = tempfile::tempdir().unwrap();
-        let glab = fake(dir.path(), "echo 'boom' >&2; exit 1");
-        let err = list_repos(&glab, "grp").unwrap_err().to_string();
-        assert!(err.contains("Couldn't list grp's repos: boom"), "{err}");
+        let err = list_repos(&fake(dir.path(), FAKE), "nobody").unwrap_err().to_string();
+        assert!(err.contains("Couldn't list nobody's repos"), "{err}");
+        assert!(err.contains("no repo list"), "{err}");
+        let glab = fake(dir.path(), "echo not json");
+        assert!(list_repos(&glab, "grp").is_err());
     }
 }

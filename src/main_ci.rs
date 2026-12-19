@@ -8,6 +8,7 @@ use std::path::Path;
 
 use serde_json::{Value, json};
 
+use crate::backlog::runs::short_sha;
 use crate::ci_checks::{CommitChecks, CommitState, FailedCheck, ci_logs, commit_checks};
 use crate::ci_watch::Reg;
 use crate::text::tail;
@@ -108,8 +109,8 @@ impl MainCi {
                 .take(FAILED_MAX)
                 .map(|f| {
                     let mut check = json!({
-                        "name": f.name.chars().take(NAME_MAX).collect::<String>(),
-                        "link": f.link.chars().take(LINK_MAX).collect::<String>(),
+                        "name": crate::text::truncate_utf16(&f.name, NAME_MAX),
+                        "link": crate::text::truncate_utf16(&f.link, LINK_MAX),
                     });
                     if let Some(at) = &f.completed_at {
                         check["completedAt"] = json!(at);
@@ -126,7 +127,7 @@ impl MainCi {
 /// error, and isn't asked again until main moves, so it isn't logged every minute.
 pub fn read(gh: &Path, dir: &Path, repo: &str, sha: &str, reg: Reg) -> MainCi {
     let checks = commit_checks(gh, dir, repo, sha, reg).map_err(|e| {
-        tracing::info!("main CI: reading CI on {} failed: {e:#}", short(sha));
+        tracing::info!("main CI: reading CI on {} failed: {e:#}", short_sha(sha));
         e.to_string()
     });
     MainCi::of(sha, checks)
@@ -156,13 +157,9 @@ pub fn brief(sha: &str, failed: &[FailedCheck], logs: &[Option<String>]) -> Stri
         .collect();
     format!(
         "CI on the code host failed on the base branch's latest commit ({}), so every change after it starts from a red main:\n\n{}\n\nIf it's CI's own setup failing (a runner, a toolchain, a tool that crashed) rather than the code, the fix may be in the CI config: say what you found in the pull request.",
-        short(sha),
+        short_sha(sha),
         each.join("\n\n")
     )
-}
-
-fn short(sha: &str) -> String {
-    sha.chars().take(7).collect()
 }
 
 /// Whether the host can be asked at all: GitHub, with a repo to name.

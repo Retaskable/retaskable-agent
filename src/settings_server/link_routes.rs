@@ -73,3 +73,47 @@ pub(super) async fn post_link(
         json_error(StatusCode::CONFLICT, "A link is already waiting for approval.")
     }
 }
+
+/// `POST /api/link/{target}/forget`: forgets this computer's link to one cloud (`production`, `staging`, `local` or a custom one):
+/// its token is deleted and its connections close, the tray's old **Forget**. It can be linked again with the Link button. The
+/// shared backlog's store isn't one of them. Like the Link buttons it is for this computer only and behind the session, CSRF, Host
+/// and Origin checks.
+pub(super) async fn post_forget(
+    State(settings): State<Arc<SettingsServer>>,
+    UrlPath(target): UrlPath<String>,
+    ConnectInfo(peer): ConnectInfo<SocketAddr>,
+    headers: HeaderMap,
+) -> Response {
+    let Some(session) = settings.authenticate(&headers) else {
+        return unauthorized("Sign in first.");
+    };
+    if !csrf_ok(&headers, &session.csrf) {
+        return unauthorized("Missing or wrong CSRF token.");
+    }
+    if !settings.is_this_computer(peer.ip(), &headers) {
+        return json_error(
+            StatusCode::FORBIDDEN,
+            "Forgetting a link is done only on this computer.",
+        );
+    }
+    let Some(clouds) = settings.clouds.get() else {
+        return internal_error("This agent can't forget a link from the page.");
+    };
+    let cfg = match config::load(&settings.dir) {
+        Ok(cfg) => cfg,
+        Err(e) => return internal_error(&e.to_string()),
+    };
+    let found = link::cloud_urls(&cfg, &settings.env, None)
+        .into_iter()
+        .find(|u| link::environment_name(u).eq_ignore_ascii_case(&target));
+    let Some(url) = found else {
+        return not_found_response();
+    };
+    let Some((_, conn)) = clouds.iter().find(|(u, _)| *u == url) else {
+        return not_found_response();
+    };
+    match conn.forget() {
+        Ok(()) => Json(json!({ "forgotten": true })).into_response(),
+        Err(e) => internal_error(&format!("Couldn't forget it: {e:#}")),
+    }
+}

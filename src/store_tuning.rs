@@ -230,6 +230,42 @@ mod tests {
     }
 
     #[test]
+    fn a_cadence_at_either_end_of_its_range_is_kept_and_one_just_outside_reads_as_the_default() {
+        let beats = |r: u32, w: u32, c: u32, m: u32| {
+            let mut t = StoreTuning::test_json();
+            t["reportSeconds"] = json!(r);
+            t["watchSeconds"] = json!(w);
+            t["ciWatchSeconds"] = json!(c);
+            t["mergePollSeconds"] = json!(m);
+            let c = Cadences::of(StoreTuning::read(&t));
+            [c.report, c.watch, c.ci_watch, c.merge_poll].map(|d| d.as_secs())
+        };
+        assert_eq!(beats(10, 15, 30, 5), [10, 15, 30, 5], "the lowest allowed");
+        assert_eq!(beats(600, 600, 900, 300), [600, 600, 900, 300], "the highest allowed");
+        assert_eq!(beats(9, 14, 29, 4), [60, 45, 120, 15], "one under");
+        assert_eq!(beats(601, 601, 901, 301), [60, 45, 120, 15], "one over");
+    }
+
+    #[test]
+    fn a_health_answers_tuning_that_is_absent_null_or_partial_reads_as_unknown() {
+        #[derive(Deserialize)]
+        struct Answer {
+            #[serde(default, deserialize_with = "StoreTuning::lenient")]
+            tuning: Option<StoreTuning>,
+        }
+        let read = |v: Value| serde_json::from_value::<Answer>(v).expect("never an error").tuning;
+        assert!(read(json!({ "tuning": StoreTuning::test_json() })).is_some());
+        assert_eq!(read(json!({})), None, "an older store sends none");
+        assert_eq!(read(json!({ "tuning": null })), None);
+        assert_eq!(read(json!({ "tuning": "soon" })), None);
+        assert_eq!(
+            read(json!({ "tuning": { "maxReasks": 2 } })),
+            None,
+            "a partial set is no set"
+        );
+    }
+
+    #[test]
     fn the_numbers_are_the_stores_in_the_units_each_use_wants() {
         let t = StoreTuning::test();
         assert_eq!(t.limit_wait(), Duration::from_secs(30 * 60));

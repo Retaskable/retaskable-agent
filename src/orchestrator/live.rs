@@ -39,6 +39,8 @@ pub struct HeldItem {
     pub chore: bool,
     /// An expert session's `{ startedBy, detail, queue?, ask? }` (`expert::`), the person's own conversation.
     pub expert: Option<serde_json::Value>,
+    /// What `session_history` needs of an expert session. Never sent: the snapshot leaves it out.
+    pub held: Option<crate::expert::history::Held>,
 }
 
 /// The backlog could not be reached (or answered something unreadable) on the last pass.
@@ -443,12 +445,10 @@ mod tests {
         assert!(changed(&mut rx), "concurrency");
     }
 
-    // The clone is what's under test, so it must stay even though `live` isn't used by value after.
-    #[allow(clippy::redundant_clone)]
     #[test]
     fn clones_share_state_and_now_is_rfc3339() {
         let live = LiveHandle::default();
-        live.clone().register("shared");
+        live.register("shared");
         assert!(live.snapshot().projects.contains_key("shared"));
         assert!(now_iso8601().ends_with('Z'));
     }

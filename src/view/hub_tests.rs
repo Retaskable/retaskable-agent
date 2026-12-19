@@ -60,6 +60,7 @@ fn busy() -> AgentView {
             attempt: 1,
             chore: true,
             expert: None,
+            held: None,
         }],
     );
     v.restart.ask(crate::restart::Why {

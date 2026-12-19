@@ -65,59 +65,6 @@ fn same_ids_in_every_state() {
 }
 
 #[test]
-fn custom_slot_shows_only_with_a_fourth_cloud() {
-    let m = tray_menu(&input(three()));
-    assert!(get(&m, "link.3.state").hidden && get(&m, "link.3.do").hidden);
-    assert!(!get(&m, "link.2.state").hidden);
-    let mut four = three();
-    four.push(cloud("Custom", LinkState::NotLinked));
-    let m = tray_menu(&input(four));
-    assert_eq!(
-        get(&m, "link.3.state").text,
-        "Custom (custom.retaskable.com): not linked"
-    );
-    assert!(!get(&m, "link.3.do").hidden);
-    let m = tray_menu(&input(vec![cloud("Production", LinkState::NotLinked)]));
-    assert!(get(&m, "link.1.state").hidden);
-}
-
-#[test]
-fn link_items_per_state() {
-    let mut c = three();
-    c[0].link = LinkState::Connected;
-    c[1].link = LinkState::UnlinkedOnTheWebsite;
-    c[2] = cloud("Local", waiting());
-    let m = tray_menu(&input(c));
-    let (p, s, l) = (get(&m, "link.0.do"), get(&m, "link.1.do"), get(&m, "link.2.do"));
-    assert_eq!(
-        (p.text.as_str(), p.action.clone()),
-        (
-            "Forget Production",
-            Some(Action::Forget("https://production.retaskable.com".into()))
-        )
-    );
-    assert_eq!(s.text, "Link to Staging again");
-    assert!(s.enabled);
-    assert_eq!(s.action, Some(Action::Link("https://staging.retaskable.com".into())));
-    assert_eq!(
-        get(&m, "link.2.state").text,
-        "Local (localhost:8787): waiting: WXYZ-2345"
-    );
-    assert_eq!(l.text, "Open the link page to approve WXYZ-2345");
-    assert_eq!(
-        l.action,
-        Some(Action::OpenUrl("https://localhost:8787/link?code=WXYZ-2345".into()))
-    );
-    assert!(!get(&tray_menu(&input(three())), "link.0.do").text.contains("again"));
-    let m = tray_menu(&input(three()));
-    assert_eq!(get(&m, "link.2.do").text, "Link to Local");
-    assert!(get(&m, "link.2.do").enabled);
-    let mut o = three();
-    o[0].link = LinkState::Offline;
-    assert_eq!(get(&tray_menu(&input(o)), "link.0.do").text, "Forget Production");
-}
-
-#[test]
 fn open_on_with_none_one_and_several() {
     let m = tray_menu(&input(three()));
     let open = get(&m, "open");
@@ -147,25 +94,15 @@ fn open_on_with_none_one_and_several() {
 #[test]
 fn release_build_shows_its_environment_and_its_own_items() {
     let m = tray_menu(&input(three()));
-    for id in ["open_app", "start_at_login", "open_log"] {
-        assert!(get(&m, id).hidden, "{id}");
-    }
+    assert!(get(&m, "open_app").hidden);
     let mut i = input(vec![cloud("Staging", LinkState::NotLinked)]);
     i.is_release = true;
-    i.start_at_login = true;
     let m = tray_menu(&i);
-    assert!(get(&m, "link.1.state").hidden);
-    assert!(!get(&m, "link.0.state").hidden);
     assert!(get(&m, "open").hidden);
     assert_eq!(
         get(&m, "open_app").action,
         Some(Action::Link("https://staging.retaskable.com".into()))
     );
-    assert!(get(&m, "start_at_login").checked);
-    assert_eq!(get(&m, "start_at_login").text, "Start at login");
-    assert_eq!(get(&m, "open_log").action, Some(Action::OpenLog));
-    i.windows = true;
-    assert_eq!(get(&tray_menu(&i), "start_at_login").text, "Start with Windows");
     i.clouds[0].link = LinkState::Connected;
     assert_eq!(
         get(&tray_menu(&i), "open_app").action,
@@ -236,18 +173,78 @@ fn quit_items() {
 }
 
 #[test]
-fn pause_and_resume() {
+fn pause_offers_a_choice_and_resume_replaces_it_while_paused() {
     let m = tray_menu(&input(three()));
-    assert_eq!(get(&m, "pause").text, "Pause this computer");
-    assert_eq!(get(&m, "pause").action, Some(Action::Pause));
+    assert_eq!(get(&m, "pause").text, "Pause work");
+    assert_eq!(get(&m, "pause").action, None);
+    assert_eq!(get(&m, "pause.until").action, Some(Action::Pause));
+    assert_eq!(get(&m, "pause.hour").action, Some(Action::PauseHour));
+    assert!(!get(&m, "pause.until").hidden && !get(&m, "pause.hour").hidden);
+    assert!(get(&m, "pause.resume").hidden);
     let mut i = input(three());
     i.all_paused = true;
     let m = tray_menu(&i);
-    assert_eq!(get(&m, "pause").text, "Resume this computer");
-    assert_eq!(get(&m, "pause").action, Some(Action::Resume));
+    assert_eq!(get(&m, "pause").text, "Paused");
+    assert!(get(&m, "pause.until").hidden && get(&m, "pause.hour").hidden);
+    assert!(!get(&m, "pause.resume").hidden);
+    assert_eq!(get(&m, "pause.resume").action, Some(Action::Resume));
     i.has_project = false;
     assert!(!get(&tray_menu(&i), "pause").enabled);
     assert_eq!(get(&m, "settings").action, Some(Action::Settings));
+}
+
+#[test]
+fn the_top_is_one_grey_line_and_the_setup_items_are_on_the_settings_page() {
+    let mut i = input(vec![cloud("Production", LinkState::Connected)]);
+    i.is_release = true;
+    i.has_window = true;
+    i.sessions = 2;
+    i.spend = Some(crate::tray::state::Spend {
+        today_cents: 370,
+        daily_cents: 1000,
+    });
+    let m = tray_menu(&i);
+    // Start at login, Keep awake, the log and the computer's name left the tray for the settings page's This computer card.
+    let all: Vec<String> = m.flatten().iter().map(|x| x.id.clone()).collect();
+    for gone in [
+        "more",
+        "machine",
+        "start_at_login",
+        "keep_awake",
+        "open_log",
+        "spend",
+        "account",
+    ] {
+        assert!(!all.iter().any(|x| x == gone), "{gone} should not be in the tray");
+    }
+    // Link to (with Forget) moved to the settings page too, and Add an idea… is not in the tray.
+    for gone in ["link", "link.0.state", "link.0.do", "add_idea"] {
+        assert!(!all.iter().any(|x| x == gone), "{gone} should not be in the tray");
+    }
+    assert_eq!(get(&m, "status").text, "Working on 2 things · $3.70 of $10 today");
+    assert!(!get(&m, "status").enabled, "the line is grey");
+    // Three groups, the 1Password way: the line (with Waiting for you), then Open and Pause, then Settings and Quit.
+    let top: Vec<&str> = m.items.iter().map(|x| x.id.as_str()).collect();
+    let at = |id: &str| top.iter().position(|x| *x == id).unwrap();
+    assert!(at("status") < at("sep.requests") && at("sep.requests") < at("open_app"));
+    assert!(at("open_app") < at("pause") && at("pause") < at("sep.actions"));
+    assert!(at("sep.actions") < at("settings") && at("settings") < at("quit"));
+    assert!(!top.contains(&"sep.quit"), "Settings and Quit are one group");
+}
+
+#[test]
+fn signed_out_and_expired_put_sign_in_first_in_words_that_fit() {
+    let mut i = input(vec![cloud("Production", LinkState::NotLinked)]);
+    i.is_release = true;
+    i.has_window = true;
+    let m = tray_menu(&i);
+    assert_eq!(get(&m, "status").text, "Not signed in");
+    assert_eq!(get(&m, "sign_in").text, "Sign in…");
+    assert!(!get(&m, "sign_in").hidden);
+    i.clouds[0].link = LinkState::UnlinkedOnTheWebsite;
+    let m = tray_menu(&i);
+    assert_eq!(get(&m, "status").text, "Sign-in expired");
+    assert_eq!(get(&m, "sign_in").text, "Sign in again…");
 }
 
 #[test]
@@ -264,7 +261,7 @@ fn no_hideable_item_has_a_submenu() {
         // Hidden in at least one state: every item that is hidden here, plus the ones always hideable.
         all.retain(|x| !x.children.is_empty());
         for x in all {
-            if x.id == "link" {
+            if ["link", "pause"].contains(&x.id.as_str()) {
                 continue; // never hidden
             }
             assert!(x.inline, "{} has children but isn't inline", x.id);
@@ -274,8 +271,6 @@ fn no_hideable_item_has_a_submenu() {
         "requests",
         "open",
         "open_app",
-        "start_at_login",
-        "open_log",
         "quit_when_idle",
         "request.backlog",
         "open.many",
@@ -291,13 +286,51 @@ fn no_hideable_item_has_a_submenu() {
 }
 
 #[test]
-fn keep_awake_is_shown_ticked_only_where_the_computer_can_be_held() {
-    let mut i = input(vec![cloud("Staging", LinkState::NotLinked)]);
-    assert!(get(&tray_menu(&i), "keep_awake").hidden);
-    i.keep_awake = Some(false);
+fn open_retaskable_opens_the_installs_window_even_when_nobody_is_signed_in() {
+    let mut i = input(vec![]);
+    i.is_release = true;
+    i.has_window = true;
     let m = tray_menu(&i);
-    assert!(!get(&m, "keep_awake").hidden && !get(&m, "keep_awake").checked);
-    assert_eq!(get(&m, "keep_awake").action, Some(Action::ToggleKeepAwake));
-    i.keep_awake = Some(true);
-    assert!(get(&tray_menu(&i), "keep_awake").checked);
+    let open = get(&m, "open_app");
+    assert!(open.enabled && !open.hidden);
+    assert_eq!(open.action, Some(Action::OpenWindow));
+    i.has_window = false;
+    assert!(
+        get(&tray_menu(&i), "open_app").hidden,
+        "no window and no cloud: nothing to open"
+    );
+}
+
+#[test]
+fn signed_out_with_a_window_the_menu_offers_sign_in() {
+    let mut i = input(vec![cloud("Staging", LinkState::NotLinked)]);
+    i.is_release = true;
+    i.has_window = true;
+    let m = tray_menu(&i);
+    assert!(!get(&m, "sign_in").hidden);
+    assert_eq!(get(&m, "sign_in").action, Some(Action::OpenWindow));
+    i.clouds[0].link = LinkState::Connected;
+    assert!(get(&tray_menu(&i), "sign_in").hidden);
+    i.clouds[0].link = LinkState::NotLinked;
+    i.has_window = false;
+    assert!(get(&tray_menu(&i), "sign_in").hidden);
+}
+
+#[test]
+fn the_companion_item_toggles_and_is_there_only_with_a_window() {
+    let mut i = input(vec![cloud("Production", LinkState::Connected)]);
+    assert!(get(&tray_menu(&i), "companion").hidden, "no window, no Companion");
+    assert_eq!(get(&tray_menu(&i), "companion").action, None);
+    i.has_window = true;
+    i.companion = Some(false);
+    let m = tray_menu(&i);
+    let item = get(&m, "companion");
+    assert!(!item.hidden && item.enabled);
+    assert_eq!(item.text, "Show Companion");
+    assert_eq!(item.action, Some(Action::Companion(true)));
+    i.companion = Some(true);
+    let m = tray_menu(&i);
+    let item = get(&m, "companion");
+    assert_eq!(item.text, "Hide Companion");
+    assert_eq!(item.action, Some(Action::Companion(false)));
 }

@@ -43,7 +43,7 @@ pub fn environment_url(name: &str) -> Option<&'static str> {
 
 /// Production, Staging or Local for retaskable.com's three, else Custom.
 pub fn environment_name(url: &str) -> &'static str {
-    match url.trim_end_matches('/') {
+    match crate::text::trim_url(url) {
         "https://retaskable.com" => "Production",
         "https://staging.retaskable.com" => "Staging",
         "http://localhost:8787" => "Local",
@@ -80,7 +80,7 @@ pub fn cloud_url(cfg: &ConfigFile, env: &Env, build: Option<&crate::release::Bui
         })
         .unwrap_or_else(|| DEFAULT_CLOUD_URL.to_string());
     valid_http_url(&url, "cloud")?;
-    Ok(url.trim_end_matches('/').to_string())
+    Ok(crate::text::trim_url(&url).to_string())
 }
 
 /// Parses `url` as an address and requires http or https, before anything is sent to it (link.ts `httpUrl`).
@@ -98,6 +98,10 @@ pub(crate) fn valid_http_url(url: &str, what: &str) -> Result<()> {
 pub fn open_url(url: &str) -> Result<()> {
     if !url.starts_with("http://") && !url.starts_with("https://") {
         bail!("not an http(s) URL: {url}");
+    }
+    // A start check (installers/03, section 3.10) runs a throwaway agent that must not open a person's browser.
+    if std::env::var_os("RETASKABLE_NO_BROWSER").is_some() {
+        return Ok(());
     }
     #[cfg(target_os = "windows")]
     let mut cmd = {

@@ -42,3 +42,48 @@ impl Client {
         Ok(())
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn progress(note: Option<&str>, claude: Option<bool>) -> Progress {
+        Progress {
+            status: "needs_person".into(),
+            detail: "waiting".into(),
+            branch: "retaskable/x".into(),
+            pr_url: "https://example.com/pull/1".into(),
+            note: note.map(str::to_string),
+            claude_on_it: claude,
+        }
+    }
+
+    #[test]
+    fn serialises_camel_case_and_omits_absent_optionals() {
+        let v = serde_json::to_value(progress(None, None)).unwrap();
+        assert_eq!(
+            v,
+            json!({
+                "status": "needs_person",
+                "detail": "waiting",
+                "branch": "retaskable/x",
+                "prUrl": "https://example.com/pull/1",
+            })
+        );
+    }
+
+    #[test]
+    fn serialises_note_and_claude_on_it_when_present() {
+        let v = serde_json::to_value(progress(Some("pick one"), Some(false))).unwrap();
+        assert_eq!(v["note"], "pick one");
+        assert_eq!(v["claudeOnIt"], false);
+    }
+
+    #[test]
+    fn the_five_statuses_are_the_stores() {
+        assert_eq!(
+            STATUSES,
+            ["claimed", "building", "in_review", "merging", "needs_person"]
+        );
+    }
+}

@@ -22,7 +22,8 @@ use serde_json::{Value, json};
 use super::Shared;
 use super::project::ProjectLoop;
 use crate::drafts::items::PlanItem;
-use crate::owed_file::{OwedFile, now_secs};
+use crate::owed_file::OwedFile;
+use crate::telemetry::now_secs;
 
 /// The file in the project's folder.
 pub(super) const FILE: &str = "plan_items.pending.json";

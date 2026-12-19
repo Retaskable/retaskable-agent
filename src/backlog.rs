@@ -13,7 +13,6 @@
 //! for "nothing to do".
 pub mod access;
 pub mod audiences;
-pub mod board;
 pub mod budget;
 pub mod ci_result;
 pub mod complete;
@@ -296,6 +295,10 @@ pub struct Draft {
     /// The issue a plan request came from (`{ provider, key, url, author? }`), for an imported one.
     #[serde(default)]
     pub issue: Option<Value>,
+    /// The plan's size budget (`{ limits, run?, proposedBy, allowedAt? }`), when it has one: the store's copy, which a
+    /// person's "allow the bigger size" raises.
+    #[serde(default)]
+    pub budget: Option<Value>,
 }
 
 /// What `health`, a claim by name and `run_take` send about this agent (backlog/06.6-handing-out-work.md section 6.6.1): its
@@ -477,6 +480,18 @@ impl BacklogError {
         match self {
             BacklogError::BadAnswer { code, .. } => code.as_deref(),
             BacklogError::Unreachable(_) => None,
+        }
+    }
+
+    /// What a person sees on the page for this failure, in plain words and with what to do. The event log keeps the exact
+    /// error (`Display`); the page says it the way a person would.
+    pub fn plain(&self) -> String {
+        match self {
+            BacklogError::Unreachable(why) => format!("Can't reach the shared backlog right now ({why}). Nothing is lost: this computer keeps trying by itself."),
+            BacklogError::BadAnswer { status: 401 | 403, .. } => "Retaskable.com didn't accept this computer's link. Open Setup and link this computer again.".into(),
+            BacklogError::BadAnswer { code: Some(code), .. } if code == "stale_lease" => "Another computer took over that work, so this one let it go. It carries on with the next thing by itself.".into(),
+            BacklogError::BadAnswer { status, .. } if *status >= 500 => "The shared backlog had a problem on its side. This computer will try again by itself.".into(),
+            other => other.to_string(),
         }
     }
 

@@ -55,24 +55,18 @@ pub fn release_uploads(
         }
         let dir = bundles.join(format!("{}-{target}", environment.name()));
         // `load_build` looks beside an executable, so name one.
-        let build = match release::load_build(&dir.join("retaskable"))? {
-            Some(b) => b,
-            None => {
-                skipped.push(format!("{target}: no bundle"));
-                continue;
-            }
+        let Some(build) = release::load_build(&dir.join("retaskable"))? else {
+            skipped.push(format!("{target}: no bundle"));
+            continue;
         };
         let Ok(name) = package_name(&build) else {
             skipped.push(format!("{target}: no package for it yet"));
             continue;
         };
         let file = packages.join(&name);
-        let bytes = match std::fs::read(&file) {
-            Ok(b) => b,
-            Err(_) => {
-                skipped.push(format!("{target}: {name} isn't packaged"));
-                continue;
-            }
+        let Ok(bytes) = std::fs::read(&file) else {
+            skipped.push(format!("{target}: {name} isn't packaged"));
+            continue;
         };
         let sha256: String = Sha256::digest(&bytes).iter().map(|b| format!("{b:02x}")).collect();
         let entry = json!({

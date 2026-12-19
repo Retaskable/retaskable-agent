@@ -9,7 +9,7 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 
 use super::{ReadError, Reading};
-use crate::issues::{import, ref_key};
+use crate::issues::{first_line, import, ref_key};
 
 /// A GitHub issue list is at most this many issues (`ISSUE_LIST_MAX`).
 pub(crate) const LIST_MAX: usize = 50;
@@ -61,11 +61,6 @@ fn filter_of(args: &Value, key: &str) -> Result<Option<String>, ReadError> {
         }
         Some(_) => Err(ReadError::Refused(format!("{key}: Invalid"))),
     }
-}
-
-/// `gh`'s first line of words, as `GithubIssues.gh` reports a failure.
-fn first_line(words: &str) -> String {
-    words.trim().lines().next().unwrap_or("").to_string()
 }
 
 /// Where `gh` runs, and which repo's issues it reads.

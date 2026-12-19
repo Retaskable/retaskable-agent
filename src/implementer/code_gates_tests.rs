@@ -590,3 +590,104 @@ fn meaningful_counts_only_ascii_word_characters() {
     assert!(meaningful("éé€€é").is_empty());
     assert_eq!(meaningful("é_a_é").len(), 1);
 }
+
+fn big_file(file: &str, lines: usize) -> BigFile {
+    BigFile {
+        file: file.to_string(),
+        lines,
+        splits: Vec::new(),
+    }
+}
+
+fn copy_at(from: u32) -> Copy {
+    Copy {
+        file: "src/a.rs".to_string(),
+        from,
+        to: from + 7,
+        other: OtherRange {
+            file: "src/b.rs".to_string(),
+            from,
+            to: from + 7,
+        },
+    }
+}
+
+fn found(big: Vec<BigFile>, copies: Vec<Copy>, big_specs: Vec<BigSpec>) -> Found {
+    Found {
+        big,
+        copies,
+        big_specs,
+        limit: 1000,
+        spec_limit: 40000,
+    }
+}
+
+#[test]
+fn the_note_joins_every_kind_of_problem_and_pluralises() {
+    let f = found(
+        vec![big_file("a.rs", 1500), big_file("b.rs", 1200)],
+        vec![copy_at(1), copy_at(20)],
+        vec![BigSpec {
+            file: "docs/specs/x.md".to_string(),
+            chars: 50000,
+            splits: Vec::new(),
+        }],
+    );
+    assert_eq!(
+        gate_note(&f),
+        "Code gates: 2 files over 1000 lines (a.rs, b.rs), 2 copied blocks and 1 spec over 40000 characters \
+(docs/specs/x.md; split one that's over into a section folder with an index)"
+    );
+    assert_eq!(
+        gate_note(&found(Vec::new(), vec![copy_at(1), copy_at(20)], Vec::new())),
+        "Code gates: 2 copied blocks"
+    );
+}
+
+#[test]
+fn the_message_lists_at_most_five_copies_and_counts_the_rest() {
+    let copies: Vec<Copy> = (0..8).map(|i| copy_at(i * 100 + 1)).collect();
+    let msg = gate_message(&found(Vec::new(), copies, Vec::new()));
+    assert_eq!(msg.matches("repeats").count(), MAX_COPIES);
+    assert!(msg.contains("- `src/a.rs:1-8` repeats `src/b.rs:1-8`"));
+    assert!(msg.contains("\n- and 3 more\n"));
+    assert!(!msg.contains("src/a.rs:601-608"));
+    assert!(!msg.contains("### Files over"));
+    assert!(!msg.contains("### Specs over"));
+
+    let exactly = gate_message(&found(
+        Vec::new(),
+        (0..5).map(|i| copy_at(i * 100 + 1)).collect(),
+        Vec::new(),
+    ));
+    assert!(!exactly.contains("more"));
+}
+
+#[test]
+fn the_message_has_a_section_per_problem_in_order_and_ends_asking_for_a_fix() {
+    let mut big = big_file("src/big.rs", 1500);
+    big.splits.push(Split {
+        line: 700,
+        at: "fn second() {".to_string(),
+    });
+    let msg = gate_message(&found(
+        vec![big],
+        vec![copy_at(1)],
+        vec![BigSpec {
+            file: "docs/specs/x.md".to_string(),
+            chars: 50000,
+            splits: vec![Split {
+                line: 90,
+                at: "## 2 Two".to_string(),
+            }],
+        }],
+    ));
+    let at = |s: &str| msg.find(s).unwrap_or_else(|| panic!("missing {s}"));
+    assert!(at("### Files over 1000 lines") < at("### Duplicated code"));
+    assert!(at("### Duplicated code") < at("### Specs over 40000 characters"));
+    assert!(msg.contains("- `src/big.rs`: 1500 lines\n  - could split at line 700: `fn second() {`"));
+    assert!(msg.contains("each 1000 lines or fewer"));
+    assert!(msg.contains("- `docs/specs/x.md`: 50000 characters\n  - could split at line 90: `## 2 Two`"));
+    assert!(msg.contains("A section file still over 40000 characters"));
+    assert!(msg.ends_with("\nFix them, commit, and return the result again."));
+}

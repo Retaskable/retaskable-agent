@@ -416,4 +416,33 @@ mod tests {
         assert_eq!(pr_number("https://github.com/o/r/pull/12"), Some(12));
         assert_eq!(pr_number("https://github.com/o/r"), None);
     }
+
+    #[test]
+    fn only_a_retaskable_branch_is_deleted_on_the_code_host() {
+        assert!(deletes_head("retaskable/task-9-x"));
+        for own in ["main", "develop", "feature/retaskable/x", "retaskable", "Retaskable/x"] {
+            assert!(!deletes_head(own), "{own}");
+        }
+    }
+
+    #[test]
+    fn deleting_a_branch_is_one_api_call_on_its_ref() {
+        assert_eq!(
+            delete_remote_branch_args("retaskable/x"),
+            [
+                "api",
+                "-X",
+                "DELETE",
+                "repos/{owner}/{repo}/git/refs/heads/retaskable/x"
+            ]
+        );
+    }
+
+    #[test]
+    fn a_branch_that_is_not_ours_is_left_alone_without_calling_gh() {
+        let dir = tempfile::tempdir().unwrap();
+        let (gh, ran) = crate::test_support::fake_gh_that_marks(dir.path());
+        delete_remote_branch(&gh, dir.path(), "main").unwrap();
+        assert!(!ran.exists());
+    }
 }

@@ -6,7 +6,7 @@ use std::sync::Arc;
 use serde_json::{Value, json};
 
 use super::finish::{issues_finish_job, run_finish};
-use super::import::{comes, issues_job, known, run_list};
+use super::import::{comes, issues_job, known, list_answer, run_list};
 use super::keys::{EnvKeys, FakeKeys, Keys};
 use super::tests::serve;
 use super::*;
@@ -325,4 +325,48 @@ fn a_plan_from_an_issue_is_quoted_and_named_for_the_drafter_and_any_other_is_lef
         finish::drafter_request(Some(&json!({ "provider": "svn" })), "Just this"),
         "Just this"
     );
+}
+
+fn found(key: &str, title: &str) -> Issue {
+    Issue {
+        issue: IssueRef {
+            provider: Provider::Github,
+            key: key.into(),
+            url: format!("https://github.com/o/r/issues/{}", key.trim_start_matches('#')),
+        },
+        title: title.into(),
+        body: "b".into(),
+        author: "bo".into(),
+        trusted: true,
+    }
+}
+
+#[test]
+fn a_list_with_no_such_milestone_is_answered_with_milestone_missing_and_no_issues() {
+    let r = result(list_answer(Ok(IssueList {
+        issues: vec![],
+        milestone_missing: true,
+    })));
+    assert_eq!(r, json!({ "issues": [], "milestoneMissing": true }));
+}
+
+#[test]
+fn a_found_list_leaves_milestone_missing_out_and_cuts_a_long_title_and_author() {
+    let mut long = found("#1", &"t".repeat(500));
+    long.author = "a".repeat(300);
+    let r = result(list_answer(Ok(IssueList {
+        issues: vec![long],
+        milestone_missing: false,
+    })));
+    assert!(r.get("milestoneMissing").is_none());
+    assert_eq!(r["issues"][0]["title"].as_str().unwrap().chars().count(), 300);
+    assert_eq!(r["issues"][0]["author"].as_str().unwrap().chars().count(), 100);
+}
+
+#[test]
+fn a_list_that_could_not_be_read_fails_with_the_first_line_of_why() {
+    match list_answer(Err("\n  gh: not logged in  \nrun gh auth login".into())) {
+        Outcome::Failed { note, .. } => assert_eq!(note, "gh: not logged in"),
+        other => panic!("{other:?}"),
+    }
 }

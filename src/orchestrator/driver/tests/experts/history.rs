@@ -1,66 +1,38 @@
-//! `session_history`: a session's past turns, with the running one left to `watch` and a continued session's Claude
-//! Code conversation shown to the person who started it only.
+//! What the loop leaves in the live snapshot for `session_history`, which is answered off the loop: whether a turn is
+//! running, who started the session and the Claude Code session it continues.
 use super::*;
 use crate::expert::claude_sessions::Continued;
+use crate::expert::history::Held;
 
-fn history(x: &Ex, id: &str, by: &str, item: &str) {
-    x.send(
-        id,
-        by,
-        ExpertAction::History {
-            item: item.into(),
-            before: None,
-            limit: None,
-        },
-    );
-}
-
-fn at_of(a: &Value) -> Vec<i64> {
-    (a["answer"]["turns"].as_array().unwrap().iter())
-        .map(|t| t["at"].as_i64().unwrap())
-        .collect()
+fn held(x: &Ex, item: &str) -> Option<Held> {
+    let live = x.rig.live.snapshot();
+    let items = &live.projects.get("p0")?.items;
+    items.iter().find(|i| i.id == item)?.held.clone()
 }
 
 #[tokio::test]
-async fn an_idle_session_answers_with_its_runs_turns_any_member_may_ask() {
-    let mut x = ex().await;
-    x.start("s1", "fix it");
-    x.answer("s1").await;
-    x.until("idle", |x| x.detail(ID).as_deref() == Some("expert_idle"))
-        .await;
-    history(&x, "h1", "grace", ID);
-    let a = x.answer("h1").await;
-    assert_eq!(a["type"], "ack");
-    assert_eq!(at_of(&a), [100, 200]);
-    assert_eq!(a["answer"]["more"], false);
-}
-
-#[tokio::test]
-async fn the_running_turn_is_left_to_watch() {
+async fn the_snapshot_says_who_started_a_session_and_whether_its_turn_is_running() {
     let mut x = ex().await;
     x.host.hold.store(true, Ordering::SeqCst);
     x.start("s1", "fix it");
     x.answer("s1").await;
     x.until("running", |x| x.jobs().len() == 1).await;
-    history(&x, "h1", "ada", ID);
-    let a = x.answer("h1").await;
-    assert!(
-        at_of(&a).is_empty(),
-        "no run file yet, and the running turn would be dropped anyway: {a}"
-    );
+    let of = |running| {
+        Some(Held {
+            started_by: "ada".into(),
+            running,
+            continues: None,
+        })
+    };
+    assert_eq!(held(&x, ID), of(true));
     x.host.go.notify_one();
     x.until("idle", |x| x.detail(ID).as_deref() == Some("expert_idle"))
         .await;
-    x.say("m", ID, "more", false);
-    x.host.hold.store(true, Ordering::SeqCst);
-    x.until("second turn", |x| x.jobs().len() == 2).await;
-    history(&x, "h2", "ada", ID);
-    let a = x.answer("h2").await;
-    assert_eq!(at_of(&a), [100], "the running turn (the last meta) is dropped");
+    assert_eq!(held(&x, ID), of(false));
 }
 
 #[tokio::test]
-async fn a_continued_conversation_is_its_starters_alone() {
+async fn the_snapshot_says_which_claude_code_session_is_continued() {
     let mut x = ex().await;
     x.host.claude.lock().unwrap().insert(
         "7f3a-session".into(),
@@ -84,23 +56,5 @@ async fn a_continued_conversation_is_its_starters_alone() {
     let id = "expert-fix-the-login";
     x.until("idle", |x| x.detail(id).as_deref() == Some("expert_idle"))
         .await;
-    history(&x, "h1", "ada", id);
-    assert_eq!(at_of(&x.answer("h1").await), [10, 100, 200]);
-    history(&x, "h2", "grace", id);
-    assert_eq!(
-        at_of(&x.answer("h2").await),
-        [100, 200],
-        "the conversation is its starter's"
-    );
-}
-
-#[tokio::test]
-async fn an_unknown_item_is_not_an_expert_session() {
-    let mut x = ex().await;
-    history(&x, "h1", "ada", "nope");
-    let a = x.answer("h1").await;
-    assert_eq!(
-        (a["type"].as_str(), a["reason"].as_str()),
-        (Some("nack"), Some("That's not an expert session."))
-    );
+    assert_eq!(held(&x, id).unwrap().continues.as_deref(), Some("7f3a-session"));
 }

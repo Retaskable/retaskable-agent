@@ -76,6 +76,11 @@ async fn run() -> Result<()> {
         println!("{}", setup_check::setup_check_report(&checks));
         std::process::exit(if setup_check::setup_checks_pass(&checks) { 0 } else { 1 });
     }
+    // `retaskable map [--json] [--svg <file>] [--repo <dir>]` (docs/specs/app-map.md): the Map's builder by hand.
+    if std::env::args().nth(1).as_deref() == Some("map") {
+        let args: Vec<String> = std::env::args().skip(2).collect();
+        std::process::exit(retaskable_agent::map::cli::run(&args));
+    }
     // installers/03-the-bundle-agent-bundle.md section 3.3: a release build keeps its files in
     // the OS's own place, not the `.retaskable` a checkout uses, unless `RETASKABLE_DATA_DIR`
     // says otherwise.
@@ -372,6 +377,10 @@ async fn serve(args: ServeArgs<'_>, env: &Env) -> Result<()> {
         tracing::info!("{note}");
     }
     let lane_count = config::lanes(cfg, env);
+    let expert_only = retaskable_agent::expert_only::LiveExpertOnly::from_config(cfg, env);
+    if config::no_experts_set(cfg, env) && config::expert_only(cfg, env) {
+        eprintln!("expertOnly and noExperts are both on: expert sessions only wins, and noExperts is ignored.");
+    }
     let checks = runtime::setup_check_runner(env.clone());
     let view = Arc::new(agent_view(
         cfg,
@@ -383,6 +392,16 @@ async fn serve(args: ServeArgs<'_>, env: &Env) -> Result<()> {
         checks.clone(),
     ));
     runtime::spawn_lane_size_pollers(&cfg.projects, &view.lane_sizes, lane_count);
+    // The computer's trust level for its projects' commands (auto-projects.md section 5.2): Guarded auto asks Claude on the cheap tier.
+    {
+        let gates = view.item_commands.gates();
+        gates.trust().set(config::trust(cfg, env));
+        let work = view.work.clone();
+        gates.set_auto(
+            retaskable_agent::command_safety::claude_judge(env.clone(), config::cursor_models(cfg, env)),
+            move |project| work.wake(project),
+        );
+    }
     // docs/specs/docker.md section 8: a new computer comes up paused, until someone resumes it.
     let ids: Vec<String> = view.projects.iter().map(|p| p.id.clone()).collect();
     retaskable_agent::start_paused::apply(dir, env, &ids, |project, why| {
@@ -428,6 +447,12 @@ async fn serve(args: ServeArgs<'_>, env: &Env) -> Result<()> {
         view.item_commands.organisations.set_primary(&own);
     }
     let connectors = link_clouds(&cloud_urls, &keychain, &http, &view, &exit, dir, version, env, &links);
+    // Every one of the owner's projects is a stub here until it is cloned (eligible.rs).
+    retaskable_agent::eligible::spawn(
+        view.clone(),
+        retaskable_agent::eligible::cloud_source(view.clone(), http.clone()),
+        std::sync::Arc::new(retaskable_agent::github_pick::real_gh),
+    );
     let cloud_handles: Vec<_> = cloud_urls
         .iter()
         .cloned()
@@ -466,7 +491,7 @@ async fn serve(args: ServeArgs<'_>, env: &Env) -> Result<()> {
     ));
     view.item_commands.store.set_primary(store_tokens.clone());
     let access: Arc<dyn backlog::access::AccessTokens> = store_tokens.clone();
-    let mode = orchestrator::driver::OrchestratorMode::read_and_log(env);
+    let mode = orchestrator::driver::OrchestratorMode::read_and_log(env, is_release);
     let mode = orchestrator::driver::effective_mode(mode, &guard).await;
     let live = view.live.clone().with_mode(mode).with_machine_dir(dir.to_path_buf());
     let tray_sessions = live.sessions().clone();
@@ -502,6 +527,7 @@ async fn serve(args: ServeArgs<'_>, env: &Env) -> Result<()> {
             .and_then(|u| u.host_str().map(str::to_string))
             .unwrap_or_default(),
         tags: tag_list.clone(),
+        expert_only: expert_only.clone(),
         env: env.clone(),
         engine_choice: config::engine_choice(cfg, env),
         cursor_models: config::cursor_models(cfg, env),
@@ -623,6 +649,7 @@ async fn serve(args: ServeArgs<'_>, env: &Env) -> Result<()> {
         item_commands: &view.item_commands,
         machine: link::machine_name(env),
         runners: &runners,
+        expert_only: &expert_only,
     });
     // deploy-requests.md section 3.2: starts only for a kind this computer can run.
     retaskable_agent::deploy_requests::spawn_all(retaskable_agent::deploy_requests::SpawnArgs {
@@ -657,7 +684,7 @@ async fn serve(args: ServeArgs<'_>, env: &Env) -> Result<()> {
             &updater_slot,
         );
     }
-    #[cfg(target_os = "linux")]
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
     if let (Some(b), Some(exe)) = (build, exe_path.as_deref()) {
         runtime::register_desktop_entries(b, exe, dir, env);
     }
@@ -667,7 +694,7 @@ async fn serve(args: ServeArgs<'_>, env: &Env) -> Result<()> {
         default_port,
         network_enabled,
         env.clone(),
-        || (telemetry::now_ms() / 1000) as u64,
+        telemetry::now_secs_u64,
         {
             let exit = exit.clone();
             move |code| exit(code)
@@ -691,10 +718,16 @@ async fn serve(args: ServeArgs<'_>, env: &Env) -> Result<()> {
     settings.set_version(version);
     // A save on the settings page changes the list the next ask carries.
     {
-        let (tags, dir, env) = (tag_list.clone(), dir.to_path_buf(), env.clone());
+        let (tags, expert_only, dir, env) = (tag_list.clone(), expert_only.clone(), dir.to_path_buf(), env.clone());
+        let gates = view.item_commands.gates().clone();
         let mut saved = view.settings.subscribe();
         tokio::spawn(async move {
             while saved.changed().await.is_ok() {
+                expert_only.reread(&dir, &env);
+                // A changed trust level applies to the versions already waiting.
+                if gates.trust().reread(&dir, &env) {
+                    gates.sweep();
+                }
                 if tags.reread(&dir, &env) {
                     log_tags(&tags.get());
                 }
@@ -743,7 +776,7 @@ async fn serve(args: ServeArgs<'_>, env: &Env) -> Result<()> {
             &paths::code_dir(dir),
             program_status::CODE_AGENT,
             version,
-            program_status::now_ms(),
+            retaskable_agent::telemetry::now_ms_u64(),
         );
         let linked = program_status::LinkedCache::new(program_status::LINKED_TTL, move || {
             let held = |url: &str| matches!(keys.get(url), Ok(Some(_)));
@@ -757,7 +790,7 @@ async fn serve(args: ServeArgs<'_>, env: &Env) -> Result<()> {
             extra.insert("port".into(), port.into());
             extra.insert("projects".into(), projects.into());
             Report {
-                linked: linked.get(program_status::now_ms()),
+                linked: linked.get(retaskable_agent::telemetry::now_ms_u64()),
                 env_set: env_set.clone(),
                 extra,
                 ..Report::default()
@@ -766,6 +799,21 @@ async fn serve(args: ServeArgs<'_>, env: &Env) -> Result<()> {
     };
     let (stopped_urls, stopped_keys) = (cloud_urls.clone(), keychain.clone());
     let backlog_url = backlog::url(env);
+    // An install with a window links itself when the person signs in to the app (one-install.md section 3).
+    if build.is_some()
+        && retaskable_agent::link_beacon::has_window(exe_path.as_deref())
+        && let Ok(own) = link::cloud_url(cfg, env, build)
+        && let Some((_, handle)) = cloud_handles.iter().find(|(u, _)| *u == own)
+    {
+        let handle = handle.clone();
+        tokio::spawn(retaskable_agent::link_beacon::run(
+            links.clone(),
+            own,
+            retaskable_agent::link_beacon::file_in(dir),
+            link::machine_name(env),
+            move || handle.connected(),
+        ));
+    }
     let (backlog_links, backlog_keys, backlog_http, backlog_env) =
         (links.clone(), keychain.clone(), http.clone(), env.clone());
     let backlog_version = version.to_string();

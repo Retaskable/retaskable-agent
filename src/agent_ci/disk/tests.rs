@@ -120,3 +120,13 @@ fn logs_go_by_age_then_size_and_only_under_the_ci_logs_folders() {
     assert!(log_dirs(dir.path()).len() == 1 && disk::list_files(&logs).is_empty());
     assert!(events.join("e.jsonl").exists());
 }
+
+#[test]
+fn huge_caps_in_the_environment_saturate_instead_of_overflowing() {
+    let c = Caps::from_env(&Env::from_pairs([
+        ("AGENT_CI_BUILD_CACHE_GB", "18446744073709551615"),
+        ("AGENT_CI_CACHE_GB", "20000000000"),
+        ("AGENT_CI_LOG_MB", "18446744073709551615"),
+    ]));
+    assert_eq!((c.build_cache, c.cache_volume, c.logs), (u64::MAX, u64::MAX, u64::MAX));
+}

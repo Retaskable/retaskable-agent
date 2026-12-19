@@ -35,7 +35,7 @@ use std::time::Duration;
 use tokio::sync::Semaphore;
 use tokio::task::JoinHandle;
 
-use crate::program_status::{self, Linked, Report, StatusWriter};
+use crate::program_status::{Linked, Report, StatusWriter};
 pub use prs::CheckKey;
 pub use settings::{Repo, Settings};
 
@@ -256,7 +256,7 @@ impl CiLoop {
             extra.insert("github".into(), github);
         }
         writer.write_or_log(
-            program_status::now_ms(),
+            crate::telemetry::now_ms_u64(),
             Report {
                 linked: Linked {
                     store: linked(),
@@ -473,7 +473,7 @@ impl CiLoop {
                     self.metas
                         .lock()
                         .unwrap()
-                        .get(&(id.clone(), key.pr))
+                        .get(&(id, key.pr))
                         .cloned()
                         .unwrap_or_default()
                 };

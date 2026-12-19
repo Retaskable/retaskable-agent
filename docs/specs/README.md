@@ -33,9 +33,12 @@ Only the specs whose subject is the computer itself:
 - [ci-watch-through-store.md](ci-watch-through-store.md): the CI watcher sends facts to the store and runs what it answers; gentler on GitHub; Run now through the store.
 - [no-agent-flags.md](no-agent-flags.md): the agent reads no release flag, and a check keeps it so.
 - [plans-say-why.md](plans-say-why.md): failed, dropped and already-under-way plans.
+- [plan-impact-facts.md](plan-impact-facts.md): the plan says which built items, requirement and locked-in decision it touches.
+- [one-install.md](one-install.md): the agent and the app are one install with one account, in the menu bar or tray.
+- [window-prefs.md](window-prefs.md): the desktop window's preferences file, `/this-computer/window/*` routes, applying them, and the Companion strip.
 - [questions-and-triage.md](questions-and-triage.md): options for a question, triage tasks, the classifier, bugs typed as ideas.
-- [idea-sort.md](idea-sort.md): sorting what the plus box sent (idea, bug or unsure, visible, split), and designs only when visible.
-- [project-kits.md](project-kits.md): the project's UI kit (discovery, the `project_kit` fact) and designs made from its pieces, drafter `design` included.
+- [app-map.md](app-map.md): the Map's builder (`retaskable map`), the model's words for parts, and sending the snapshot after each merge.
+- [idea-sort.md](idea-sort.md): sorting what the plus box sent (idea, bug or unsure, visible, split).
 - [testflight-restart-wait.md](testflight-restart-wait.md): a restart waits for a TestFlight build.
 - [small-agent-jobs.md](small-agent-jobs.md): usage recheck, keep awake, native app facts, no half emoji.
 - [pools.md](pools.md): polling the pool for tasks (an item's whole chain) and reporting them.

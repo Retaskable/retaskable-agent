@@ -5,7 +5,7 @@
 use serde_json::{Value, json};
 
 use crate::backlog::runs::{RunKind, RunPiece};
-use crate::implementer::{ImplementerResult, Question, piece_decision_list};
+use crate::implementer::{ImplementerResult, Question};
 use crate::obvious;
 use crate::runs::chore::chore_of;
 
@@ -18,7 +18,8 @@ pub fn asked_without_options(answer: &anyhow::Result<ImplementerResult>) -> bool
 }
 
 /// A piece that is never answered for: a chore (a playtest fix is one), a fix of a try-out's problem, a piece added to a finished
-/// card, one held for a check, and one the store says is in the `needsyou` or `tryfirst` tier or checked by a person.
+/// card, one held for a check, and one in the `tryfirst` tier (a person tries it before it goes on). Since 2026-12-14 the
+/// `needsyou` tier and a piece checked by a person are answered for like any other: the plan was approved.
 fn kept_for_a_person(piece: &RunPiece, kind: RunKind) -> bool {
     let text = |key: &str| piece.other.get(key).and_then(Value::as_str);
     let next = piece
@@ -29,8 +30,7 @@ fn kept_for_a_person(piece: &RunPiece, kind: RunKind) -> bool {
     chore_of(piece).is_some()
         || piece.other.contains_key("purpose")
         || piece.held.is_some()
-        || text("tier") != Some("routine")
-        || text("checking") != Some("auto")
+        || text("tier") == Some("tryfirst")
         || (kind == RunKind::Fix && next.is_some_and(|w| w.starts_with("A try-out found a problem")))
 }
 
@@ -58,15 +58,13 @@ fn piece_name(piece: &RunPiece) -> Option<String> {
     Some(format!("{item}#{n}"))
 }
 
-/// The answers this run's end carries, when every question is obvious (`obvious::answers`), the piece may be answered for, and
-/// the earlier asks are under the store's `maxReasks` (the store's numbers unknown: a person is asked). `None` asks a person.
-pub fn auto_answer(piece: &RunPiece, kind: RunKind, max_reasks: Option<u32>, questions: &[Question]) -> Option<Value> {
-    let max = usize::try_from(max_reasks?).ok()?;
-    if kept_for_a_person(piece, kind) || asked_before(piece) + 1 > max {
+/// The answers this run's end carries: the recommended option of every question (`obvious::answers`), when the piece may be
+/// answered for and has been answered for fewer than [`obvious::AUTO_TRIES`] times. `None` asks a person.
+pub fn auto_answer(piece: &RunPiece, kind: RunKind, questions: &[Question]) -> Option<Value> {
+    if kept_for_a_person(piece, kind) || asked_before(piece) + 1 > obvious::AUTO_TRIES {
         return None;
     }
-    let asked = obvious::prior_asked(&piece_decision_list(piece), next_what(piece));
-    let answers = obvious::answers(questions, &asked)?;
+    let answers = obvious::answers(questions)?;
     let went: Vec<String> = questions
         .iter()
         .zip(&answers)
@@ -97,7 +95,7 @@ mod tests {
     }
 
     fn answered(extra: Value, qs: &[Question]) -> Option<Value> {
-        auto_answer(&piece(extra), RunKind::Build, Some(2), qs)
+        auto_answer(&piece(extra), RunKind::Build, qs)
     }
 
     #[test]
@@ -109,43 +107,32 @@ mod tests {
     }
 
     #[test]
-    fn a_mixed_set_is_asked() {
-        let mut other = obvious_q("Which colour?");
-        other.obvious = false;
-        assert!(answered(json!({}), &[obvious_q("Which name?"), other]).is_none());
+    fn a_question_not_marked_obvious_is_answered_too_and_one_only_a_person_can_answer_is_asked() {
+        let mut plain = obvious_q("Which colour?");
+        plain.obvious = false;
+        let got = answered(json!({}), &[obvious_q("Which name?"), plain.clone()]).unwrap();
+        assert_eq!(got["answers"], "foo\nfoo");
+        plain.person = true;
+        assert!(answered(json!({}), &[obvious_q("Which name?"), plain]).is_none());
     }
 
     #[test]
-    fn a_repeat_is_asked_whether_the_store_or_the_decisions_remember_it() {
+    fn a_piece_is_answered_for_three_times_then_a_person_is_asked() {
         let q = [obvious_q("Which name?")];
+        let ended = |n: usize| json!({ "attempts": vec![json!({ "kind": "build", "outcome": "questions" }); n] });
+        assert!(answered(ended(0), &q).is_some());
+        assert!(answered(ended(2), &q).is_some(), "the third time");
+        assert!(answered(ended(3), &q).is_none(), "the fourth is a person's");
+        // The same question again is answered again, inside the three.
         let next = json!({ "next": { "kind": "fix", "what": "Questions: Which name?\nAnswers: foo" } });
-        assert!(auto_answer(&piece(next), RunKind::Fix, Some(3), &q).is_none());
-        let decided = json!({ "decisions": [{ "question": "which name?", "answer": "foo" }] });
-        assert!(answered(decided, &q).is_none());
+        assert!(auto_answer(&piece(next), RunKind::Fix, &q).is_some());
     }
 
     #[test]
-    fn the_store_s_reask_limit_holds() {
-        let q = [obvious_q("Which name?")];
-        let earlier = json!({ "attempts": [{ "kind": "build", "outcome": "questions" }, { "kind": "build", "outcome": "questions" }] });
-        assert!(answered(earlier, &q).is_none());
-        let one = json!({ "attempts": [{ "kind": "build", "outcome": "questions" }] });
-        assert!(answered(one, &q).is_some());
-        assert!(
-            auto_answer(&piece(json!({})), RunKind::Build, None, &q).is_none(),
-            "no numbers from the store: ask"
-        );
-    }
-
-    #[test]
-    fn the_tier_chore_and_playtest_fix_exceptions_hold() {
+    fn a_chore_a_held_piece_a_try_first_piece_and_a_playtest_fix_are_a_persons() {
         let q = [obvious_q("Which name?")];
         for extra in [
-            json!({ "tier": "needsyou" }),
             json!({ "tier": "tryfirst" }),
-            json!({ "checking": "manual" }),
-            json!({ "tier": null }),
-            json!({ "checking": null }),
             json!({ "chore": { "kind": "tidy", "title": "t" } }),
             json!({ "chore": { "kind": "playtest_fix", "title": "t" } }),
             json!({ "held": "touches sign-in" }),
@@ -154,8 +141,15 @@ mod tests {
             assert!(answered(extra.clone(), &q).is_none(), "{extra}");
         }
         let fix = json!({ "next": { "kind": "fix", "what": "A try-out found a problem: it flickers" } });
-        assert!(auto_answer(&piece(fix), RunKind::Fix, Some(2), &q).is_none());
-        assert!(answered(json!({ "tier": "routine" }), &q).is_some());
+        assert!(auto_answer(&piece(fix), RunKind::Fix, &q).is_none());
+        // The plan was approved: its tier and who checks it don't keep a question for a person.
+        for extra in [
+            json!({ "tier": "needsyou" }),
+            json!({ "checking": "manual" }),
+            json!({ "tier": null }),
+        ] {
+            assert!(answered(extra.clone(), &q).is_some(), "{extra}");
+        }
     }
 
     #[test]

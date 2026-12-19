@@ -104,17 +104,6 @@ impl Quit for FakeQuit {
     }
 }
 
-struct FakeLogin(AtomicBool);
-impl Login for FakeLogin {
-    fn is_on(&self) -> bool {
-        self.0.load(Ordering::SeqCst)
-    }
-    fn set(&self, on: bool) -> Result<()> {
-        self.0.store(on, Ordering::SeqCst);
-        Ok(())
-    }
-}
-
 struct FakeSettings(AtomicUsize);
 impl SettingsLink for FakeSettings {
     fn settings_link(&self) -> String {
@@ -133,7 +122,6 @@ pub(crate) struct Rig {
     pub(crate) links: Arc<FakeLinks>,
     opener: Arc<FakeOpener>,
     pub(crate) quit: Arc<FakeQuit>,
-    login: Arc<FakeLogin>,
     sessions: Arc<AtomicUsize>,
     pub(crate) agent_view: Arc<AgentView>,
     restart: Arc<RestartState>,
@@ -141,6 +129,10 @@ pub(crate) struct Rig {
 }
 
 pub(crate) fn rig(release: bool) -> Rig {
+    rig_with(release, None)
+}
+
+pub(crate) fn rig_with(release: bool, window: Option<Arc<dyn AppWindow>>) -> Rig {
     let projects = ["a", "b"]
         .iter()
         .map(|id| crate::test_support::project_view(id))
@@ -160,7 +152,6 @@ pub(crate) fn rig(release: bool) -> Rig {
         Arc::new(FakeQuit::default()),
         Arc::new(FakeView::default()),
     );
-    let login = Arc::new(FakeLogin(AtomicBool::new(false)));
     let sessions = Arc::new(AtomicUsize::new(0));
     let restart = Arc::new(RestartState::default());
     let backlog_links = Arc::new(AtomicUsize::new(0));
@@ -185,10 +176,8 @@ pub(crate) fn rig(release: bool) -> Rig {
         opener: opener.clone(),
         quit: quit.clone(),
         settings: Arc::new(FakeSettings(AtomicUsize::new(0))),
-        login: release.then(|| login.clone() as Arc<dyn Login>),
-        keep_awake: None,
-        log_file: release.then(|| PathBuf::from("agent.log")),
-        windows: false,
+        is_release: release,
+        window,
         link_backlog: Arc::new(move || {
             b.fetch_add(1, Ordering::SeqCst);
         }),
@@ -203,7 +192,6 @@ pub(crate) fn rig(release: bool) -> Rig {
         links,
         opener,
         quit,
-        login,
         sessions,
         agent_view,
         restart,
@@ -244,18 +232,6 @@ async fn redraws_on_the_tick_and_at_once_on_a_pause_change() {
 }
 
 #[test]
-fn link_starts_the_flow_and_forget_forgets_only_that_cloud() {
-    let r = rig(false);
-    *r.local.state.lock().unwrap() = CloudLink::NotLinked;
-    r.agent.refresh();
-    r.agent.click("link.1.do");
-    assert_eq!(*r.links.started.lock().unwrap(), ["http://localhost:8787"]);
-    r.agent.click("link.0.do"); // Forget Production
-    assert_eq!(r.prod.forgot.load(Ordering::SeqCst), 1);
-    assert_eq!(r.local.forgot.load(Ordering::SeqCst), 0);
-}
-
-#[test]
 fn open_on_opens_the_clouds_page_and_refuses_anything_not_http() {
     let r = rig(false);
     *r.local.state.lock().unwrap() = CloudLink::NotLinked;
@@ -270,11 +246,46 @@ fn open_on_opens_the_clouds_page_and_refuses_anything_not_http() {
 #[test]
 fn pause_pauses_every_project_and_resume_undoes_it() {
     let r = rig(false);
-    r.agent.click("pause");
+    r.agent.click("pause.until");
     assert!(r.agent_view.paused.reason("a").is_some() && r.agent_view.paused.reason("b").is_some());
-    assert!(last(&r).menu.flatten().iter().any(|i| i.text == "Resume this computer"));
-    r.agent.click("pause");
+    assert!(
+        last(&r)
+            .menu
+            .flatten()
+            .iter()
+            .any(|i| i.id == "pause.resume" && !i.hidden)
+    );
+    r.agent.click("pause.resume");
     assert!(r.agent_view.paused.reason("a").is_none() && r.agent_view.paused.reason("b").is_none());
+}
+
+#[test]
+fn a_pause_for_an_hour_resumes_by_itself_when_it_runs_out() {
+    let r = rig(false);
+    r.agent.click("pause.hour");
+    let reason = r.agent_view.paused.reason("a").unwrap();
+    assert!(reason.starts_with("paused from the tray until "), "{reason}");
+    assert!(
+        last(&r).menu.items[0].text.contains("back in"),
+        "{}",
+        last(&r).menu.items[0].text
+    );
+    // Still running its hour: a refresh leaves it paused.
+    r.agent.refresh();
+    assert!(r.agent_view.paused.reason("a").is_some());
+    // An hour on: the next refresh resumes both.
+    let past = crate::text::iso8601_ago(Duration::from_secs(5));
+    for p in ["a", "b"] {
+        r.agent_view
+            .paused
+            .set(p, Some(format!("paused from the tray until {past}")));
+    }
+    r.agent.refresh();
+    assert!(r.agent_view.paused.reason("a").is_none() && r.agent_view.paused.reason("b").is_none());
+    // A pause that was not timed is never ended by the clock.
+    r.agent.click("pause.until");
+    r.agent.refresh();
+    assert!(r.agent_view.paused.reason("a").is_some());
 }
 
 #[test]
@@ -289,21 +300,18 @@ fn settings_opens_a_fresh_token_link_each_time() {
 }
 
 #[test]
-fn start_at_login_toggles_and_open_the_log_opens_the_file() {
+fn the_tray_has_no_more_menu_for_start_at_login_keep_awake_or_the_log() {
+    // They are on the settings page's This computer card (agent-settings.md section 4.8).
     let r = rig(true);
+    let frame = last(&r);
+    let all = frame.menu.flatten();
+    for gone in ["more", "machine", "start_at_login", "keep_awake", "open_log"] {
+        assert!(!all.iter().any(|i| i.id == gone), "{gone}");
+    }
+    // A click on one of them does nothing.
     r.agent.click("start_at_login");
-    assert!(r.login.is_on());
-    assert!(
-        last(&r)
-            .menu
-            .flatten()
-            .iter()
-            .any(|i| i.id == "start_at_login" && i.checked)
-    );
-    r.agent.click("start_at_login");
-    assert!(!r.login.is_on());
     r.agent.click("open_log");
-    assert_eq!(*r.opener.files.lock().unwrap(), [PathBuf::from("agent.log")]);
+    assert!(r.opener.files.lock().unwrap().is_empty());
 }
 
 #[test]
@@ -320,7 +328,7 @@ fn quit_when_idle_waits_for_running_work_then_exits_zero() {
     r.sessions.store(2, Ordering::SeqCst);
     r.agent.refresh();
     r.agent.click("quit_when_idle");
-    assert!(last(&r).menu.items[0].text.contains("quitting when idle (2 sessions)"));
+    assert!(last(&r).menu.items[0].text.contains("Quitting when idle (2 things)"));
     assert!(r.quit.codes.lock().unwrap().is_empty());
     let guard = r.restart.hold("a merge");
     r.sessions.store(0, Ordering::SeqCst);
@@ -336,8 +344,6 @@ fn quit_when_idle_waits_for_running_work_then_exits_zero() {
 #[test]
 fn a_click_on_a_hidden_or_greyed_item_does_nothing() {
     let r = rig(false); // not a release build: these are hidden
-    r.agent.click("start_at_login");
-    r.agent.click("open_log");
     r.agent.click("open_app");
     r.agent.click("quit_when_idle"); // hidden while nothing runs
     r.agent.click("link.2.do"); // no such cloud
@@ -377,5 +383,162 @@ fn a_project_paused_by_the_store_counts_as_paused() {
             .set(p, crate::view::StorePause::Paused("Paused for everyone".into()));
     }
     r.agent.refresh();
-    assert!(last(&r).menu.flatten().iter().any(|i| i.text == "Resume this computer"));
+    assert!(
+        last(&r)
+            .menu
+            .flatten()
+            .iter()
+            .any(|i| i.id == "pause.resume" && !i.hidden)
+    );
+}
+
+#[derive(Default)]
+struct FakeWindow {
+    opened: AtomicUsize,
+    settings: Mutex<Vec<String>>,
+    companion: Mutex<bool>,
+    closed: AtomicUsize,
+    quit_asked: Mutex<bool>,
+}
+
+impl AppWindow for FakeWindow {
+    fn open(&self, _agent_link: &str) -> Result<()> {
+        self.opened.fetch_add(1, Ordering::SeqCst);
+        Ok(())
+    }
+    fn settings(&self, url: &str) -> Result<()> {
+        self.settings.lock().unwrap().push(url.to_string());
+        Ok(())
+    }
+    fn companion_shown(&self) -> bool {
+        *self.companion.lock().unwrap()
+    }
+    fn companion(&self, show: bool, _agent_link: &str) -> Result<()> {
+        *self.companion.lock().unwrap() = show;
+        Ok(())
+    }
+    fn close(&self) {
+        self.closed.fetch_add(1, Ordering::SeqCst);
+    }
+    fn quit_requested(&self) -> bool {
+        std::mem::take(&mut *self.quit_asked.lock().unwrap())
+    }
+}
+
+#[test]
+fn show_companion_and_hide_companion_toggle_it_through_the_window() {
+    let w = Arc::new(FakeWindow::default());
+    let r = rig_with(true, Some(w.clone()));
+    let text = |r: &Rig| {
+        last(r)
+            .menu
+            .flatten()
+            .into_iter()
+            .find(|i| i.id == "companion")
+            .map(|i| i.text.clone())
+    };
+    assert_eq!(text(&r).as_deref(), Some("Show Companion"));
+    r.agent.click("companion");
+    assert!(*w.companion.lock().unwrap());
+    assert_eq!(text(&r).as_deref(), Some("Hide Companion"));
+    r.agent.click("companion");
+    assert!(!*w.companion.lock().unwrap());
+    assert_eq!(text(&r).as_deref(), Some("Show Companion"));
+}
+
+#[test]
+fn quit_closes_the_window_and_a_window_that_asked_to_quit_quits_the_agent() {
+    let w = Arc::new(FakeWindow::default());
+    let r = rig_with(true, Some(w.clone()));
+    r.agent.click("quit");
+    assert_eq!(w.closed.load(Ordering::SeqCst), 1);
+    let w = Arc::new(FakeWindow::default());
+    let r = rig_with(true, Some(w.clone()));
+    assert_eq!(r.quit.now.load(Ordering::SeqCst), 0);
+    *w.quit_asked.lock().unwrap() = true;
+    r.agent.refresh();
+    assert_eq!(r.quit.now.load(Ordering::SeqCst), 1);
+}
+
+#[test]
+fn with_a_window_open_retaskable_and_settings_open_in_it_not_the_browser() {
+    let w = Arc::new(FakeWindow::default());
+    let r = rig_with(true, Some(w.clone()));
+    r.agent.click("open_app");
+    r.agent.click("settings");
+    assert_eq!(w.opened.load(Ordering::SeqCst), 1);
+    let urls = w.settings.lock().unwrap().clone();
+    assert_eq!(urls.len(), 1);
+    assert!(urls[0].starts_with("http://127.0.0.1:4700/settings#"));
+    assert!(r.opener.urls.lock().unwrap().is_empty(), "nothing went to the browser");
+}
+
+#[test]
+fn launched_signed_out_the_window_opens_once_on_its_sign_in() {
+    let w = Arc::new(FakeWindow::default());
+    let r = rig_with(true, Some(w.clone()));
+    *r.prod.state.lock().unwrap() = CloudLink::NotLinked;
+    r.agent.refresh();
+    r.agent.refresh();
+    assert_eq!(w.opened.load(Ordering::SeqCst), 1);
+}
+
+#[test]
+fn launched_signed_in_the_window_stays_closed() {
+    let w = Arc::new(FakeWindow::default());
+    let r = rig_with(true, Some(w.clone()));
+    r.agent.refresh();
+    assert_eq!(w.opened.load(Ordering::SeqCst), 0);
+}
+
+#[cfg(unix)]
+#[test]
+fn opening_a_window_that_is_already_open_asks_it_to_come_to_the_front_and_never_starts_a_second() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = tempfile::tempdir().unwrap();
+    // A "window" that stays open and says each time it was started.
+    let started = dir.path().join("started");
+    let program = dir.path().join("fake-window");
+    std::fs::write(
+        &program,
+        format!("#!/bin/sh\necho started >> '{}'\nexec sleep 30\n", started.display()),
+    )
+    .unwrap();
+    std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let w = WindowProcess::new(
+        program,
+        "https://retaskable.com".into(),
+        dir.path().join("pending-link.json"),
+        "pc".into(),
+    );
+    let focus = dir.path().join("focus-window");
+    w.open("http://127.0.0.1:4700/settings#abc").unwrap();
+    assert!(!focus.exists(), "a window that was just started is already in front");
+    // The second press: no second window, and a request to the first.
+    w.open("http://127.0.0.1:4700/settings#abc").unwrap();
+    assert!(focus.exists());
+    // The one window says it started (a loaded machine can take a moment); a second would say so too.
+    for _ in 0..100 {
+        if started.exists() {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+    std::thread::sleep(std::time::Duration::from_millis(300));
+    assert_eq!(std::fs::read_to_string(&started).unwrap().lines().count(), 1);
+    // Settings… while the window is open turns it to the settings page, in the same window, and leaves it its way in.
+    w.settings("http://127.0.0.1:4700/settings#x").unwrap();
+    assert_eq!(
+        std::fs::read_to_string(&focus).unwrap(),
+        crate::window_app::SETTINGS_PATH
+    );
+    assert!(
+        std::fs::read_to_string(dir.path().join(crate::window_bridge::LINK_FILE))
+            .unwrap()
+            .ends_with("#x")
+    );
+    assert_eq!(std::fs::read_to_string(&started).unwrap().lines().count(), 1);
+    if let Some(c) = w.app.lock().unwrap().as_mut() {
+        let _ = c.kill();
+    }
 }

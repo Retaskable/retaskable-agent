@@ -80,18 +80,6 @@ impl Setup {
         }
     }
 
-    /// A request that ended before it ran: the page says so after a reload.
-    pub fn install_refused(&self, tool: &str, reason: &str) {
-        self.state().last_install = Some(Last {
-            tool: tool.into(),
-            action: "install",
-            ok: false,
-            detail: reason.chars().take(300).collect(),
-            at: self.now(),
-        });
-        self.changed();
-    }
-
     fn end(&self, tool: &str, ok: bool, detail: &str) {
         self.log(&format!("Install: {}: {detail}", tool_name(tool)));
         {
@@ -101,7 +89,7 @@ impl Setup {
                 tool: tool.into(),
                 action: "install",
                 ok,
-                detail: detail.chars().take(300).collect(),
+                detail: crate::text::truncate(detail, 300),
                 at: self.now(),
             });
         }

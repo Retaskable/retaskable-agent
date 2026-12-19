@@ -19,10 +19,13 @@ use crate::tags;
 
 /// agent-settings.md section 3.2: the environment variables that set a computer-only setting. The settings page greys
 /// each one out and the hello lists it as set or not.
-pub const AGENT_ENV_VARS: [&str; 10] = [
+pub const AGENT_ENV_VARS: [&str; 13] = [
     "RETASKABLE_PORT",
     "RETASKABLE_LANES",
     "RETASKABLE_CI_SLOTS",
+    "RETASKABLE_EXPERT_ONLY",
+    "RETASKABLE_NO_EXPERTS",
+    "RETASKABLE_TRUST",
     "RETASKABLE_POLL_SEC",
     "RETASKABLE_TAGS",
     "RETASKABLE_LOCAL_MODEL",
@@ -215,6 +218,11 @@ impl HelloSettings {
         (spent, daily)
     }
 
+    /// The environment the settings are read with, when something says where the config is.
+    pub fn env(&self) -> Option<&Env> {
+        self.source.as_ref().map(|s| &s.env)
+    }
+
     /// The directory holding `config.json`, when something says where it is.
     pub fn dir(&self) -> Option<&Path> {
         self.source.as_ref().map(|s| s.dir.as_path())
@@ -303,7 +311,7 @@ mod tests {
         let secrets = Secrets::new(
             dir.path(),
             &Env::empty(),
-            host.clone(),
+            host,
             Some(Arc::new(MemStore::default())),
             Arc::new(MemStore::default()),
         );
@@ -456,7 +464,7 @@ mod tests {
             ("SOFASHIP_LANE", "2"),
             ("SOFASHIP_TAGS", "a"),
         ]);
-        let h = HelloSettings::new(dir.path().to_path_buf(), env.clone());
+        let h = HelloSettings::new(dir.path().to_path_buf(), env);
         let computer = h.computer("a").unwrap();
         let keys: Vec<&str> = computer["secrets"]
             .as_array()

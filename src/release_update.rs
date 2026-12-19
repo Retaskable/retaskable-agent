@@ -324,9 +324,8 @@ impl ReleaseUpdater {
     /// Just before a restart's exit: puts the ready build in place and starts it. `false` when there's
     /// none ready or it couldn't (logged), so the agent starts its own copy again instead.
     pub fn install_now(&self) -> bool {
-        let (ready, installer) = match (self.ready(), &self.deps.installer) {
-            (Some(ready), Some(installer)) => (ready, installer),
-            _ => return false,
+        let (Some(ready), Some(installer)) = (self.ready(), &self.deps.installer) else {
+            return false;
         };
         let attempt = || -> anyhow::Result<bool> {
             let tried_path = self.updates_dir().join(&ready.version).join(TRIED_FILE);

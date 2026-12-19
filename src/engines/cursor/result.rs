@@ -143,7 +143,7 @@ pub(super) fn summarize_cursor(event: &Value, at: i64) -> Vec<SessionEvent> {
         Some("tool_call")
             if matches!(
                 event.get("subtype").and_then(Value::as_str),
-                Some("completed") | Some("error")
+                Some("completed" | "error")
             ) =>
         {
             shell_denial(event)

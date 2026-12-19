@@ -16,6 +16,12 @@ path = "src/lib.rs"
 name = "retaskable"
 path = "src/main.rs"
 
+# The app window (one-install.md): built only with `--features window`, so the default build, the Docker image and the CI runner carry no webview.
+[[bin]]
+name = "retaskable-window"
+path = "src/bin/window.rs"
+required-features = ["window"]
+
 [[bin]]
 name = "retaskable-ci"
 path = "src/bin/ci.rs"
@@ -28,7 +34,12 @@ path = "src/bin/chat_agent.rs"
 name = "upload-release"
 path = "src/bin/upload_release.rs"
 
+[features]
+window = ["dep:wry", "dep:tao"]
+
 [dependencies]
+wry = { version = "0.55", optional = true }
+tao = { version = "0.35", optional = true }
 anyhow = "1.0.104"
 axum = "0.8"
 chrono = { version = "0.4", default-features = false, features = ["clock"] }

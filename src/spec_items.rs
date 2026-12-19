@@ -232,7 +232,7 @@ type Line = (String, String, Vec<String>, Vec<String>);
 
 fn read_line(spec: &str, text: &str) -> Result<Line, String> {
     let Some(m) = LINE.captures(text.trim_end()) else {
-        let cut: String = text.chars().take(80).collect();
+        let cut = crate::text::truncate(text, 80);
         return Err(format!(
             "Not an item line (\"- **id**: Title. Depends on: none.\"): {cut}"
         ));
@@ -439,6 +439,48 @@ mod tests {
             ["docs/x.md", "docs/specs/sub/My Spec.md"]
         );
         assert_eq!(decode_file("a%zz.md"), "a%zz.md");
+    }
+
+    #[test]
+    fn an_item_id_is_a_lowercase_hyphenated_slug_and_never_a_bare_number() {
+        for ok in ["cloud-link", "a", "v2", "2fa-login", "a-1"] {
+            assert!(is_item_id(ok), "{ok}");
+        }
+        for bad in ["", "123", "1-2-3", "Cloud", "a_b", "-a", "a-", "a--b", "a b", "é"] {
+            assert!(!is_item_id(bad), "{bad}");
+        }
+    }
+
+    #[test]
+    fn a_path_resolves_against_the_folder_of_the_spec_that_links_it() {
+        assert_eq!(
+            resolve_path("docs/specs/build-order.md", "../premise.md"),
+            "docs/premise.md"
+        );
+        assert_eq!(resolve_path("docs/specs/a.md", "b.md"), "docs/specs/b.md");
+        assert_eq!(resolve_path("docs/specs/a.md", "./sub//b.md"), "docs/specs/sub/b.md");
+        assert_eq!(resolve_path("docs/specs/a.md", "../../x.md"), "x.md");
+        // Climbing past the root stops at the root instead of failing.
+        assert_eq!(resolve_path("a.md", "../../x.md"), "x.md");
+    }
+
+    #[test]
+    fn the_milestone_is_the_first_theme_of_the_opening_only() {
+        assert_eq!(
+            milestone_of("# T\n\nTheme: Hosting, Sync\n").as_deref(),
+            Some("Hosting")
+        );
+        assert_eq!(milestone_of("# T\n\n  Theme:   Sync  \n").as_deref(), Some("Sync"));
+        assert_eq!(milestone_of("# T\n\nNo theme here.\n"), None);
+        assert_eq!(milestone_of("# T\n\nTheme:\n"), None);
+        assert_eq!(milestone_of("# T\n\nTheme: , Sync\n"), None);
+        assert_eq!(
+            milestone_of("# T\n\n## 1. Body\n\nTheme: Late\n"),
+            None,
+            "past the opening"
+        );
+        let long = format!("# T\n\nTheme: {}\n", "x".repeat(MILESTONE_MAX + 10));
+        assert_eq!(milestone_of(&long).map(|m| m.chars().count()), Some(MILESTONE_MAX));
     }
 
     #[test]

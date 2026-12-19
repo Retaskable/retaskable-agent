@@ -142,7 +142,7 @@ impl ProjectLoop {
         // A nearly full disk comes first (docs/specs/docker.md section 10): `refused` is what the board shows.
         let mut refused = crate::disk::held()
             .problem()
-            .map(|why| why.chars().take(200).collect())
+            .map(|why| crate::text::truncate(&why, 200))
             .or_else(|| Self::own_refusal(shared, asks));
         // Another agent on this computer's port holds the work (`guard.rs`).
         let guard = self.guard.clone();
@@ -150,7 +150,7 @@ impl ProjectLoop {
             && let Some(why) = guard.refusal().await
         {
             tracing::error!("{}: taking no tasks: {why}", self.id);
-            refused = Some(why.chars().take(200).collect());
+            refused = Some(crate::text::truncate(&why, 200));
         }
         let report = self.health(paused, refused.clone(), jobs.is_some(), shared);
         let answer = match self.client.health(repo, Some(&token), &report).await {

@@ -3,6 +3,7 @@
 //! and `cursor_models` read each computer-only setting's environment variable over the file (section 3.2,
 //! `withEnvSettings`).
 use crate::env::Env;
+use crate::trust::Trust;
 use std::fmt;
 
 use serde::Deserialize;
@@ -69,6 +70,17 @@ pub struct MachineConfig {
     /// to the owner's role and `gh` login (`release_gate`). Dropped when it isn't a boolean.
     #[serde(default, deserialize_with = "deserialize_lenient")]
     pub releases: Option<bool>,
+    /// `expertOnly` (agent-settings.md section 3.1): this computer runs only the person's expert sessions. Dropped
+    /// when it isn't a boolean.
+    #[serde(default, deserialize_with = "deserialize_lenient")]
+    pub expert_only: Option<bool>,
+    /// `noExperts` (agent-settings.md section 3.1): this computer takes no expert sessions. Dropped when it isn't a boolean.
+    #[serde(default, deserialize_with = "deserialize_lenient")]
+    pub no_experts: Option<bool>,
+    /// `trust` (auto-projects.md section 5.2): `full`, `guarded` or `ask`. Dropped when it isn't a string; a word that is
+    /// none of the three reads as missing (guarded).
+    #[serde(default, deserialize_with = "deserialize_lenient")]
+    pub trust: Option<String>,
     /// The cloud this agent links to (`link::cloud_url`): `cloud.url`, retaskable.com when missing.
     #[serde(default)]
     pub cloud: CloudConfig,
@@ -95,6 +107,9 @@ impl Default for MachineConfig {
             port: None,
             budget: MachineBudget::default(),
             releases: None,
+            expert_only: None,
+            no_experts: None,
+            trust: None,
             cloud: CloudConfig::default(),
         }
     }
@@ -273,6 +288,12 @@ impl Lenient for u32 {
 }
 
 impl Lenient for bool {
+    fn usable(&self) -> bool {
+        true
+    }
+}
+
+impl Lenient for String {
     fn usable(&self) -> bool {
         true
     }
@@ -488,6 +509,9 @@ pub(crate) fn ci_slots_in_range(n: u32) -> bool {
 /// "CI slots": `RETASKABLE_CI_SLOTS`, a whole number from 0 to 8 (0 turns agent CI off). A file value out of range
 /// is the default, 1.
 pub fn ci_slots(cfg: &ConfigFile, env: &Env) -> u32 {
+    if expert_only(cfg, env) {
+        return 0;
+    }
     env.get("RETASKABLE_CI_SLOTS")
         .and_then(|v| v.parse().ok())
         .filter(|&n| ci_slots_in_range(n))
@@ -496,6 +520,42 @@ pub fn ci_slots(cfg: &ConfigFile, env: &Env) -> u32 {
         } else {
             default_ci_slots()
         })
+}
+
+/// One on/off setting: the variable (on, true, 1, yes, or off, false, 0, no, in any case) over the file's value;
+/// anything else reads the file, and off is the default.
+fn flag(env: &Env, var: &str, file: Option<bool>) -> bool {
+    let word = env.get(var);
+    match word.as_deref().map(str::trim) {
+        Some(w) if ["on", "true", "1", "yes"].iter().any(|k| w.eq_ignore_ascii_case(k)) => true,
+        Some(w) if ["off", "false", "0", "no"].iter().any(|k| w.eq_ignore_ascii_case(k)) => false,
+        _ => file.unwrap_or(false),
+    }
+}
+
+/// The computer's trust level: `RETASKABLE_TRUST` (`full`, `guarded`, `ask`) over the file's `trust`; anything else
+/// reads the file, and Guarded auto is the default (new computers, and ones with no setting).
+pub fn trust(cfg: &ConfigFile, env: &Env) -> Trust {
+    env.get("RETASKABLE_TRUST")
+        .and_then(|w| Trust::parse(&w))
+        .or_else(|| cfg.machine.trust.as_deref().and_then(Trust::parse))
+        .unwrap_or_default()
+}
+
+/// "Expert sessions only": `RETASKABLE_EXPERT_ONLY` over the file's `expertOnly`.
+pub fn expert_only(cfg: &ConfigFile, env: &Env) -> bool {
+    flag(env, "RETASKABLE_EXPERT_ONLY", cfg.machine.expert_only)
+}
+
+/// "No expert sessions": `RETASKABLE_NO_EXPERTS` over the file's `noExperts`. When "Expert sessions only" is on too,
+/// that wins and this reads off.
+pub fn no_experts(cfg: &ConfigFile, env: &Env) -> bool {
+    no_experts_set(cfg, env) && !expert_only(cfg, env)
+}
+
+/// "No expert sessions" as set, before "Expert sessions only" overrides it.
+pub fn no_experts_set(cfg: &ConfigFile, env: &Env) -> bool {
+    flag(env, "RETASKABLE_NO_EXPERTS", cfg.machine.no_experts)
 }
 
 /// "Local model": `RETASKABLE_LOCAL_MODEL` turns it on with that model's name, or off with

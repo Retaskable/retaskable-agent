@@ -38,7 +38,7 @@ it (so one token and one project list cover both), and keeps its own link to the
 The runner starts check containers through the host's Docker socket, and which socket differs: Docker Desktop on WSL has
 `/var/run/docker.sock.raw` (group 0) from the moment Docker is up, a Linux server has `/var/run/docker.sock` (group
 `docker`). The runner's entrypoint (`docker/ci/ci-start.sh`) finds the one that exists and its group at every start (the
-compose file mounts the host's `/var/run` read-only for it), so nothing is set. If neither exists it says so in
+compose file mounts both the host's `/var/run` and Docker Desktop's socket read-only for it), so nothing is set. If neither exists it says so in
 `docker compose logs ci` and the CI step says "Docker missing". `docs/specs/setup-wizard.md` section 2.2 has the reasoning.
 
 ## Everyday

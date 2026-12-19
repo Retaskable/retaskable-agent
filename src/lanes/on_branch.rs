@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 
 use anyhow::Result;
 
-use super::{GIT_LOCK, fetch, lane_path, lock, prepare_at};
+use super::{GIT_LOCK, fetch, git_in_worktree, is_worktree, kill_processes_in, lane_path, lock, prepare_at, run};
 
 /// [`prepare`](super::prepare), except that the lane continues `origin/<branch>` when the host has that branch
 /// with work the base doesn't: the work already pushed for the item is kept, not started over from the base.
@@ -54,6 +54,36 @@ pub fn ensure_on_branch(
     prepare_at(repo_path, worktrees_dir, dir, branch, &start).map(|_| ())
 }
 
+/// Puts the lane at `dir` on `branch` for a session that carries on its own work there, losing none of it: what a run cut
+/// short left uncommitted on the branch is committed as `saved_as` first, and commits not pushed yet are kept. Otherwise
+/// it continues `origin/<branch>`, or the base when there is nothing to pick up.
+pub fn resume_on_branch(
+    repo_path: &Path,
+    worktrees_dir: &Path,
+    dir: &Path,
+    branch: &str,
+    base_branch: &str,
+    saved_as: &str,
+) -> Result<PathBuf> {
+    if is_worktree(dir) {
+        let on = super::git_output_in_worktree(dir, &["branch", "--show-current"]).unwrap_or_default();
+        if on.trim() == branch {
+            kill_processes_in(dir)?;
+            let left = super::git_output_in_worktree(dir, &["status", "--porcelain"])?;
+            if !left.trim().is_empty() {
+                run(git_in_worktree(dir).args(["add", "-A"]))?;
+                run(git_in_worktree(dir).args(["commit", "--quiet", "-m", saved_as]))?;
+            }
+        }
+    }
+    let start = {
+        let _guard = lock(&GIT_LOCK);
+        fetch(repo_path, true)?;
+        start_point(repo_path, branch, base_branch, true)
+    };
+    prepare_at(repo_path, worktrees_dir, dir, branch, &start)
+}
+
 /// `origin/<branch>` when it exists and holds a commit `origin/<base>` doesn't; else `origin/<base>`. With `keep_local`,
 /// the local `<branch>` first when it holds a commit neither the host's copy nor the base has (work not pushed yet).
 fn start_point(repo_path: &Path, branch: &str, base_branch: &str, keep_local: bool) -> String {
@@ -98,6 +128,9 @@ mod tests {
         let repo = root.path().join("repo");
         std::fs::create_dir_all(&repo).unwrap();
         run_git(&repo, &["init", "--quiet", "-b", "main"]);
+        // The code under test commits with the repo's own identity, and a CI container has no global one.
+        run_git(&repo, &["config", "user.name", "t"]);
+        run_git(&repo, &["config", "user.email", "t@example.com"]);
         std::fs::write(repo.join("a.txt"), "a").unwrap();
         run_git(&repo, &["add", "."]);
         run_git(&repo, &["commit", "--quiet", "-m", "initial"]);
@@ -178,6 +211,48 @@ mod tests {
         ensure_on_branch(&repo, &worktrees, &lane, "retaskable/item-s0", "main").unwrap();
 
         assert!(lane.join("wip.txt").exists());
+    }
+
+    #[test]
+    fn a_session_carried_on_keeps_what_it_never_committed_or_pushed() {
+        let (_root, repo, worktrees) = rig();
+        let branch = "retaskable/expert-x-x";
+        let resume = || {
+            let dir = lane_path(&worktrees, 1);
+            resume_on_branch(&repo, &worktrees, &dir, branch, "main", "work in progress").unwrap()
+        };
+        // A branch that was never pushed.
+        let lane = prepare_on_branch(&repo, &worktrees, 1, branch, "main").unwrap();
+        std::fs::write(lane.join("wip.txt"), "wip").unwrap();
+        resume();
+        assert_eq!(run_git(&lane, &["log", "-1", "--format=%s"]), "work in progress");
+        assert!(lane.join("wip.txt").exists());
+
+        // Pushed, then worked on again.
+        run_git(
+            &lane,
+            &["push", "--quiet", "origin", &format!("HEAD:refs/heads/{branch}")],
+        );
+        std::fs::write(lane.join("more.txt"), "more").unwrap();
+        resume();
+        assert!(lane.join("more.txt").exists());
+        let kept = run_git(&lane, &["rev-parse", "HEAD"]);
+
+        // Another run had the lane since: the branch's own commits are still there.
+        prepare_on_branch(&repo, &worktrees, 1, "retaskable/other-s0", "main").unwrap();
+        std::fs::write(lane.join("dirt.txt"), "the other run's").unwrap();
+        resume();
+        assert_eq!(run_git(&lane, &["rev-parse", "HEAD"]), kept);
+        assert!(!lane.join("dirt.txt").exists());
+    }
+
+    #[test]
+    fn a_session_carried_on_takes_what_another_computer_pushed() {
+        let (_root, repo, worktrees) = rig();
+        let pushed = push_branch(&repo, "retaskable/expert-x-x");
+        let dir = lane_path(&worktrees, 1);
+        let lane = resume_on_branch(&repo, &worktrees, &dir, "retaskable/expert-x-x", "main", "wip").unwrap();
+        assert_eq!(run_git(&lane, &["rev-parse", "HEAD"]), pushed);
     }
 
     #[test]

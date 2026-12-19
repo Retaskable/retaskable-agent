@@ -116,3 +116,10 @@ fn only_session_transcripts_are_pruned_and_by_age_and_size() {
     assert!(!runs.join("s.jsonl").exists());
     assert!(state.exists() && other.exists());
 }
+
+#[test]
+fn a_huge_idle_hours_setting_saturates_instead_of_overflowing() {
+    let env = crate::env::Env::from_pairs([("RETASKABLE_LANE_IDLE_HOURS", "18446744073709551615")]);
+    let k = Keeper::from_env(PathBuf::from("/d"), &env, Instant::now());
+    assert_eq!(k.lane_idle, Duration::from_secs(u64::MAX));
+}

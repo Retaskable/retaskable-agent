@@ -113,7 +113,7 @@ impl Deps for Live {
     }
 
     fn now_ms(&self) -> u64 {
-        crate::program_status::now_ms()
+        crate::telemetry::now_ms_u64()
     }
 
     async fn list(&self) -> Result<Vec<DeployRequest>, String> {

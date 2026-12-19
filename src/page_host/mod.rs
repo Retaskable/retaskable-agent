@@ -132,10 +132,11 @@ static RT_JS: &str = include_str!("../../assets/settings-rt.js");
 static SECRETS_JS: &str = include_str!("../../assets/settings-secrets.js");
 static PROGRAMS_JS: &str = include_str!("../../assets/settings-programs.js");
 static PROJECTS_JS: &str = include_str!("../../assets/settings-projects.js");
+static TRUST_JS: &str = include_str!("../../assets/settings-trust.js");
 static WIZARD_JS: &str = include_str!("../../assets/settings-wizard.js");
 
 /// A page's template with the shared parts put in: `{{BASE_CSS}}` inside its style, `{{RT_JS}}`, `{{SECRETS_JS}}`
-/// (the secrets editor) `{{PROJECTS_JS}}` (the code agent's Add project) and `{{WIZARD_JS}}` (the setup wizard) in one script, and `{{PROGRAMS_JS}}` in a script of its own. `{{NONCE}}` is left for each request.
+/// (the secrets editor) `{{PROJECTS_JS}}` (the code agent's Add project), `{{TRUST_JS}}` (the trust level) and `{{WIZARD_JS}}` (the setup wizard) in one script, and `{{PROGRAMS_JS}}` in a script of its own. `{{NONCE}}` is left for each request.
 pub fn assemble(template: &str) -> Arc<str> {
     template
         .replace("{{BASE_CSS}}", BASE_CSS)
@@ -143,6 +144,7 @@ pub fn assemble(template: &str) -> Arc<str> {
         .replace("{{SECRETS_JS}}", SECRETS_JS)
         .replace("{{PROGRAMS_JS}}", PROGRAMS_JS)
         .replace("{{PROJECTS_JS}}", PROJECTS_JS)
+        .replace("{{TRUST_JS}}", TRUST_JS)
         .replace("{{WIZARD_JS}}", WIZARD_JS)
         .into()
 }

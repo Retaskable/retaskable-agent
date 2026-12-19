@@ -10,8 +10,10 @@ pub mod bug_link;
 #[cfg(test)]
 pub(crate) mod hub_contract;
 mod organisations;
+mod stubs;
 #[cfg(test)]
 mod tests;
+mod watching;
 
 use std::collections::HashMap;
 use std::collections::hash_map::RandomState;
@@ -29,6 +31,7 @@ use tokio::task::JoinHandle;
 use tokio_tungstenite::tungstenite::{Message, client::IntoClientRequest, http::HeaderValue};
 
 use self::bug_link::BugLink;
+use self::watching::Watching;
 use crate::commands::{self, Seen};
 use crate::link::{CLOUD_TARGET, DeviceTokens, TokenAnswer, TokenStore, cause, environment_name};
 use crate::text::truncate;
@@ -158,6 +161,26 @@ struct Cloud {
     organisations_due: tokio::sync::Notify,
 }
 
+impl Cloud {
+    /// Starts `project`'s connection, which keeps itself up. `opened` is told once it has connected; `after` makes it
+    /// wait until the first project's has (so the first keeps the agent's own hub). Also how a project added after start
+    /// gets its socket (stubs.rs).
+    fn spawn_project(
+        cloud: &Arc<Cloud>,
+        project: String,
+        opened: Option<watch::Sender<bool>>,
+        after: Option<watch::Receiver<bool>>,
+    ) -> JoinHandle<()> {
+        let cloud = cloud.clone();
+        tokio::spawn(async move {
+            if let Some(mut first) = after {
+                let _ = first.wait_for(|o| *o).await;
+            }
+            run(cloud, project, opened).await;
+        })
+    }
+}
+
 impl Connector {
     /// Starts a connection for each of `view`'s projects to the cloud at `url`. Projects after the first wait until
     /// the first has connected once, so the first is the one that keeps the agent's own hub (projects.md section 9.2).
@@ -198,24 +221,22 @@ impl Connector {
         });
         let (opened, first_opened) = watch::channel(false);
         let mut opened = Some(opened);
+        // A computer with no checkouts leaves its own hub to stubs.rs: the projectless connection while it has no
+        // stubs, else the stubs', the first of which the site gives the agent's own hub (projects.md section 9.2).
         let tasks = cloud
             .view
-            .keys()
-            .into_iter()
+            .projects
+            .iter()
+            .map(|p| p.id.clone())
             .enumerate()
             .map(|(i, project)| {
-                let cloud = cloud.clone();
                 let opened = if i == 0 { opened.take() } else { None };
-                let mut first_opened = first_opened.clone();
-                tokio::spawn(async move {
-                    if i > 0 {
-                        let _ = first_opened.wait_for(|o| *o).await;
-                    }
-                    run(cloud, project, opened).await;
-                })
+                Cloud::spawn_project(&cloud, project, opened, (i > 0).then(|| first_opened.clone()))
             })
             .collect();
         let mut tasks: Vec<JoinHandle<()>> = tasks;
+        // The owner's projects with no checkout yet get their hubs as they appear (eligible.rs).
+        tasks.push(tokio::spawn(stubs::follow(cloud.clone(), first_opened)));
         tasks.push(tokio::spawn(organisations::keep_asking(cloud.clone())));
         Self { tokens, tasks, cloud }
     }
@@ -385,20 +406,37 @@ async fn connected(
     if let Some(bugs) = bugs {
         bugs.opened(out_tx.clone());
     }
+    // Undone on the way out however this ends, a task aborted when its stub goes included.
+    let _open = Open { cloud, project, bugs };
+    // `run_dir` of no item is the folder of them all.
+    let runs = crate::paths::run_dir(&cloud.dir, project, "");
+    let watching = Watching::new(runs, out_tx.clone());
     cloud.view.item_commands.set_out(project, Some(out_tx));
     cloud.open.fetch_add(1, Ordering::SeqCst);
     cloud.organisations_due.notify_one();
     // A forget drops the socket, which closes it.
     let closed = tokio::select! {
-        closed = session(ws, cloud, project, log, seen, out_rx) => closed,
+        closed = session(ws, cloud, project, log, seen, out_rx, watching) => closed,
         _ = forgotten.changed() => (1000, "forgotten".to_string()),
     };
-    cloud.open.fetch_sub(1, Ordering::SeqCst);
-    cloud.view.item_commands.set_out(project, None);
-    if let Some(bugs) = bugs {
-        bugs.closed();
-    }
     closed
+}
+
+/// A project's open connection, as the cloud counts it; dropping it closes the count.
+struct Open<'a> {
+    cloud: &'a Cloud,
+    project: &'a str,
+    bugs: Option<&'a Arc<BugLink>>,
+}
+
+impl Drop for Open<'_> {
+    fn drop(&mut self) {
+        self.cloud.open.fetch_sub(1, Ordering::SeqCst);
+        self.cloud.view.item_commands.set_out(self.project, None);
+        if let Some(bugs) = self.bugs {
+            bugs.closed();
+        }
+    }
 }
 
 async fn session(
@@ -408,6 +446,7 @@ async fn session(
     log: &impl Fn(String),
     seen: &mut Seen,
     mut outbound: mpsc::UnboundedReceiver<Value>,
+    mut watching: Watching,
 ) -> (u16, String) {
     let view = &cloud.view;
     let (mut tx, mut rx) = ws.split();
@@ -460,7 +499,7 @@ async fn session(
     loop {
         let reply = tokio::select! {
             msg = rx.next() => match msg {
-                Some(Ok(Message::Text(text))) => receive(&text, cloud, project, seen, &mut pending, log),
+                Some(Ok(Message::Text(text))) => receive(&text, cloud, project, seen, &mut pending, &mut watching, log),
                 Some(Ok(Message::Close(frame))) => {
                     return frame.map_or((1005, String::new()), |f| (u16::from(f.code), f.reason.to_string()));
                 }
@@ -547,13 +586,14 @@ async fn session(
 }
 
 /// The answer to a message from the hub, if it needs one. A command is checked and run (commands.rs), and said on the console;
-/// `work_available` wakes the project's run loop; `watch` finds no session to send; everything else is nothing to act on yet.
+/// `work_available` wakes the project's run loop; `watch` has a session's live steps sent (watching.rs); everything else is nothing to act on yet.
 fn receive(
     text: &str,
     cloud: &Cloud,
     project: &str,
     seen: &mut Seen,
     pending: &mut HashMap<String, commands::Command>,
+    watching: &mut Watching,
     log: &impl Fn(String),
 ) -> Option<Value> {
     let msg: Value = serde_json::from_str(text).ok()?;
@@ -564,9 +604,20 @@ fn receive(
             cloud.view.work.wake(project);
             return None;
         }
+        Some(kind @ ("watch" | "unwatch")) => {
+            let session = msg.get("sessionId").and_then(Value::as_str)?;
+            if kind == "watch" {
+                watching.watch(session);
+            } else {
+                watching.unwatch(session);
+            }
+            return None;
+        }
         Some("organisations_changed") => {
-            // Their organisations, a plan or one of their projects' place changed: ask again now.
+            // Their organisations, a plan or one of their projects' place changed: ask again now. A new project is among
+            // them (auto-projects.md section 4.1 in Retaskable.com): the eligible list is read again too, so its stub and hub come now.
             cloud.organisations_due.notify_one();
+            cloud.view.stubs.check_again();
             return None;
         }
         Some("owner_role") => {

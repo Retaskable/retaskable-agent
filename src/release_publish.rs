@@ -16,6 +16,7 @@ use serde_json::{Value, json};
 
 use crate::kept_facts::{FactStore, KeptFacts, RELEASE_NOTE};
 use crate::link::TokenAnswer;
+use crate::telemetry::events::iso_utc_millis;
 use crate::view::CloudToken;
 
 /// `MAX_PUBLISHED_CHARS` (shared/releaseNote.ts).
@@ -86,7 +87,7 @@ async fn linked(link: &dyn CloudToken) -> Result<(String, String), String> {
 
 /// `releaseUrl`: the page's request address, with the project it is for.
 fn page_url(base: &str, project: &str, id: &str) -> Result<reqwest::Url, String> {
-    let mut url = reqwest::Url::parse(&format!("{}/api/agents/releases/{id}", base.trim_end_matches('/')))
+    let mut url = reqwest::Url::parse(&format!("{}/api/agents/releases/{id}", crate::text::trim_url(base)))
         .map_err(|e| e.to_string())?;
     if !project.is_empty() {
         url.query_pairs_mut().append_pair("project", project);
@@ -102,12 +103,6 @@ async fn refused(res: reqwest::Response) -> String {
             .map(|e| e.as_str().map_or_else(|| e.to_string(), str::to_string))
     });
     format!("{status} {}", error.unwrap_or_default()).trim().to_string()
-}
-
-fn iso_now(now_ms: i64) -> String {
-    chrono::DateTime::from_timestamp_millis(now_ms)
-        .unwrap_or_default()
-        .to_rfc3339_opts(chrono::SecondsFormat::Millis, true)
 }
 
 /// **Publish**: the page's address, or why not.
@@ -161,7 +156,7 @@ pub async fn publish(
             .ok_or_else(|| "retaskable.com didn't answer the page's address".to_string())
     };
     let url = put.await.map_err(|e| format!("Couldn't publish it: {e}"))?;
-    let published = json!({ "id": id, "url": url, "at": iso_now(now_ms), "markdown": markdown });
+    let published = json!({ "id": id, "url": url, "at": iso_utc_millis(now_ms), "markdown": markdown });
     let generated = note["generatedAt"].as_str().unwrap_or_default();
     facts.keep_published(generated, &id, Some(&published));
     facts.flush(store).await;

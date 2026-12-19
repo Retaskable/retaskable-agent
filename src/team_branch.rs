@@ -178,7 +178,7 @@ pub fn gh_words(text: &str) -> String {
     let after = text
         .rfind("GraphQL: ")
         .map_or(text, |at| &text[at + "GraphQL: ".len()..]);
-    after.trim().chars().take(300).collect()
+    crate::text::truncate(after.trim(), 300)
 }
 
 pub mod main_pr;

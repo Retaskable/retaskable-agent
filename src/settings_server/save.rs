@@ -16,6 +16,7 @@ use crate::network::{self, NetworkAccess};
 use crate::password;
 use crate::store::MachineStore;
 use crate::tags;
+use crate::trust::Trust;
 
 /// What a save needs: the agent's directory and environment. The settings page and `retaskable
 /// link`'s setup questions (`setup_questions.rs`) both save through it.
@@ -135,6 +136,54 @@ impl Saver<'_> {
         self.validate_ci_slots(n)?;
         config::save_machine_settings(self.dir, |obj| {
             obj.insert("ciSlots".to_string(), json!(n));
+        })?;
+        Ok(())
+    }
+
+    /// agent-settings.md section 3.1: "Expert sessions only: on or off." Refused while `RETASKABLE_EXPERT_ONLY` sets it.
+    pub(crate) fn validate_expert_only(&self) -> Result<(), SaveError> {
+        self.env_gate("RETASKABLE_EXPERT_ONLY")
+    }
+
+    pub(crate) fn save_expert_only(&self, on: bool) -> Result<(), SaveError> {
+        self.validate_expert_only()?;
+        config::save_machine_settings(self.dir, |obj| {
+            obj.insert("expertOnly".to_string(), json!(on));
+        })?;
+        Ok(())
+    }
+
+    /// agent-settings.md section 3.1: "Trust level: Full auto, Guarded auto or Ask each time." Refused while `RETASKABLE_TRUST`
+    /// sets it, and for any other word.
+    pub(crate) fn validate_trust(&self, word: &str) -> Result<Trust, SaveError> {
+        self.env_gate("RETASKABLE_TRUST")?;
+        Trust::parse(word).ok_or_else(|| SaveError::Invalid("The trust level is full, guarded or ask.".to_string()))
+    }
+
+    pub(crate) fn save_trust(&self, word: &str) -> Result<(), SaveError> {
+        let level = self.validate_trust(word)?;
+        config::save_machine_settings(self.dir, |obj| {
+            obj.insert("trust".to_string(), json!(level.name()));
+        })?;
+        Ok(())
+    }
+
+    /// agent-settings.md section 3.1: "No expert sessions: on or off." Refused while `RETASKABLE_NO_EXPERTS` sets it, and
+    /// when it and "Expert sessions only" would both end up on.
+    pub(crate) fn validate_no_experts(&self, on: bool, expert_only_to: Option<bool>) -> Result<(), SaveError> {
+        self.env_gate("RETASKABLE_NO_EXPERTS")?;
+        let cfg = config::load(self.dir)?;
+        if on && expert_only_to.unwrap_or_else(|| config::expert_only(&cfg, self.env)) {
+            return Err(SaveError::Invalid(
+                "Expert sessions only is on: turn it off to take no expert sessions.".to_string(),
+            ));
+        }
+        Ok(())
+    }
+
+    pub(crate) fn save_no_experts(&self, on: bool) -> Result<(), SaveError> {
+        config::save_machine_settings(self.dir, |obj| {
+            obj.insert("noExperts".to_string(), json!(on));
         })?;
         Ok(())
     }
@@ -345,6 +394,23 @@ impl Saver<'_> {
         if let Some(n) = update.ci_slots {
             self.validate_ci_slots(n)?;
         }
+        if update.expert_only.is_some() {
+            self.validate_expert_only()?;
+        }
+        if let Some(word) = &update.trust {
+            self.validate_trust(word)?;
+        }
+        if let Some(on) = update.no_experts {
+            self.validate_no_experts(on, update.expert_only)?;
+        }
+        if let (Some(true), None) = (update.expert_only, update.no_experts) {
+            let cfg = config::load(self.dir)?;
+            if config::no_experts_set(&cfg, self.env) {
+                return Err(SaveError::Invalid(
+                    "No expert sessions is on: turn it off to take only expert sessions.".to_string(),
+                ));
+            }
+        }
         if let Some(local) = &update.local {
             self.validate_local(local)?;
         }
@@ -378,6 +444,15 @@ impl Saver<'_> {
         }
         if let Some(n) = update.ci_slots {
             self.save_ci_slots(n)?;
+        }
+        if let Some(on) = update.expert_only {
+            self.save_expert_only(on)?;
+        }
+        if let Some(word) = &update.trust {
+            self.save_trust(word)?;
+        }
+        if let Some(on) = update.no_experts {
+            self.save_no_experts(on)?;
         }
         if let Some(local) = &update.local {
             self.save_local(local)?;
@@ -501,6 +576,10 @@ pub(crate) struct SettingsUpdate {
     pub(super) port: Option<u16>,
     pub(super) poll_interval_sec: Option<u32>,
     pub(super) ci_slots: Option<u32>,
+    pub(super) expert_only: Option<bool>,
+    pub(super) no_experts: Option<bool>,
+    /// `full`, `guarded` or `ask`.
+    pub(super) trust: Option<String>,
     pub(super) local: Option<LocalUpdate>,
     pub(super) engine: Option<String>,
     pub(super) models: Option<TierModelsUpdate>,

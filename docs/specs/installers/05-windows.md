@@ -1,5 +1,7 @@
 ## 5. Windows
 
+**[Decided]** (2026-12-10) **Superseded: the Electron desktop app is gone** (retired 2026-11-19, Retaskable.com #4161). What a person installs is the one install of [one-install.md](../one-install.md): this agent, the Chat Agent, a `wry` window running the app's own files, and a tray icon, signed and packaged by `scripts/mac-app.sh` (macOS), `scripts/linux-app.sh` (Linux) and `scripts/windows-app.ps1` (Windows), as one-install.md sections 4a and 4b say. Everything below that names Electron, electron-builder, electron-updater or `desktop-app.md` is the plan that was dropped, kept as the record of why the install is shaped as it is. Auto-update is not built.
+
 ### 5.1 Production: the installer (desktop-windows, windows-release)
 
 Since 2026-10-20 the installer is electron-builder's NSIS, not Inno Setup, and installs the desktop app ([desktop-app.md](https://github.com/Retaskable/Retaskable.com/blob/main/docs/specs/desktop-app.md) section 4) in place of this spec's own Node bundle, zipped folder and update code (section 1.1):

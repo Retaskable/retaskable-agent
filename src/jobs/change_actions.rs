@@ -67,7 +67,7 @@ enum Done {
 
 /// The one line `done` carries for an error.
 fn one_line(why: &str) -> String {
-    let line = why.lines().map(str::trim).find(|l| !l.is_empty()).unwrap_or("failed");
+    let line = crate::text::first_line(why).unwrap_or("failed");
     truncate(line, ERROR_MAX)
 }
 

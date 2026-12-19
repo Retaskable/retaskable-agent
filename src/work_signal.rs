@@ -199,7 +199,7 @@ mod tests {
     fn every_wake_also_kicks_the_loop_and_clones_share_the_kick() {
         use futures_util::FutureExt;
         let signals = WorkSignals::default();
-        let kick = signals.clone().kick_handle();
+        let kick = signals.kick_handle();
         assert!(kick.notified().now_or_never().is_none());
         signals.wake_for("p", Wake::Intents);
         assert!(kick.notified().now_or_never().is_some());

@@ -214,6 +214,32 @@ fn projects_need_one_on_this_computer_and_report_an_add_under_way_or_failed() {
 }
 
 #[test]
+fn projects_summary_counts_names_the_first_three_and_says_which_are_working() {
+    let row = |repo: &str, paused: bool| ProjectRow {
+        id: repo.into(),
+        repo: repo.into(),
+        paused: paused.then(|| "paused".to_string()),
+    };
+    let mut f = done_facts();
+    // One working project: the repo name without its owner.
+    assert_eq!(state_of(&f, "projects").1.summary, "1 \u{2014} p (working on: p)");
+    // Every one paused.
+    f.projects.on_computer = vec![row("o/a", true), row("o/b", true)];
+    let (_, step) = state_of(&f, "projects");
+    assert_eq!(step.summary, "2 \u{2014} a, b (all paused)");
+    assert!(step.detail.contains("Every one is paused"), "{}", step.detail);
+    // Some paused: only the first three are named, with an ellipsis, and only the working ones listed.
+    f.projects.on_computer = vec![row("o/a", true), row("o/b", false), row("o/c", true), row("o/d", false)];
+    let (_, step) = state_of(&f, "projects");
+    assert_eq!(step.summary, "4 \u{2014} a, b, c, \u{2026} (working on: b, d)");
+    assert!(step.detail.contains(" 2 paused: press Start"), "{}", step.detail);
+    assert!(!step.detail.contains("Every one"), "{}", step.detail);
+    // Exactly three get no ellipsis.
+    f.projects.on_computer.truncate(3);
+    assert_eq!(state_of(&f, "projects").1.summary, "3 \u{2014} a, b, c (working on: b)");
+}
+
+#[test]
 fn commands_wait_for_the_owner_on_the_site_and_the_step_passes_when_none_do() {
     let mut f = done_facts();
     assert_eq!(state_of(&f, "commands").0, State::Done);
@@ -224,6 +250,7 @@ fn commands_wait_for_the_owner_on_the_site_and_the_step_passes_when_none_do() {
         lines: Vec::new(),
         text: "checks: `npm test` → `npm run e2e`".into(),
         by: Some("sam".into()),
+        why: None,
     }];
     let (state, step) = state_of(&f, "commands");
     assert_eq!(state, State::Needs);
@@ -344,6 +371,10 @@ impl Probes for Stub {
     fn claude_test(&self) -> BoxFuture<'static, Result<String, String>> {
         let out = self.test.lock().unwrap().clone();
         Box::pin(async move { out })
+    }
+    fn claude_login(&self) -> BoxFuture<'static, Result<Option<String>, String>> {
+        self.asked.lock().unwrap().push("claude_login");
+        Box::pin(async { Ok(Some("https://claude.ai/oauth/authorize?x=1".to_string())) })
     }
     fn identity(&self, _user: Value) -> Option<String> {
         Some("The Octocat <7+octo@users.noreply.github.com>".into())
@@ -587,6 +618,15 @@ async fn claude_is_saved_as_a_token_or_a_key_and_tested_with_a_tiny_call() {
     *r.stub.test.lock().unwrap() = Err("Claude Code didn't answer: 401".into());
     let (_, said) = r.post("/api/wizard/claude/test", json!({})).await;
     assert_eq!(said["ok"], false);
+}
+
+#[tokio::test]
+async fn sign_in_with_claude_starts_the_browser_login_and_answers_its_address() {
+    let r = rig().await;
+    let (_, body) = r.post("/api/wizard/claude/login", json!({})).await;
+    assert_eq!(body["started"], true);
+    assert_eq!(body["url"], "https://claude.ai/oauth/authorize?x=1");
+    assert!(r.stub.asked.lock().unwrap().contains(&"claude_login"));
 }
 
 #[tokio::test]

@@ -27,6 +27,7 @@ use crate::repo_picker::RepoPicker;
 use crate::store_organisation::Pick;
 
 mod files;
+pub mod promote;
 #[cfg(test)]
 pub(crate) mod tests;
 
@@ -208,6 +209,11 @@ impl AddProject {
     /// `organisation` is the one the site named: kept in the project's config (its own cloud's id and its slug), so its hello says it.
     pub fn start_holding_restart(self: &Arc<Self>, text: &str, organisation: Pick) -> Result<(), Refusal> {
         self.begin(text, false, organisation)
+    }
+
+    /// Writes the organisations [`crate::eligible::organisation::missing`] found into config.json: how many projects changed.
+    pub fn fill_organisations(&self, fills: &[(String, String)]) -> anyhow::Result<usize> {
+        crate::eligible::organisation::write(&self.dir, fills)
     }
 
     /// Restarts the agent, as a finished add does, to take the project that was added.

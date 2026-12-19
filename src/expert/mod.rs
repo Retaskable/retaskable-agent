@@ -77,7 +77,7 @@ pub fn title(request: &str) -> String {
     if line.chars().count() <= 80 {
         return line.to_string();
     }
-    let cut: String = line.chars().take(80).collect();
+    let cut = crate::text::truncate(line, 80);
     let at = match cut.rfind(' ') {
         Some(i) if cut[..i].chars().count() > 40 => i,
         _ => cut.len(),
@@ -94,6 +94,15 @@ pub fn id_for(title: &str, n: u32) -> String {
 /// Whether an item of the store is an expert session: the loop leaves those to this module.
 pub fn is_expert(id: &str, kind: Option<&str>) -> bool {
     kind == Some("expert") || id.starts_with("expert-")
+}
+
+/// Whether `id` has the shape `id_for` gives: safe as a folder name, so a person's `itemId` never reaches another path.
+pub fn is_session_id(id: &str) -> bool {
+    id.strip_prefix("expert-").is_some_and(|s| {
+        !s.is_empty()
+            && s.bytes()
+                .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
+    })
 }
 
 /// Whether the experts module still holds an item, which the item loop then leaves out of what it plans: an expert

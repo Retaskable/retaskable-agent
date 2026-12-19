@@ -20,6 +20,8 @@ The checkout-and-`npm start` way stays for developing the agent itself (section 
 
 ### 1.1 The desktop app replaces it on macOS and Windows (2026-10-20)
 
+**[Decided]** (2026-12-10) **Superseded: the Electron desktop app is gone** (retired 2026-11-19, Retaskable.com #4161). What a person installs is the one install of [one-install.md](../one-install.md): this agent, the Chat Agent, a `wry` window running the app's own files, and a tray icon, signed and packaged by `scripts/mac-app.sh` (macOS), `scripts/linux-app.sh` (Linux) and `scripts/windows-app.ps1` (Windows), as one-install.md sections 4a and 4b say. Everything below that names Electron, electron-builder, electron-updater or `desktop-app.md` is the plan that was dropped, kept as the record of why the install is shaped as it is. Auto-update is not built.
+
 **[Decided]** (2026-10-20) On macOS first, then Windows, what a person installs is the Electron desktop app ([desktop-app.md](https://github.com/Retaskable/Retaskable.com/blob/main/docs/specs/desktop-app.md)): one app that runs the agent, the same code, in Electron's Node, with a window showing the web app on its environment. Where Electron covers them it replaces, on those two OSes:
 
 | This spec's | Replaced by |

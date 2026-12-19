@@ -100,7 +100,7 @@ So a trial of a few days can be read per computer from the log alone: what every
 
 `reason` is one of `push_rejected`, `no_commit`, `missing_program`, `ci_red`, `checks_red`, `questions`, `person_steps`, `nothing_left`, `store_refused`, `review_escalated`, `merge_conflict`, `merge_failed`, `pr_closed`, `limit`, `gave_up`, `session_failed` or `other`, chosen from the text by `telemetry::measure::reason_code` (the first match wins; the text always rides along, so an `other` can be regrouped later).
 
-Not covered: the Chat Agent is a separate program with no project log, and the design board's and classifier's one-shot haiku calls run with no project row, so neither writes a `session_end`.
+Not covered: the Chat Agent is a separate program with no project log, and the sort and classifier's one-shot haiku calls run with no project row, so neither writes a `session_end`.
 ## 4. The watchdog
 
 `agent/src/telemetry/watchdog.ts` (pure rules) and `agent/src/telemetry/telemetry.ts` (each project's state for them). Every minute the pool hands each project's `Telemetry.minute` a snapshot (`watchInput` in `agent/src/telemetry/watchInput.ts`) of what is in memory: its items, `laneItems`, what is running for each item (a step, a session, a start, a game in its lane), whether new work may start, whether there is work ready to start, the restart, and the log's recent events. No other I/O.

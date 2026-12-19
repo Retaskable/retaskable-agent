@@ -108,4 +108,27 @@ mod tests {
         assert_eq!(e.why, "gh couldn't say the id of o/r");
         assert_eq!(e.retry_after, None);
     }
+
+    #[tokio::test]
+    #[cfg(unix)]
+    async fn an_answer_that_is_not_a_positive_id_is_not_taken_as_one() {
+        let dir = tempfile::tempdir().unwrap();
+        for said in ["0", "", "null", "-5", "12abc"] {
+            let gh = fake(dir.path(), &format!("echo '{said}'"));
+            let e = lookup_with(&gh, "o/r").await.unwrap_err();
+            assert_eq!(e.why, "gh couldn't say the id of o/r", "said {said:?}");
+            assert_eq!(e.retry_after, None);
+        }
+        let padded = fake(dir.path(), "echo '  42  '");
+        assert_eq!(lookup_with(&padded, "o/r").await, Ok(42));
+    }
+
+    #[tokio::test]
+    #[cfg(unix)]
+    async fn a_program_that_cannot_start_is_a_failed_try() {
+        let missing = Path::new("/nonexistent/gh");
+        let e = lookup_with(missing, "o/r").await.unwrap_err();
+        assert_eq!(e.why, "gh couldn't say the id of o/r");
+        assert_eq!(e.retry_after, None);
+    }
 }

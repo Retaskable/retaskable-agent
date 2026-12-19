@@ -15,7 +15,7 @@ use std::sync::Mutex;
 
 use crate::backlog::expert::{ExpertFrom, ExpertRow, QueueList};
 use crate::backlog::{BacklogError, Client};
-use crate::program_status::now_ms;
+use crate::telemetry::now_ms_u64 as now_ms;
 
 /// How often a computer holding rows tells the store it is alive (the store lets a claim go after 10 minutes
 /// without).
@@ -182,7 +182,7 @@ impl<S: QueueOps> ExpertQueue<S> {
         pictures: &[String],
         strict: bool,
     ) -> Result<Queued, BacklogError> {
-        let text: String = text.chars().take(4000).collect();
+        let text: String = crate::text::truncate(text, 4000);
         match self.ops.add(item, &text, by, pictures).await {
             Ok(id) => Ok(Queued {
                 id,

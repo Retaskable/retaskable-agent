@@ -180,7 +180,7 @@ pub fn play(
     }
     let at = iso_utc_millis(now_ms());
     let set = {
-        let (project, phone, at) = (project.to_string(), phone.clone(), at.clone());
+        let (project, phone, at) = (project.to_string(), phone.clone(), at);
         move |step: &'static str, message: Option<String>| {
             lock(&STATE).last = Some(Run {
                 project: project.clone(),

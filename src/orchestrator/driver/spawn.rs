@@ -39,6 +39,7 @@ pub struct SpawnArgs<'a> {
     pub machine: String,
     pub environment: String,
     pub tags: crate::tags::LiveTags,
+    pub expert_only: crate::expert_only::LiveExpertOnly,
     /// Runs sessions for claimed work. None in production until the implementer session is built.
     pub starter: Option<Arc<dyn SessionStarter>>,
     /// Runs spec drafts in `claim` and `runs` mode. None claims no draft.
@@ -89,6 +90,7 @@ pub fn spawn_all(args: SpawnArgs) {
             machine: args.machine,
             environment: args.environment,
             tags: args.tags,
+            expert_only: args.expert_only,
             env: args.env.clone(),
             engine_choice: args.engine_choice,
             cursor_models: args.cursor_models,

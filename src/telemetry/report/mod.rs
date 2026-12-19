@@ -30,9 +30,8 @@ const TICK_GAP_MS: i64 = 3 * 60_000;
 /// `YYYY-MM-DDTHH:MM:SS.sssZ` form, so a hand-edited short one still sorts and slices safely.
 pub fn read_all(data: &Path, since: i64, until: i64, project: Option<&str>) -> Vec<Entry> {
     let root = data.join("projects");
-    let entries = match std::fs::read_dir(&root) {
-        Ok(e) => e,
-        Err(_) => return Vec::new(),
+    let Ok(entries) = std::fs::read_dir(&root) else {
+        return Vec::new();
     };
     let mut out = Vec::new();
     for entry in entries.flatten() {

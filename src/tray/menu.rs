@@ -5,7 +5,7 @@
 #[cfg(test)]
 mod tests;
 
-use super::state::{CloudInput, LinkState, TrayInput, computer_line, link_text, status_line};
+use super::state::{CloudInput, LinkState, TrayInput, header_line};
 use crate::text::clip;
 
 /// Link to's slots: Production, Staging, Local and a Custom `cloud.url`.
@@ -19,16 +19,18 @@ pub enum Action {
     /// The device flow against that cloud's URL, opening its link page.
     Link(String),
     /// Delete that cloud's token and close its connection.
-    Forget(String),
     /// Link the shared backlog's store again.
     LinkBacklog,
     OpenUrl(String),
+    /// The install's own window (one-install.md section 4a).
+    OpenWindow,
+    /// Show (`true`) or hide the Companion strip (window-prefs.md section 5).
+    Companion(bool),
     Pause,
+    /// Pause, then resume by itself an hour on.
+    PauseHour,
     Resume,
     Settings,
-    ToggleStartAtLogin,
-    ToggleKeepAwake,
-    OpenLog,
     QuitNow,
     QuitWhenIdle,
 }
@@ -126,27 +128,42 @@ pub fn tray_menu(input: &TrayInput) -> Menu {
     let busy = input.sessions > 0;
     let all_paused = input.has_project && input.all_paused;
     let mut items = vec![
-        Item::new("status", status_line(input)).disabled(),
-        Item::new("machine", computer_line(input)).disabled(),
-        Item::new("requests", "Waiting for you")
+        Item::new("status", header_line(input)).disabled(),
+        Item::new("requests", "Waiting for you (1)")
             .disabled()
             .hidden_if(input.backlog.is_none()),
         backlog_item(input),
         sep("sep.requests"),
     ];
 
+    // Signed out (this install's own cloud isn't linked): the window opens on its sign-in.
+    let signed_out = input.has_window && own.is_some_and(|c| !is_linked(c));
+    let expired = own.is_some_and(|c| c.link == LinkState::UnlinkedOnTheWebsite);
+    items.push(
+        Item::new("sign_in", if expired { "Sign in again…" } else { "Sign in…" })
+            .enabled_if(signed_out)
+            .hidden_if(!signed_out)
+            .does(Action::OpenWindow),
+    );
+
     let mut open_app = Item::new("open_app", "Open Retaskable")
-        .enabled_if(own.is_some())
-        .hidden_if(own.is_none());
-    if let Some(c) = own {
+        .enabled_if(own.is_some() || input.has_window)
+        .hidden_if(own.is_none() && !input.has_window);
+    if input.has_window {
+        open_app = open_app.does(Action::OpenWindow);
+    } else if let Some(c) = own {
         open_app = open_app.does(open_app_action(c, input.has_project));
     }
     items.push(open_app);
 
-    let slots: Vec<Item> = (0..MAX_LINKS)
-        .flat_map(|i| link_items(input.clouds.get(i), i))
-        .collect();
-    items.push(Item::new("link", "Link to").with(slots));
+    // Show Companion / Hide Companion: the strip that stays on top of other windows (window-prefs.md section 5).
+    let shown = input.companion == Some(true);
+    let mut companion = Item::new("companion", if shown { "Hide Companion" } else { "Show Companion" })
+        .hidden_if(input.companion.is_none());
+    if input.companion.is_some() {
+        companion = companion.does(Action::Companion(!shown));
+    }
+    items.push(companion);
 
     // Both the plain entry and the many-entry list are there; one is hidden.
     let mut open = Item::new(
@@ -156,8 +173,8 @@ pub fn tray_menu(input: &TrayInput) -> Menu {
             None => "Open on retaskable.com (link first)".into(),
         },
     )
-    .enabled_if(one.is_some() && own.is_none())
-    .hidden_if(own.is_some() || linked.len() > 1);
+    .enabled_if(one.is_some() && own.is_none() && !input.has_window)
+    .hidden_if(own.is_some() || input.has_window || linked.len() > 1);
     if let Some(c) = one {
         open = open.does(Action::OpenUrl(format!("{}/", c.url)));
     }
@@ -176,46 +193,26 @@ pub fn tray_menu(input: &TrayInput) -> Menu {
             .inline()
             .with(many),
     );
-    items.push(sep("sep.link"));
 
+    // Pause is a submenu that is always there: its choices while work runs, Resume while it's paused.
     items.push(
-        Item::new(
-            "pause",
-            if all_paused {
-                "Resume this computer"
-            } else {
-                "Pause this computer"
-            },
-        )
-        .enabled_if(input.has_project)
-        .does(if all_paused { Action::Resume } else { Action::Pause }),
+        Item::new("pause", if all_paused { "Paused" } else { "Pause work" })
+            .enabled_if(input.has_project)
+            .with(vec![
+                Item::new("pause.until", "Until I resume")
+                    .hidden_if(all_paused)
+                    .does(Action::Pause),
+                Item::new("pause.hour", "For 1 hour")
+                    .hidden_if(all_paused)
+                    .does(Action::PauseHour),
+                Item::new("pause.resume", "Resume work")
+                    .hidden_if(!all_paused)
+                    .does(Action::Resume),
+            ]),
     );
+    items.push(sep("sep.actions"));
     items.push(Item::new("settings", "Settings…").does(Action::Settings));
-    let mut login = Item::new(
-        "start_at_login",
-        if input.windows {
-            "Start with Windows"
-        } else {
-            "Start at login"
-        },
-    )
-    .enabled_if(input.is_release)
-    .hidden_if(!input.is_release)
-    .does(Action::ToggleStartAtLogin);
-    login.checked = input.is_release && input.start_at_login;
-    items.push(login);
-    let mut awake = Item::new("keep_awake", "Keep this computer awake")
-        .enabled_if(input.keep_awake.is_some())
-        .hidden_if(input.keep_awake.is_none())
-        .does(Action::ToggleKeepAwake);
-    awake.checked = input.keep_awake == Some(true);
-    items.push(awake);
-    items.push(
-        Item::new("open_log", "Open the log")
-            .enabled_if(input.is_release)
-            .hidden_if(!input.is_release)
-            .does(Action::OpenLog),
-    );
+
     items.push(
         Item::new("quit_when_idle", "Quit when idle")
             .enabled_if(busy && input.exit != super::state::Exit::QuittingWhenIdle)
@@ -234,31 +231,6 @@ fn open_app_action(c: &CloudInput, has_project: bool) -> Action {
         _ if !is_linked(c) => Action::Link(c.url.clone()),
         _ => Action::OpenUrl(format!("{}/{}", c.url, if has_project { "" } else { "start" })),
     }
-}
-
-/// A cloud's two rows in Link to: its state, then what can be done. An empty slot (no Custom cloud) is hidden.
-fn link_items(c: Option<&CloudInput>, i: usize) -> Vec<Item> {
-    let (state_id, do_id) = (format!("link.{i}.state"), format!("link.{i}.do"));
-    let Some(c) = c else {
-        return vec![Item::empty(state_id), Item::empty(do_id)];
-    };
-    let state = clip(&format!("{} ({}): {}", c.name, c.host, link_text(&c.link)), TITLE_MAX);
-    let act = match (&c.link, &c.link_page) {
-        (LinkState::Waiting { code: Some(code) }, Some(page)) => {
-            Item::new(do_id, format!("Open the link page to approve {code}")).does(Action::OpenUrl(page.clone()))
-        }
-        _ if is_linked(c) => Item::new(do_id, format!("Forget {}", c.name)).does(Action::Forget(c.url.clone())),
-        _ => {
-            let again = c.link == LinkState::UnlinkedOnTheWebsite;
-            Item::new(
-                do_id,
-                format!("Link to {}{}", c.name, if again { " again" } else { "" }),
-            )
-            .enabled_if(again || c.link == LinkState::NotLinked)
-            .does(Action::Link(c.url.clone()))
-        }
-    };
-    vec![Item::new(state_id, state).disabled(), act]
 }
 
 /// The shared backlog's approval under Waiting for you; always there, hidden while nothing waits.

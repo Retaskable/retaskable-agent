@@ -21,7 +21,7 @@ async fn handle(State(fake): State<Arc<Mutex<Fake>>>, Json(req): Json<Value>) ->
                       "createdAt": 1, "by": "jo" });
     match (req["op"].as_str(), req["args"]["id"].as_str()) {
         (Some("releases_get"), Some("2026-09-30")) => {
-            let mut one = row.clone();
+            let mut one = row;
             one["body"] = json!("# Notes");
             (StatusCode::OK, Json(json!({ "value": one })))
         }

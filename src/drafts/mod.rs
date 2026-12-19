@@ -8,10 +8,12 @@ pub mod files;
 pub mod items;
 pub mod land;
 pub mod model;
+pub mod planning;
 pub mod progress;
 pub mod prompt;
 pub mod revision;
 pub mod session;
+pub mod spec_kinds;
 
 pub use model::{Breakdown, BuildPiece, DrafterResult, DrafterStatus, Fix, PeopleStep, Piece, drafter_result_schema};
 pub use prompt::{build_prompt, titles_text};

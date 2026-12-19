@@ -7,9 +7,11 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
-use crate::telemetry::event::{Event, RestartAsked, RestartBack, RestartExit, RestartWaiting};
 #[cfg(target_os = "linux")]
-use crate::{app_menu, start_at_login};
+use crate::app_menu;
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+use crate::start_at_login;
+use crate::telemetry::event::{Event, RestartAsked, RestartBack, RestartExit, RestartWaiting};
 use crate::{
     config, engines, lane_pool, lanes, phone, phone_run, process_tree, release, release_install, release_update,
     restart, setup_check, shutdown, store, telemetry, view,
@@ -281,6 +283,16 @@ pub fn spawn_release_updater(
     }));
     let _ = slot.set(updater.clone());
     tokio::spawn(release_update::watch(updater));
+}
+
+/// A Mac release build adds itself to the login items on its first run (one-install.md section 4a).
+#[cfg(target_os = "macos")]
+pub fn register_desktop_entries(build: &release::Build, exe: &Path, dir: &Path, env: &Env) {
+    let home = env.get("HOME").unwrap_or_default();
+    let (file, text) = start_at_login::mac_login_entry(build, &home, &exe.to_string_lossy());
+    if let Err(e) = start_at_login::StartAtLogin::new(file, text).at_start(dir) {
+        tracing::warn!("setting up start at login: {e:#}");
+    }
 }
 
 /// installers/03-the-bundle-agent-bundle.md sections 3.14 and 3.17: a Linux release build adds
@@ -600,7 +612,7 @@ mod tests {
     /// A wait whose held count is `n`, dropping to 0 once `end` is flipped; `begun` records the wind-down.
     fn wait_on(n: usize, limit: Duration, end: &Arc<AtomicBool>, begun: &Arc<AtomicBool>) -> RunWait {
         let (end, begun) = (end.clone(), begun.clone());
-        let begin = begun.clone();
+        let begin = begun;
         RunWait {
             limit,
             held: Box::new(move || if end.load(Ordering::SeqCst) { 0 } else { n }),
@@ -630,7 +642,7 @@ mod tests {
         process_tree::reset_for_tests();
         let (end, begun) = (Arc::new(AtomicBool::new(false)), Arc::new(AtomicBool::new(false)));
         let wait = wait_on(1, Duration::from_secs(60), &end, &begun);
-        let ender = end.clone();
+        let ender = end;
         let fake_run = std::thread::spawn(move || {
             std::thread::sleep(Duration::from_millis(300));
             ender.store(true, Ordering::SeqCst);

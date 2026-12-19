@@ -45,7 +45,7 @@ fn word(ending: Ending) -> &'static str {
     }
 }
 
-pub(super) use crate::owed_file::now_secs;
+pub(super) use crate::telemetry::now_secs;
 
 /// The finishes owed, by row id, and the file that holds them. Clones share them.
 #[derive(Clone)]

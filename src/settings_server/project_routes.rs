@@ -71,8 +71,10 @@ pub(super) async fn get_projects(
             row
         })
         .collect();
+    let eligible = settings.agent_view().map(|v| eligible_json(&v.stubs));
     Json(json!({
         "projects": projects,
+        "eligible": eligible,
         "add": add.status().json(),
         "cloneFolder": add.clone_folder("").to_string_lossy(),
         // Only this computer adds one; another computer signed in by password sees the list.
@@ -81,6 +83,38 @@ pub(super) async fn get_projects(
         "canPause": settings.agent_view().is_some() && settings.is_this_computer(peer.ip(), &headers),
     }))
     .into_response()
+}
+
+/// The owner's other projects: those ready as stubs (no checkout yet), those this computer can't reach and why, and
+/// why the list couldn't be read, when it couldn't (eligible.rs).
+fn eligible_json(stubs: &crate::eligible::Stubs) -> Value {
+    json!({
+        "ready": stubs.list().iter().map(|s| json!({ "id": s.id, "repo": s.repo, "cantClone": stubs.clone_failure(&s.id) })).collect::<Vec<_>>(),
+        "cant": stubs.cant().iter().map(|c| json!({ "repo": c.repo, "why": c.why })).collect::<Vec<_>>(),
+        "note": stubs.note(),
+    })
+}
+
+/// `POST /api/projects/check`: Check again, reading the owner's projects from retaskable.com now. Answers at once.
+pub(super) async fn post_check(
+    State(settings): State<Arc<SettingsServer>>,
+    ConnectInfo(peer): ConnectInfo<SocketAddr>,
+    headers: HeaderMap,
+) -> Response {
+    let Some(session) = settings.authenticate(&headers) else {
+        return unauthorized("Sign in first.");
+    };
+    if !csrf_ok(&headers, &session.csrf) {
+        return unauthorized("Missing or wrong CSRF token.");
+    }
+    let Some(view) = settings
+        .agent_view()
+        .filter(|_| settings.is_this_computer(peer.ip(), &headers))
+    else {
+        return json_error(StatusCode::FORBIDDEN, "Only this computer can check again.");
+    };
+    view.stubs.check_again();
+    (StatusCode::ACCEPTED, Json(json!({ "checking": true }))).into_response()
 }
 
 #[derive(Deserialize, Default)]
@@ -226,6 +260,28 @@ pub(super) async fn post_paused(
     let Ok(PausedBody { paused }) = serde_json::from_slice(&body) else {
         return bad_request("No JSON body with paused true or false.");
     };
+    if crate::add_project::promote::is_stub(view, &id) {
+        // Not cloned yet: resuming is what clones it (agent-settings.md section 4.9); there is nothing to pause.
+        if paused {
+            return json_error(StatusCode::CONFLICT, "It isn't cloned yet: there is nothing to pause.");
+        }
+        return match crate::add_project::promote::start(view, &id) {
+            Ok(started) => {
+                let view = view.clone();
+                tokio::spawn(async move {
+                    // Waited out as the command does, then the agent restarts to take the project.
+                    if crate::add_project::promote::finish(&view, &id, started, true)
+                        .await
+                        .is_ok()
+                    {
+                        crate::add_project::promote::restart(&view, &id);
+                    }
+                });
+                (StatusCode::ACCEPTED, Json(json!({ "cloning": true }))).into_response()
+            }
+            Err(why) => json_error(StatusCode::CONFLICT, &why),
+        };
+    }
     if !add.projects().iter().any(|(known, _)| *known == id) {
         return json_error(StatusCode::NOT_FOUND, "No such project on this computer.");
     }

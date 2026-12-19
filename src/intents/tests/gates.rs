@@ -277,8 +277,8 @@ fn refusing_puller(h: Refusing) -> Puller<u32> {
 
 #[tokio::test(start_paused = true)]
 async fn a_session_row_refused_while_out_of_claude_time_is_released_for_another_computer() {
-    let fake = Fake::with(vec![row("in-1", "design_draw_requested", "requested")]);
-    let mut p = refusing_puller(Refusing("design_draw_requested", true));
+    let fake = Fake::with(vec![row("in-1", "fix_requested", "requested")]);
+    let mut p = refusing_puller(Refusing("fix_requested", true));
     let out = Gates {
         out_of_time: Some(OutOfTime::default()),
         ..Default::default()
@@ -296,15 +296,15 @@ async fn a_session_row_refused_while_out_of_claude_time_is_released_for_another_
 #[tokio::test(start_paused = true)]
 async fn a_refusal_is_finished_as_before_when_the_computer_has_time_or_the_row_runs_no_session() {
     // Free: refused as ever.
-    let fake = Fake::with(vec![row("in-1", "design_draw_requested", "requested")]);
-    let mut p = refusing_puller(Refusing("design_draw_requested", true));
+    let fake = Fake::with(vec![row("in-1", "fix_requested", "requested")]);
+    let mut p = refusing_puller(Refusing("fix_requested", true));
     p.pass_gated(&store_of(&fake), &Gates::default(), || 0).await;
     settle(&mut p).await;
     assert!(fake.log().iter().any(|l| l.starts_with("finish in-1 Refused")));
     assert!(!fake.log().iter().any(|l| l.starts_with("release")));
     // Out of time, but the kind runs no session (a skip): a refusal is the row's end.
-    let fake = Fake::with(vec![row("in-2", "design_skip_requested", "requested")]);
-    let mut p = refusing_puller(Refusing("design_skip_requested", false));
+    let fake = Fake::with(vec![row("in-2", "sync_requested", "requested")]);
+    let mut p = refusing_puller(Refusing("sync_requested", false));
     let out = Gates {
         out_of_time: Some(OutOfTime::default()),
         ..Default::default()
@@ -316,9 +316,9 @@ async fn a_refusal_is_finished_as_before_when_the_computer_has_time_or_the_row_r
 
 #[tokio::test(start_paused = true)]
 async fn a_release_the_store_does_not_take_ends_the_row_refused() {
-    let fake = Fake::with(vec![row("in-1", "design_draw_requested", "requested")]);
+    let fake = Fake::with(vec![row("in-1", "fix_requested", "requested")]);
     fake.releases.lock().unwrap().push_back(Ok(false));
-    let mut p = refusing_puller(Refusing("design_draw_requested", true));
+    let mut p = refusing_puller(Refusing("fix_requested", true));
     let out = Gates {
         out_of_time: Some(OutOfTime::default()),
         ..Default::default()

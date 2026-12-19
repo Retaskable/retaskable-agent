@@ -29,14 +29,16 @@ use crate::store::MachineStore;
 use crate::tags;
 use crate::tier_models;
 
+mod computer_routes;
 mod first_run;
 mod link_routes;
 mod project_routes;
 pub(crate) mod save;
 mod secrets;
 mod status;
-mod wizard;
+pub(crate) mod wizard;
 pub(crate) use crate::page_host::not_found_response;
+pub use computer_routes::Computer;
 use save::{SettingsUpdate, save_error_response};
 pub use status::StatusSource;
 
@@ -83,6 +85,10 @@ pub struct SettingsServer {
     secrets: OnceLock<Arc<crate::secrets::Secrets>>,
     /// **Add project** (`add_project`), given once at start.
     add_project: OnceLock<Arc<crate::add_project::AddProject>>,
+    /// Each cloud's connection, by url, so the page can **Forget** one (`link_routes::post_forget`), given once by the tray's start.
+    clouds: OnceLock<Vec<(String, Arc<dyn crate::tray::agent::CloudConn>)>>,
+    /// **This computer** (`computer_routes`): Start at login, Keep awake and the log, given once by the tray's start.
+    computer: OnceLock<Arc<Computer>>,
     /// The setup wizard's probes and kept answers (`wizard`).
     wizard: wizard::Wizard,
 }
@@ -148,6 +154,8 @@ impl SettingsServer {
             links: OnceLock::new(),
             secrets: OnceLock::new(),
             add_project: OnceLock::new(),
+            clouds: OnceLock::new(),
+            computer: OnceLock::new(),
             wizard: wizard::Wizard::default(),
         }
     }
@@ -167,6 +175,16 @@ impl SettingsServer {
             dir: &self.dir,
             env: &self.env,
         }
+    }
+
+    /// Gives the page each cloud's connection, for **Forget**.
+    pub fn set_clouds(&self, clouds: Vec<(String, Arc<dyn crate::tray::agent::CloudConn>)>) {
+        let _ = self.clouds.set(clouds);
+    }
+
+    /// Gives the page its **This computer** card; without one `/api/computer` answers that it can't.
+    pub fn set_computer(&self, computer: Computer) {
+        let _ = self.computer.set(Arc::new(computer));
     }
 
     /// Gives the page its Add project flow; without one `/api/projects` answers that it can't.
@@ -243,6 +261,9 @@ impl SettingsServer {
                 .map(|_| "RETASKABLE_RELEASES"),
         });
         settings["ciSlots"] = json!(config::ci_slots(&cfg, env));
+        settings["expertOnly"] = json!(config::expert_only(&cfg, env));
+        settings["noExperts"] = json!(config::no_experts(&cfg, env));
+        settings["trust"] = json!(config::trust(&cfg, env).name());
         settings["cursorAllow"] = Self::cursor_allow_json(&cfg, env);
         Ok(settings)
     }
@@ -326,14 +347,21 @@ pub fn router(settings: Arc<SettingsServer>) -> Router {
         .route("/api/settings", get(get_settings).post(post_settings))
         .route("/api/settings/status", get(status::get_status))
         .route("/api/settings/restart", post(post_restart))
+        .route("/api/settings/page-link", post(post_page_link))
+        .route(
+            "/api/computer",
+            get(computer_routes::get_computer).post(computer_routes::post_computer),
+        )
         .route("/api/link", get(get_link))
         .route("/api/link/{target}", post(link_routes::post_link))
+        .route("/api/link/{target}/forget", post(link_routes::post_forget))
         .route("/api/backlog/link", get(get_backlog_link))
         .route("/api/profile", get(get_profile))
         .route("/api/wizard", get(wizard::get_wizard))
         .route("/api/wizard/github", post(wizard::post_github))
         .route("/api/wizard/claude", post(wizard::post_claude))
         .route("/api/wizard/claude/test", post(wizard::post_claude_test))
+        .route("/api/wizard/claude/login", post(wizard::post_claude_login))
         .route("/api/wizard/ci", post(wizard::post_ci))
         .route("/api/wizard/approve", post(wizard::post_approve))
         .route("/api/wizard/backlog", get(wizard::get_backlog))
@@ -346,6 +374,7 @@ pub fn router(settings: Arc<SettingsServer>) -> Router {
             get(project_routes::get_projects).post(project_routes::post_project),
         )
         .route("/api/projects/{id}/paused", post(project_routes::post_paused))
+        .route("/api/projects/check", post(project_routes::post_check))
         .route("/api/projects/owners", get(project_routes::get_owners))
         .route("/api/projects/repos", get(project_routes::get_repos))
         .layer(DefaultBodyLimit::max(page_host::MAX_BODY_BYTES))
@@ -464,6 +493,26 @@ async fn post_restart(State(settings): State<Arc<SettingsServer>>, headers: Head
     Json(json!({ "restarting": true })).into_response()
 }
 
+/// `POST /api/settings/page-link`: a new one-time link to this page, for the app's "More settings", which opens it in a window of its
+/// own for what the app's pages don't hold yet (settings-in-app.md). Session, CSRF and this computer only, as Link is; the link is
+/// the same kind the tray's Settings… makes, and works once from this computer.
+async fn post_page_link(
+    State(settings): State<Arc<SettingsServer>>,
+    ConnectInfo(peer): ConnectInfo<SocketAddr>,
+    headers: HeaderMap,
+) -> Response {
+    let Some(session) = settings.authenticate(&headers) else {
+        return unauthorized("Sign in first.");
+    };
+    if !csrf_ok(&headers, &session.csrf) {
+        return unauthorized("Missing or wrong CSRF token.");
+    }
+    if !settings.is_this_computer(peer.ip(), &headers) {
+        return crate::page_host::json_error(axum::http::StatusCode::FORBIDDEN, "This is done only on this computer.");
+    }
+    Json(json!({ "url": settings.settings_link() })).into_response()
+}
+
 /// Shared by this module's own tests and `api`'s (a `SettingsServer` behind the same port the
 /// tests' requests use as their Host).
 #[cfg(test)]
@@ -482,7 +531,7 @@ pub(crate) fn test_server_with_keychain(dir: &std::path::Path, keychain: Arc<dyn
         4700,
         4700,
         false,
-        Env::empty(),
+        test_support::file_credentials(dir),
         || 1_700_000_000,
         |_: i32| {},
         keychain,
@@ -507,6 +556,10 @@ use {
 };
 
 #[cfg(test)]
+mod computer_tests;
+#[cfg(test)]
+mod forget_tests;
+#[cfg(test)]
 mod link_tests;
 #[cfg(test)]
 mod network_tests;
@@ -523,6 +576,6 @@ mod routes_tests;
 #[cfg(test)]
 mod secrets_tests;
 #[cfg(test)]
-mod test_support;
+pub(crate) mod test_support;
 #[cfg(test)]
 mod tests;

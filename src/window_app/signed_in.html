@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark"><title>Signed in · Retaskable</title>
+<style>
+:root{color-scheme:light dark;--font:"DIN Round Pro","Nunito","Varela Round","SF Pro Rounded",ui-rounded,system-ui,-apple-system,"Segoe UI",sans-serif;
+--brand:#5c5dc7;--green:#29a393;--bg:color-mix(in srgb,var(--brand) 2.5%,#fff);--surface:#fff;--border:color-mix(in srgb,var(--brand) 14%,#e4e4ea);
+--border-strong:color-mix(in srgb,var(--brand) 26%,#d2d2da);--text:#2b2833;--muted:#6f6b78;--brand-ink:color-mix(in srgb,var(--brand) 82%,#000)}
+@media (prefers-color-scheme:dark){:root{--brand:#7a7bd2;--green:#31c4b0;--bg:color-mix(in srgb,var(--brand) 6%,#0f1115);--surface:color-mix(in srgb,var(--brand) 9%,#171a20);
+--border:color-mix(in srgb,var(--brand) 18%,#2d323b);--border-strong:color-mix(in srgb,var(--brand) 26%,#3d434d);--text:#f3f2f7;--muted:#a2a0b0;--brand-ink:color-mix(in srgb,var(--brand) 56%,#fff)}}
+*{box-sizing:border-box}
+body{margin:0;min-height:100vh;display:grid;place-items:center;padding:24px;background:var(--bg);color:var(--text);font:600 16px/1.45 var(--font);-webkit-font-smoothing:antialiased}
+main{width:100%;max-width:26rem}
+.brand{display:flex;align-items:center;gap:10px;margin:0 0 22px 4px;font-weight:900;font-size:20px;color:var(--brand-ink)}
+.card{text-align:center;padding:34px 24px 30px;background:var(--surface);border:2px solid var(--border);border-bottom:5px solid var(--border-strong);border-radius:22px}
+.tile{display:grid;place-items:center;width:64px;height:64px;margin:0 auto 18px;border-radius:20px;color:var(--green);
+background:color-mix(in srgb,var(--green) 16%,var(--surface));border:2px solid color-mix(in srgb,var(--green) 40%,var(--surface));border-bottom-width:5px}
+.tile svg{width:34px;height:34px;fill:none;stroke:currentColor;stroke-width:2.6;stroke-linecap:round;stroke-linejoin:round}
+.tile path{stroke-dasharray:24;stroke-dashoffset:0}
+@media (prefers-reduced-motion:no-preference){.tile path{animation:draw .5s .15s cubic-bezier(.2,.8,.2,1) both}@keyframes draw{from{stroke-dashoffset:24}to{stroke-dashoffset:0}}}
+h1{margin:0 0 8px;font-size:26px;line-height:1.15;font-weight:800;letter-spacing:-.01em}
+p{margin:0;color:var(--muted)}
+.hint{margin:14px 4px 0;font-size:14px;color:var(--muted);text-align:center}
+</style></head>
+<body><main>
+<header class="brand"><svg width="30" height="30" viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="6.2" fill="none" stroke="currentColor" stroke-width="1.7"/><path d="M5.2 8.2 7.3 10.3 11 5.8" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg><span>Retaskable</span></header>
+<section class="card"><span class="tile"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12.5 10 17.5 19 7"/></svg></span>
+<h1>You're signed in</h1><p>Go back to the Retaskable window. You can close this tab.</p></section>
+<p class="hint">This computer is now signed in to Retaskable.</p>
+</main></body></html>

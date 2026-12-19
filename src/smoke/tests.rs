@@ -370,7 +370,7 @@ fn run_with_waits_for_a_later_deploy_and_a_descendant_of_the_commit_counts() {
     run_git(git(&repo).args(["add", "more.txt"]));
     run_git(git(&repo).args(["commit", "--quiet", "-m", "next"]));
     let child = head_sha(&repo);
-    let flip = served.clone();
+    let flip = served;
     let flipper = std::thread::spawn(move || {
         std::thread::sleep(Duration::from_millis(60));
         *flip.lock().unwrap() = format!(r#"{{"sha": "{child}"}}"#);

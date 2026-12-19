@@ -78,7 +78,7 @@ pub struct Plan<'a> {
 
 impl Plan<'_> {
     pub fn name(&self, step: Step) -> String {
-        let short: String = self.sha.chars().take(8).collect();
+        let short: String = crate::text::truncate(self.sha, 8);
         format!(
             "{}{short}-{}-{}",
             name_prefix(self.computer, self.repo),
@@ -232,7 +232,7 @@ pub fn image_from(log: &str) -> Result<String, String> {
         return Ok(DEFAULT_IMAGE.into());
     }
     if !valid.is_match(line) || line.chars().count() > 200 {
-        let shown: String = line.chars().take(80).collect();
+        let shown: String = crate::text::truncate(line, 80);
         return Err(format!(".agent-ci/image is not an image name: {shown}"));
     }
     Ok(line.to_string())

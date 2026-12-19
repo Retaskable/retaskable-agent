@@ -67,7 +67,7 @@ fn ops_of(asked: &Asked) -> Vec<String> {
 
 #[tokio::test]
 async fn a_restart_in_an_outage_sends_the_report_first_and_takes_no_draft_until_the_store_is_back() {
-    let (mut rig, asked, listed) = restarted_with(owed(crate::owed_file::now_secs())).await;
+    let (mut rig, asked, listed) = restarted_with(owed(crate::telemetry::now_secs())).await;
     listed
         .down_for
         .lock()
@@ -111,7 +111,7 @@ async fn a_restart_in_an_outage_sends_the_report_first_and_takes_no_draft_until_
 
 #[tokio::test]
 async fn a_report_the_store_refuses_with_a_code_is_dropped_and_not_sent_again() {
-    let (mut rig, asked, listed) = restarted_with(owed(crate::owed_file::now_secs())).await;
+    let (mut rig, asked, listed) = restarted_with(owed(crate::telemetry::now_secs())).await;
     listed
         .refused
         .lock()
@@ -127,7 +127,7 @@ async fn a_report_the_store_refuses_with_a_code_is_dropped_and_not_sent_again() 
 
 #[tokio::test]
 async fn a_report_kept_more_than_a_day_is_tried_once_more_then_given_up() {
-    let old = crate::owed_file::now_secs() - crate::owed_file::KEPT_SECS - 1;
+    let old = crate::telemetry::now_secs() - crate::owed_file::KEPT_SECS - 1;
     let (mut rig, asked, listed) = restarted_with(owed(old)).await;
     listed
         .down_for

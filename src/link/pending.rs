@@ -244,3 +244,40 @@ impl Links {
         true
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::web_address;
+
+    #[test]
+    fn web_address_keeps_http_and_https_addresses_as_the_url_parser_writes_them() {
+        assert_eq!(
+            web_address("https://retaskable.com/link?code=AB-12").as_deref(),
+            Some("https://retaskable.com/link?code=AB-12")
+        );
+        assert_eq!(
+            web_address("http://localhost:8787/link").as_deref(),
+            Some("http://localhost:8787/link")
+        );
+        // A bare host gains the root path, so what is shown is the normalised form.
+        assert_eq!(
+            web_address("https://retaskable.com").as_deref(),
+            Some("https://retaskable.com/")
+        );
+    }
+
+    #[test]
+    fn web_address_refuses_other_schemes_and_text_that_is_no_url() {
+        for bad in [
+            "javascript:alert(1)",
+            "data:text/html,<b>x</b>",
+            "file:///etc/passwd",
+            "ftp://retaskable.com/link",
+            "retaskable.com/link",
+            "/link?code=1",
+            "",
+        ] {
+            assert_eq!(web_address(bad), None, "{bad:?} must not become a link");
+        }
+    }
+}

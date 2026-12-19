@@ -43,7 +43,7 @@ fn what_asked(questions: &[Question]) -> String {
         .collect::<Vec<_>>()
         .join("\n");
     // The store takes at most 4000 characters (`str(result, "what", 4000)`).
-    let what: String = what.chars().take(4000).collect();
+    let what: String = crate::text::truncate_utf16(&what, 4000);
     if what.trim().is_empty() {
         "It has questions".to_string()
     } else {
@@ -112,14 +112,15 @@ pub fn questions_json(questions: &[Question]) -> Value {
             let options: Vec<Value> = q
                 .options
                 .iter()
-                .map(|o| json!({ "label": crate::text::truncate(o, LABEL_MAX) }))
+                .map(|o| json!({ "label": crate::text::truncate_utf16(o, LABEL_MAX) }))
                 .collect();
-            let mut o = json!({ "question": crate::text::truncate(&q.question, QUESTION_MAX), "options": options });
+            let mut o =
+                json!({ "question": crate::text::truncate_utf16(&q.question, QUESTION_MAX), "options": options });
             if q.obvious {
                 o["obvious"] = json!(true);
             }
             if !q.why.trim().is_empty() {
-                o["why"] = json!(crate::text::truncate(q.why.trim(), WHY_MAX));
+                o["why"] = json!(crate::text::truncate_utf16(q.why.trim(), WHY_MAX));
             }
             o
         })

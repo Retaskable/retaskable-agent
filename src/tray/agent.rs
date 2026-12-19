@@ -16,7 +16,6 @@ use anyhow::{Context, Result, bail};
 use super::menu::{Action, Menu, tray_menu};
 use super::state::{BacklogWait, CloudInput, Exit, IconState, LinkState, TrayInput, icon_state, tooltip};
 use crate::connector::{CloudHandle, CloudLink};
-use crate::keep_awake::KeepAwake;
 use crate::link::pending::{BacklogWaiting, Links};
 use crate::restart::RestartState;
 use crate::settings_server::SettingsServer;
@@ -27,6 +26,8 @@ use crate::view::AgentView;
 pub const REFRESH: Duration = Duration::from_secs(2);
 /// The reason a pause from the tray records.
 const PAUSE_REASON: &str = "paused from the tray";
+/// How long "For 1 hour" pauses for.
+const PAUSE_HOUR: Duration = Duration::from_secs(3600);
 
 /// What the view draws: the whole menu, the icon's state and the tooltip.
 #[derive(Debug, Clone, PartialEq)]
@@ -150,6 +151,179 @@ impl Login for StartAtLogin {
     }
 }
 
+/// Opens the install's window (one-install.md section 4a). Opening while it is already open brings it to the front and focuses it.
+pub trait AppWindow: Send + Sync {
+    /// `agent_link` is a one-time link to the agent's own page: the window uses it to sign in to the agent for the app's
+    /// This computer settings (window_bridge.rs), never to show that page.
+    fn open(&self, agent_link: &str) -> Result<()>;
+    /// The agent's settings page, at `url` (a one-time link), in a window of its own.
+    fn settings(&self, url: &str) -> Result<()>;
+    /// Whether the Companion strip is shown now (window-prefs.md section 5).
+    fn companion_shown(&self) -> bool {
+        false
+    }
+    /// Shows or hides the Companion; with no window open, `show` opens one (signed in with `agent_link`) with it shown.
+    fn companion(&self, _show: bool, _agent_link: &str) -> Result<()> {
+        Ok(())
+    }
+    /// The agent is quitting: end the window and the Companion with it.
+    fn close(&self) {}
+    /// Whether the window asked the agent to quit (closing it with "keep running" off); taken once.
+    fn quit_requested(&self) -> bool {
+        false
+    }
+}
+
+/// `retaskable-window` as a second process: started on a click, never twice at once, and never ended by the agent.
+pub struct WindowProcess {
+    program: PathBuf,
+    /// The website this install belongs to: the window's sign-in goes there (`RETASKABLE_CLOUD_ORIGIN`).
+    cloud_origin: String,
+    /// Where the agent leaves the code waiting to link this computer (`RETASKABLE_LINK_FILE`), and this computer's name.
+    link_file: PathBuf,
+    machine: String,
+    /// Where a window already open is asked to come to the front: a file it watches, one per window, in the folder beside `link_file`.
+    focus_dir: PathBuf,
+    app: Mutex<Option<std::process::Child>>,
+}
+
+impl WindowProcess {
+    pub fn new(program: PathBuf, cloud_origin: String, link_file: PathBuf, machine: String) -> Self {
+        Self {
+            program,
+            cloud_origin,
+            focus_dir: link_file.parent().map(Path::to_path_buf).unwrap_or_default(),
+            link_file,
+            machine,
+            app: Mutex::new(None),
+        }
+    }
+
+    /// Starts the window unless the one in `slot` is still open, which is asked to come to the front (by the file named `focus`).
+    fn start(
+        &self,
+        slot: &Mutex<Option<std::process::Child>>,
+        focus: &str,
+        asked: &str,
+        configure: impl FnOnce(&mut std::process::Command),
+    ) -> Result<()> {
+        let mut child = slot.lock().unwrap_or_else(|e| e.into_inner());
+        let focus_file = self.focus_dir.join(focus);
+        if child.as_mut().is_some_and(|c| matches!(c.try_wait(), Ok(None))) {
+            std::fs::write(&focus_file, asked)
+                .with_context(|| format!("asking the open window to come forward ({})", focus_file.display()))?;
+            return Ok(());
+        }
+        // A request left from before this window must not bring a new one forward a second time.
+        let _ = std::fs::remove_file(&focus_file);
+        let mut cmd = crate::spawn::command(&self.program);
+        cmd.env("RETASKABLE_FOCUS_FILE", &focus_file);
+        cmd.stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null());
+        configure(&mut cmd);
+        *child = Some(
+            cmd.spawn()
+                .with_context(|| format!("opening {}", self.program.display()))?,
+        );
+        Ok(())
+    }
+}
+
+impl WindowProcess {
+    fn running(&self) -> bool {
+        self.app
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .as_mut()
+            .is_some_and(|c| matches!(c.try_wait(), Ok(None)))
+    }
+
+    /// Tells the open window something, as a line in `window-command` (it reads the file four times a second).
+    fn command(&self, line: &str) -> Result<()> {
+        use std::io::Write;
+        let file = self.focus_dir.join(crate::window_bridge::COMMAND_FILE);
+        let mut out = std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(&file)
+            .with_context(|| format!("asking the window ({})", file.display()))?;
+        writeln!(out, "{line}")?;
+        Ok(())
+    }
+}
+
+impl AppWindow for WindowProcess {
+    fn companion_shown(&self) -> bool {
+        self.running() && crate::window_prefs::load_quiet(&self.focus_dir).companion.on
+    }
+
+    fn companion(&self, show: bool, agent_link: &str) -> Result<()> {
+        if self.running() {
+            return self.command(if show { "companion-show" } else { "companion-hide" });
+        }
+        if !show {
+            return Ok(());
+        }
+        crate::window_bridge::leave_link(&self.focus_dir.join(crate::window_bridge::LINK_FILE), agent_link)
+            .with_context(|| "leaving the window its way in to this computer's settings")?;
+        self.start(&self.app, "focus-window", "", |c| {
+            c.env("RETASKABLE_CLOUD_ORIGIN", &self.cloud_origin)
+                .env("RETASKABLE_LINK_FILE", &self.link_file)
+                .env("RETASKABLE_MACHINE", &self.machine)
+                .env(
+                    "RETASKABLE_AGENT_LINK_FILE",
+                    self.focus_dir.join(crate::window_bridge::LINK_FILE),
+                )
+                .env("RETASKABLE_COMPANION", "show");
+        })
+    }
+
+    fn close(&self) {
+        if self.running() {
+            let _ = self.command("quit");
+        }
+    }
+
+    fn quit_requested(&self) -> bool {
+        let file = self.focus_dir.join(crate::window_bridge::QUIT_FILE);
+        file.exists() && std::fs::remove_file(&file).is_ok()
+    }
+
+    fn open(&self, agent_link: &str) -> Result<()> {
+        // Left in a file only this user reads, not in the environment or the arguments, which other programs can list; a window
+        // that is already open reads it again when its sign-in to the agent runs out (window_bridge.rs).
+        crate::window_bridge::leave_link(&self.focus_dir.join(crate::window_bridge::LINK_FILE), agent_link)
+            .with_context(|| "leaving the window its way in to this computer's settings")?;
+        self.start(&self.app, "focus-window", "", |c| {
+            c.env("RETASKABLE_CLOUD_ORIGIN", &self.cloud_origin)
+                .env("RETASKABLE_LINK_FILE", &self.link_file)
+                .env(
+                    "RETASKABLE_AGENT_LINK_FILE",
+                    self.focus_dir.join(crate::window_bridge::LINK_FILE),
+                )
+                .env("RETASKABLE_MACHINE", &self.machine);
+        })
+    }
+
+    /// This computer's settings are a page of the app (settings-in-app.md): the app's window, opened on it (or turned to it when
+    /// already open). The one-time link is left in a file for the window's bridge, never in the environment or the arguments.
+    fn settings(&self, url: &str) -> Result<()> {
+        crate::window_bridge::leave_link(&self.focus_dir.join(crate::window_bridge::LINK_FILE), url)
+            .with_context(|| "leaving the window its way in to this computer's settings")?;
+        self.start(&self.app, "focus-window", crate::window_app::SETTINGS_PATH, |c| {
+            c.env("RETASKABLE_CLOUD_ORIGIN", &self.cloud_origin)
+                .env("RETASKABLE_LINK_FILE", &self.link_file)
+                .env("RETASKABLE_MACHINE", &self.machine)
+                .env(
+                    "RETASKABLE_AGENT_LINK_FILE",
+                    self.focus_dir.join(crate::window_bridge::LINK_FILE),
+                )
+                .env("RETASKABLE_OPEN_PATH", crate::window_app::SETTINGS_PATH);
+        })
+    }
+}
+
 /// The computer's own settings page link, a new one-time token each call.
 pub trait SettingsLink: Send + Sync {
     fn settings_link(&self) -> String;
@@ -180,12 +354,10 @@ pub struct TrayDeps {
     pub opener: Arc<dyn Opener>,
     pub quit: Arc<dyn Quit>,
     pub settings: Arc<dyn SettingsLink>,
-    /// Release builds only: Start at login, Open the log and Open Retaskable.
-    pub login: Option<Arc<dyn Login>>,
-    /// Keep this computer awake, where the OS has a way to hold it.
-    pub keep_awake: Option<Arc<KeepAwake>>,
-    pub log_file: Option<PathBuf>,
-    pub windows: bool,
+    /// A release build: Open Retaskable. (Start at login, Keep awake and the log are on the settings page.)
+    pub is_release: bool,
+    /// The install's own window, when `retaskable-window` is beside the executable.
+    pub window: Option<Arc<dyn AppWindow>>,
     /// Link the shared backlog's store again.
     pub link_backlog: Arc<dyn Fn() + Send + Sync>,
 }
@@ -198,6 +370,7 @@ pub struct TrayAgent {
     quitting: AtomicBool,
     exited: AtomicBool,
     backlog_notified: AtomicBool,
+    prompted: AtomicBool,
     /// Serialises reads and draws, so the last read is the last drawn.
     drawing: Mutex<()>,
 }
@@ -205,6 +378,10 @@ pub struct TrayAgent {
 fn host_of(url: &str) -> String {
     let rest = url.split_once("://").map_or(url, |(_, r)| r);
     rest.split('/').next().unwrap_or(rest).to_string()
+}
+
+fn is_linked_state(l: &LinkState) -> bool {
+    matches!(l, LinkState::Connected | LinkState::Offline)
 }
 
 impl TrayAgent {
@@ -216,6 +393,7 @@ impl TrayAgent {
             quitting: AtomicBool::new(false),
             exited: AtomicBool::new(false),
             backlog_notified: AtomicBool::new(false),
+            prompted: AtomicBool::new(false),
             drawing: Mutex::default(),
         })
     }
@@ -266,15 +444,10 @@ impl TrayAgent {
                 unlinked: b.label.starts_with("Unlinked on"),
                 link_page: Some(b.page_url),
             }),
-            is_release: self.deps.login.is_some(),
-            start_at_login: self.deps.login.as_ref().is_some_and(|l| l.is_on()),
-            keep_awake: self.deps.keep_awake.as_ref().map(|k| {
-                k.tick();
-                k.is_on()
-            }),
-            windows: self.deps.windows,
+            is_release: self.deps.is_release,
+            has_window: self.deps.window.is_some(),
+            companion: self.deps.window.as_ref().map(|w| w.companion_shown()),
             machine: self.deps.view.machine.clone(),
-            tags: self.deps.view.tags.get(),
             signing_in: self
                 .deps
                 .view
@@ -282,6 +455,69 @@ impl TrayAgent {
                 .as_ref()
                 .and_then(|s| s.signing_in())
                 .map(str::to_string),
+            spend: {
+                let ids = projects.iter().map(|p| p.id.as_str());
+                let (mut today, mut daily) = (0.0_f64, 0.0_f64);
+                for id in ids {
+                    let (spent, cap) = self.deps.view.settings.spend_today(id);
+                    today += spent;
+                    daily = daily.max(cap);
+                }
+                let cents = |d: f64| (d.max(0.0) * 100.0).round() as u64;
+                Some(super::state::Spend {
+                    today_cents: cents(today),
+                    daily_cents: cents(daily),
+                })
+            },
+            resumes_in: self.timed_pause_left(),
+            attention: {
+                let live = self.deps.view.live.snapshot();
+                let cutoff = crate::text::iso8601_ago(super::state::ATTENTION_AFTER);
+                super::state::attention(
+                    live.projects
+                        .values()
+                        .filter_map(|p| p.store_error.as_ref())
+                        .map(|f| (f.since.as_str(), f.message.as_str())),
+                    &cutoff,
+                )
+            },
+        }
+    }
+
+    /// When the pause from the tray was a timed one: how long it has left (zero once due).
+    fn timed_pause_left(&self) -> Option<Duration> {
+        let until = self
+            .deps
+            .view
+            .projects
+            .iter()
+            .filter_map(|p| self.deps.view.paused.reason(&p.id))
+            .filter_map(|r| {
+                r.strip_prefix(PAUSE_REASON)?
+                    .strip_prefix(" until ")
+                    .map(str::to_string)
+            })
+            .filter_map(|t| time::OffsetDateTime::parse(&t, &time::format_description::well_known::Rfc3339).ok())
+            .max()?;
+        let left = until - time::OffsetDateTime::now_utc();
+        Some(Duration::try_from(left).unwrap_or(Duration::ZERO))
+    }
+
+    /// A timed pause that has run out resumes the projects it paused.
+    fn resume_if_due(&self) {
+        if self.timed_pause_left() != Some(Duration::ZERO) {
+            return;
+        }
+        for p in &self.deps.view.projects {
+            if self
+                .deps
+                .view
+                .paused
+                .reason(&p.id)
+                .is_some_and(|r| r.starts_with(&format!("{PAUSE_REASON} until ")))
+            {
+                self.deps.view.paused.set(&p.id, None);
+            }
         }
     }
 
@@ -313,7 +549,24 @@ impl TrayAgent {
     /// Quit when idle finds nothing running.
     pub fn refresh(&self) {
         let _guard = self.drawing.lock().unwrap();
+        self.resume_if_due();
         let (input, frame) = self.read();
+        // Launched signed out: the window opens once on its sign-in.
+        let signed_out =
+            input.has_window && input.is_release && input.clouds.first().is_some_and(|c| !is_linked_state(&c.link));
+        if signed_out
+            && !self.prompted.swap(true, Ordering::SeqCst)
+            && let Some(w) = &self.deps.window
+            && let Err(e) = w.open(&self.deps.settings.settings_link())
+        {
+            tracing::warn!("tray: couldn't open the sign-in window: {e:#}");
+        }
+        // Closing the window with "keep running" off asks the agent to quit too.
+        if self.deps.window.as_ref().is_some_and(|w| w.quit_requested()) {
+            self.view.close();
+            self.deps.quit.now();
+            return;
+        }
         if let Err(e) = self.view.draw(&frame) {
             tracing::warn!("tray: couldn't update the menu: {e:#}");
         }
@@ -390,41 +643,37 @@ impl TrayAgent {
             Action::Link(url) => {
                 self.deps.links.start(url);
             }
-            Action::Forget(url) => {
-                let slot = self
-                    .deps
-                    .clouds
-                    .iter()
-                    .find(|c| &c.url == url)
-                    .context("no such cloud")?;
-                slot.conn.forget()?;
-            }
             Action::LinkBacklog => (self.deps.link_backlog)(),
             Action::OpenUrl(url) => self.open(url)?,
-            Action::Pause | Action::Resume => {
-                let reason = (*action == Action::Pause).then(|| PAUSE_REASON.to_string());
+            Action::OpenWindow => {
+                if let Some(w) = &self.deps.window {
+                    w.open(&self.deps.settings.settings_link())?;
+                }
+            }
+            Action::Companion(show) => {
+                if let Some(w) = &self.deps.window {
+                    w.companion(*show, &self.deps.settings.settings_link())?;
+                }
+            }
+            Action::Pause | Action::PauseHour | Action::Resume => {
+                let reason = match action {
+                    Action::Pause => Some(PAUSE_REASON.to_string()),
+                    Action::PauseHour => Some(format!("{PAUSE_REASON} until {}", crate::text::iso8601_in(PAUSE_HOUR))),
+                    _ => None,
+                };
                 for p in &self.deps.view.projects {
                     self.deps.view.paused.set(&p.id, reason.clone());
                 }
             }
-            Action::Settings => self.open(&self.deps.settings.settings_link())?,
-            Action::ToggleStartAtLogin => {
-                if let Some(login) = &self.deps.login {
-                    login.set(!login.is_on())?;
-                }
-            }
-            Action::ToggleKeepAwake => {
-                if let Some(k) = &self.deps.keep_awake {
-                    k.set(!k.is_on())?;
-                }
-            }
-            Action::OpenLog => {
-                if let Some(file) = &self.deps.log_file {
-                    self.deps.opener.open_file(file)?;
-                }
-            }
+            Action::Settings => match &self.deps.window {
+                Some(w) => w.settings(&self.deps.settings.settings_link())?,
+                None => self.open(&self.deps.settings.settings_link())?,
+            },
             Action::QuitWhenIdle => self.quitting.store(true, Ordering::SeqCst),
             Action::QuitNow => {
+                if let Some(w) = &self.deps.window {
+                    w.close();
+                }
                 self.view.close();
                 self.deps.quit.now();
             }

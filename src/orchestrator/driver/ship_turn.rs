@@ -75,13 +75,10 @@ impl ProjectLoop {
                 "The shared backlog isn't reachable from here yet. Try again in a minute.".into(),
             ));
         };
-        let token = match shared.links.store_token().await {
-            Ok(Some(token)) => token,
-            _ => {
-                return Err(Stop::Refused(
-                    "This computer isn't signed in to the shared backlog.".into(),
-                ));
-            }
+        let Ok(Some(token)) = shared.links.store_token().await else {
+            return Err(Stop::Refused(
+                "This computer isn't signed in to the shared backlog.".into(),
+            ));
         };
         let (base, item) = (self.project.base_branch.clone(), ship_item(&self.project.base_branch));
         let store_down =

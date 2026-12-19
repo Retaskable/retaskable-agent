@@ -3,7 +3,7 @@
 use serde::Deserialize;
 use serde_json::{Value, json};
 
-use super::sort_idea::IdeaSort;
+use super::sort_idea::{IdeaSort, Understood};
 use crate::backlog::{BacklogError, Client};
 
 /// Waiting for an answer, written up (`accepted`), set aside for now (`later`: it may come back), or
@@ -89,6 +89,9 @@ pub struct StoreIdea {
     pub bug: bool,
     #[serde(default)]
     pub pictures: Vec<String>,
+    /// Still as the person typed it, not yet understood (`idea_add` marks it; `idea_split` clears it).
+    #[serde(default)]
+    pub raw: bool,
     /// How it was sorted (`StoreIdea.sort`, add-and-design-review.md section 4.1), trimmed to what a pass reads.
     #[serde(default)]
     pub sort: Option<StoreSort>,
@@ -136,8 +139,22 @@ impl Ideas<'_> {
             .await
     }
 
-    /// `idea_sort` (agents only, idea-sort.md): this agent's sort of a person's idea. The store keeps it with the idea, moves a `bug` to
-    /// Bugs (rewriting its queued plan as a fix) and refuses (`conflict`) an idea a person already sorted, planned or answered.
+    /// `idea_split` (agents only, idea-sort.md): what this agent understood a raw idea to be, one or many ideas. The store rewrites
+    /// the raw row in place with the first, adds the rest beside it and queues their plans.
+    pub async fn split(&self, id: &str, understood: &Understood) -> Result<Value, BacklogError> {
+        self.client
+            .op(
+                self.repo_id,
+                self.token,
+                "idea_split",
+                understood.args(id),
+                "the idea's split",
+            )
+            .await
+    }
+
+    /// `idea_sort` (agents only, idea-sort.md), now only for a read that could not settle: `unsure` ("Needs a quick look") or
+    /// `later` ("Sorting later"). The store keeps it with the idea and refuses (`conflict`) an idea a person already sorted.
     pub async fn sort(&self, id: &str, sort: &IdeaSort) -> Result<Value, BacklogError> {
         self.client
             .op(self.repo_id, self.token, "idea_sort", sort.args(id), "the idea's sort")
@@ -312,5 +329,47 @@ mod tests {
         );
         let err = ideas.sort("gone", &super::super::sort_idea::later()).await.unwrap_err();
         assert_eq!(err.code(), Some("conflict"));
+    }
+
+    #[tokio::test]
+    async fn split_sends_exactly_the_ideas_and_the_reason_and_nothing_else() {
+        let base = fake_store(axum::routing::post(|axum::Json(req): axum::Json<Value>| async move {
+            assert_eq!(req["op"], "idea_split");
+            assert_eq!(
+                req["args"],
+                json!({ "id": "i1", "reason": "two asks", "ideas": [
+                    { "title": "A", "experience": "a", "kind": "idea" },
+                    { "title": "B", "experience": "b", "kind": "bug" } ] })
+            );
+            axum::Json(json!({ "value": { "id": "i1" } }))
+        }))
+        .await;
+        let client = Client::new(base);
+        let ideas = Ideas {
+            client: &client,
+            repo_id: 1,
+            token: Some("tok"),
+        };
+        let u = |t: &str, e: &str, bug| super::super::sort_idea::Understanding {
+            title: t.into(),
+            experience: e.into(),
+            bug,
+        };
+        let understood = Understood {
+            ideas: vec![u("A", "a", false), u("B", "b", true)],
+            reason: Some("two asks".into()),
+        };
+        ideas.split("i1", &understood).await.unwrap();
+    }
+
+    #[test]
+    fn a_raw_row_reads_its_mark_and_defaults_to_not_raw() {
+        let row = |extra: Value| {
+            let mut r = json!({ "id": "7", "title": "T", "state": "waiting", "at": 5 });
+            r.as_object_mut().unwrap().extend(extra.as_object().unwrap().clone());
+            serde_json::from_value::<StoreIdea>(r).unwrap()
+        };
+        assert!(row(json!({ "raw": true })).raw);
+        assert!(!row(json!({})).raw);
     }
 }

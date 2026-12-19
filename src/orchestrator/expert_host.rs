@@ -20,7 +20,6 @@ use crate::engines::{
 use crate::env::Env;
 use crate::expert::claude_sessions::Continued;
 use crate::expert::helpers::{self, Ended};
-use crate::expert::history::{self, Turn};
 use crate::expert::work;
 use crate::expert::{self, claude_sessions};
 use crate::git_bin::command;
@@ -34,6 +33,8 @@ use crate::{lanes, paths};
 const MAX_TURNS: u32 = 300;
 /// The lighter tier a helper runs on (`scoutTier` on Claude).
 const HELPER_MODEL: &str = "haiku";
+/// What work a session left uncommitted is committed as.
+const IN_PROGRESS: &str = "Expert session: work in progress";
 
 pub struct ClaudeExperts {
     data_dir: PathBuf,
@@ -55,7 +56,7 @@ fn worktrees(project: &ProjectConfig) -> PathBuf {
     PathBuf::from(&project.worktrees_dir)
 }
 
-/// Sets up the lane for the session: on the base for a new one, on the pushed branch after a park.
+/// Sets up the lane for the session: on the base for a new one, on its own branch after a park or a restart.
 async fn prepare(job: &ExpertJob) -> Result<PathBuf> {
     let project = &job.project;
     let (repo, trees, lane, branch, base) = (
@@ -69,7 +70,7 @@ async fn prepare(job: &ExpertJob) -> Result<PathBuf> {
     tokio::task::spawn_blocking(move || {
         if from_branch {
             let dir = lanes::lane_path(&trees, lane);
-            lanes::prepare_at(&repo, &trees, &dir, &branch, &format!("origin/{branch}"))
+            lanes::resume_on_branch(&repo, &trees, &dir, &branch, &base, IN_PROGRESS)
         } else {
             lanes::prepare(&repo, &trees, lane, &branch, &base)
         }
@@ -114,6 +115,7 @@ async fn run_turn(host: &ClaudeExperts, mut job: ExpertJob) -> Result<TurnEnd> {
         path: paths::run_dir(&host.data_dir, &project_id, &job.item).join(format!("{id}.jsonl")),
         lane: Some(job.lane),
         append: true,
+        said: job.said.clone(),
     };
     let engine = engine_of(Some(EngineId::Claude))?;
     let quiet = watch_for(project, EngineId::Claude);
@@ -206,6 +208,7 @@ async fn run_helper(host: &ClaudeExperts, job: HelperJob) -> Result<Ended> {
         path: paths::run_dir(&host.data_dir, &project_id, &job.item).join(format!("{id}.jsonl")),
         lane: Some(job.lane),
         append: false,
+        said: None,
     };
     let engine = engine_of(Some(EngineId::Claude))?;
     let quiet = watch_for(&project, EngineId::Claude);
@@ -279,11 +282,7 @@ impl ExpertHost for ClaudeExperts {
             let pushed = tokio::task::spawn_blocking(move || {
                 // Whatever the session left uncommitted is saved first, so the push carries all of it.
                 let _ = git(&command, &dir, &["add", "-A"]);
-                let _ = git(
-                    &command,
-                    &dir,
-                    &["commit", "--quiet", "-m", "Expert session: work in progress"],
-                );
+                let _ = git(&command, &dir, &["commit", "--quiet", "-m", IN_PROGRESS]);
                 git(
                     &command,
                     &dir,
@@ -342,17 +341,14 @@ impl ExpertHost for ClaudeExperts {
             let shipped = tokio::task::spawn_blocking(move || -> Result<Opened> {
                 let (repo, trees) = (PathBuf::from(&job.project.repo_path), worktrees(&job.project));
                 let dir = lanes::lane_path(&trees, job.lane);
-                // A parked session's lane is set up again from the branch the park pushed.
+                // A parked session's lane is set up again from its branch.
                 if job.prepare {
-                    lanes::prepare_at(&repo, &trees, &dir, &job.branch, &format!("origin/{}", job.branch))?;
+                    let base = &job.project.base_branch;
+                    lanes::resume_on_branch(&repo, &trees, &dir, &job.branch, base, IN_PROGRESS)?;
                 }
                 // Whatever the session left uncommitted goes in the change.
                 let _ = git(&command, &dir, &["add", "-A"]);
-                let _ = git(
-                    &command,
-                    &dir,
-                    &["commit", "--quiet", "-m", "Expert session: work in progress"],
-                );
+                let _ = git(&command, &dir, &["commit", "--quiet", "-m", IN_PROGRESS]);
                 // The lane carries the item's own branch from here on, as an implementer's does.
                 git(&command, &dir, &["checkout", "-B", &job.target])?;
                 let base = &job.project.base_branch;
@@ -399,30 +395,6 @@ impl ExpertHost for ClaudeExperts {
                 Ok(end) => end,
                 Err(e) => Ended::Failed(format!("{e:#}")),
             }
-        })
-    }
-
-    fn history(
-        &self,
-        project: &ProjectConfig,
-        item: &str,
-        session_id: Option<&str>,
-        from: Option<&str>,
-    ) -> BoxFuture<'static, (Vec<Turn>, Vec<Turn>)> {
-        let own = session_id
-            .map(|id| paths::run_dir(&self.data_dir, &project.id_or_derived(), item).join(format!("{id}.jsonl")));
-        let root = from.map(|id| (claude_sessions::projects_root(&self.env), id.to_string()));
-        Box::pin(async move {
-            let read = tokio::task::spawn_blocking(move || {
-                let earlier = root
-                    .and_then(|(root, id)| claude_sessions::session_file(&root, &id))
-                    .map(|f| history::claude_turns(&f))
-                    .unwrap_or_default();
-                let own = own.map(|f| history::read_turns(&f)).unwrap_or_default();
-                (earlier, own)
-            })
-            .await;
-            read.unwrap_or_default()
         })
     }
 

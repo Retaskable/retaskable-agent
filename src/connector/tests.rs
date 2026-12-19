@@ -20,6 +20,8 @@ mod live;
 mod own_cloud;
 mod release;
 mod smoke;
+mod stub_sockets;
+mod watch;
 
 /// A connection the fake hub took: the path and query it was asked for, the protocols offered, and the socket.
 struct Accepted {
@@ -628,6 +630,34 @@ async fn work_available_wakes_the_projects_loop_and_is_not_answered() {
         .await
         .unwrap();
     assert_eq!(read(&mut a).await["id"], "c1");
+    c.stop(Duration::from_secs(1)).await;
+}
+
+/// A new project in one of the owner's organisations: the site sends `organisations_changed`, and the eligible list is
+/// read again at once (auto-projects.md section 4.1 in Retaskable.com), not in up to 30 minutes.
+#[tokio::test]
+async fn organisations_changed_reads_the_eligible_projects_again() {
+    let (url, _, mut rx) = cloud().await;
+    let (dir, store) = linked(&url);
+    let v = view(&["one"]);
+    let c = Connector::start(
+        &url,
+        store,
+        reqwest::Client::new(),
+        v.clone(),
+        timing(),
+        noop_exit(),
+        dir.path(),
+    );
+    let mut a = next(&mut rx).await;
+    read(&mut a).await; // hello
+    read(&mut a).await; // snapshot
+    a.ws.send(Message::text(json!({ "type": "organisations_changed" }).to_string()))
+        .await
+        .unwrap();
+    tokio::time::timeout(Duration::from_secs(2), v.stubs.asked())
+        .await
+        .expect("the eligible list is read again");
     c.stop(Duration::from_secs(1)).await;
 }
 

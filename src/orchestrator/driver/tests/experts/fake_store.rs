@@ -20,6 +20,11 @@ pub(super) struct St {
     /// taken but its reply is lost.
     pub(super) ship_op_refused: Mutex<Option<&'static str>>,
     pub(super) ship_reply_lost: AtomicBool,
+    /// The session items `list { ids }` finds, and whether another computer holds them.
+    pub(super) saved: Mutex<Vec<Value>>,
+    pub(super) held_elsewhere: AtomicBool,
+    /// Run once, when `health` is next asked: something that happens late in a lap.
+    pub(super) on_health: Mutex<Option<Box<dyn FnOnce() + Send>>>,
 }
 
 impl St {
@@ -37,7 +42,22 @@ impl St {
         let item = args["itemId"].as_str().unwrap_or("").to_string();
         let mut rows = self.rows.lock().unwrap();
         match op.as_str() {
-            "list" => ok(json!([])),
+            "list" => {
+                let ids = args["ids"].as_array().cloned().unwrap_or_default();
+                let saved = self.saved.lock().unwrap();
+                ok(saved.iter().filter(|i| ids.contains(&i["id"])).cloned().collect())
+            }
+            "claim" if self.held_elsewhere.load(Ordering::SeqCst) => conflict(),
+            "claim" => {
+                let found = self
+                    .saved
+                    .lock()
+                    .unwrap()
+                    .iter()
+                    .find(|i| i["id"] == args["id"])
+                    .cloned();
+                ok(json!({ "item": found, "token": "lease-again" }))
+            }
             "facts_get" => ok(json!({ "paused": false })),
             "add" => {
                 let it = &args["items"][0];
@@ -76,6 +96,12 @@ impl St {
                 let ids: Vec<Value> = args["ids"].as_array().cloned().unwrap_or_default();
                 rows.retain(|r| !(r["itemId"] == item && ids.contains(&r["id"])));
                 ok(json!({ "ok": true }))
+            }
+            "health" => {
+                if let Some(happens) = self.on_health.lock().unwrap().take() {
+                    happens();
+                }
+                ok(Value::Null)
             }
             "expert_continues_set" => {
                 self.notes.lock().unwrap().insert(item, args["from"].clone());

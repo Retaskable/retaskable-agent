@@ -239,5 +239,5 @@ pub(super) fn tell(cx: &Cx<'_>, id: &str, s: &mut Session) {
     };
     let message = std::mem::take(&mut s.results).join("\n\n");
     s.tell_now = false;
-    begin_turn(cx, id, s, lane, message, Pictures::default(), Vec::new());
+    begin_turn(cx, id, s, lane, message, Pictures::default(), None);
 }

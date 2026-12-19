@@ -217,3 +217,23 @@ fn person_steps_end_failed_with_the_steps_as_the_why_as_the_typescript_agent_doe
         (RunOutcome::NothingLeft, json!({}))
     );
 }
+
+#[test]
+fn what_asked_stays_within_the_stores_4000_units_when_the_questions_hold_emoji() {
+    // Each emoji is two UTF-16 units, so 3000 of them are 6000 units though only 3000 characters.
+    let what = what_asked(&[q(&"😀".repeat(3000))]);
+    assert_eq!(what.chars().count(), 2000);
+    assert_eq!(what.encode_utf16().count(), 4000);
+}
+
+#[test]
+fn a_question_is_cut_in_utf16_units_as_the_store_counts_it() {
+    let mut question = q(&"😀".repeat(600));
+    question.options = vec!["😀".repeat(150)];
+    question.why = "😀".repeat(300);
+    let out = questions_json(&[question]);
+    let units = |v: &Value| v.as_str().unwrap().encode_utf16().count();
+    assert_eq!(units(&out[0]["question"]), 1000);
+    assert_eq!(units(&out[0]["options"][0]["label"]), 200);
+    assert_eq!(units(&out[0]["why"]), 500);
+}

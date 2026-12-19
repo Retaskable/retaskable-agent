@@ -56,10 +56,6 @@ pub struct DrafterResult {
     /// drafter wrote them; [`super::items::checked_items`] decides what's kept.
     #[serde(default)]
     pub items: Vec<super::items::RawItem>,
-    /// The picture of a piece people will see: a layout of the kit's pieces and one plain `sentence`, never a drawing
-    /// (project-kits.md). As the drafter wrote it; `keep_plan_design` checks it.
-    #[serde(default)]
-    pub design: Option<Value>,
     pub summary: String,
     /// Why a person should read the plan first; empty or left out when nothing in it is risky.
     #[serde(default)]
@@ -74,9 +70,26 @@ pub struct DrafterResult {
     /// As the drafter wrote it; [`checked_breakdown`] decides what's kept.
     #[serde(default)]
     pub breakdown: Option<Value>,
+    /// The ids of built backlog items the plan changes or reverses (plan-time-impact.md section 3.1). As the drafter wrote it; [`plan_touches`] keeps the well-formed ones and the store drops unknown ids.
+    #[serde(default)]
+    pub touches: Vec<String>,
+    /// A requirement the plan tightens or reverses: its id, and its area when the drafter names one.
+    #[serde(default)]
+    pub requirement: Option<PlanRequirement>,
+    /// The plan reverses a decision that is locked in.
+    #[serde(default, rename = "reversesLockedIn")]
+    pub reverses_locked_in: bool,
     /// The user measures the plan promises to watch once it is live (the store's `PlanMetric`, growth.md section 4). As the drafter wrote it; the store checks it.
     #[serde(default)]
     pub metrics: Option<Value>,
+    /// How a change people would notice is released: `{ userFacing, flag, stages, turnOffAt, rollback }` (Retaskable.com's
+    /// idea-plan-done.md section 6). As the drafter wrote it; the store checks it against the project's phase.
+    #[serde(default)]
+    pub rollout: Option<Value>,
+    /// The plan's size budget as the drafter wrote it: `{ limits: {...}, run? }`. [`crate::budget::model::propose`]
+    /// decides what is kept.
+    #[serde(default)]
+    pub budget: Option<Value>,
     /// Only for a plan that revises an item: what is left of it once the change is in. As the drafter wrote it;
     /// [`super::revision::to_revision`] decides what's kept.
     #[serde(default)]
@@ -111,7 +124,6 @@ pub fn drafter_result_schema() -> Value {
     json!({
         "type": "object",
         "properties": {
-            "design": crate::design_board::session::layout_schema(),
             "status": { "enum": ["pr_opened", "needs_clarification", "failed"] },
             "title": { "type": "string" },
             "changeTitle": { "type": "string" },
@@ -136,12 +148,12 @@ pub fn drafter_result_schema() -> Value {
                 "properties": {
                     "build": { "type": "array", "items": {
                         "type": "object",
-                        "properties": { "id": { "type": "string" }, "line": { "type": "string" }, "size": { "enum": SIZES } },
+                        "properties": { "id": { "type": "string" }, "line": { "type": "string" }, "size": { "enum": SIZES }, "stepKind": { "enum": STEP_KINDS } },
                         "required": ["id", "line", "size"]
                     } },
                     "people": { "type": "array", "items": {
                         "type": "object",
-                        "properties": { "step": { "type": "string" }, "who": { "type": "string" }, "waitsOn": { "type": "array", "items": { "type": "string" } } },
+                        "properties": { "step": { "type": "string" }, "who": { "type": "string" }, "waitsOn": { "type": "array", "items": { "type": "string" } }, "stepKind": { "enum": STEP_KINDS } },
                         "required": ["step"]
                     } }
                 },
@@ -156,6 +168,30 @@ pub fn drafter_result_schema() -> Value {
                 },
                 "required": ["feature", "name", "measure", "target", "days"]
             } },
+            "rollout": {
+                "type": "object",
+                "properties": {
+                    "userFacing": { "type": "boolean" }, "flag": { "type": "string" }, "stages": { "type": "string" },
+                    "turnOffAt": { "type": "string" }, "rollback": { "type": "string" }
+                },
+                "required": ["userFacing"]
+            },
+            "budget": {
+                "type": "object",
+                "properties": {
+                    "limits": {
+                        "type": "object",
+                        "properties": {
+                            "lines": { "type": "number" }, "linesChanged": { "type": "number" }, "files": { "type": "number" },
+                            "deps": { "type": "number" }, "cpuPct": { "type": "number" }, "memMb": { "type": "number" },
+                            "gpuPct": { "type": "number" }, "vramMb": { "type": "number" }, "ms": { "type": "number" },
+                            "kb": { "type": "number" }
+                        }
+                    },
+                    "run": { "type": "string" }
+                },
+                "required": ["limits"]
+            },
             "fixes": { "type": "array", "items": {
                 "type": "object",
                 "properties": {
@@ -171,6 +207,9 @@ pub fn drafter_result_schema() -> Value {
             },
             "summary": { "type": "string" },
             "risk": { "type": "string" },
+            "touches": { "type": "array", "items": { "type": "string" } },
+            "requirement": { "type": "object", "properties": { "id": { "type": "string" }, "area": { "type": "string" } }, "required": ["id"] },
+            "reversesLockedIn": { "type": "boolean" },
             "questions": crate::implementer::picks_schema()
         },
         "required": ["status", "summary"]
@@ -182,6 +221,8 @@ pub struct BuildPiece {
     pub id: String,
     pub line: String,
     pub size: String,
+    /// What kind of step it is (one of [`STEP_KINDS`]); `None` is build.
+    pub step_kind: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -189,12 +230,25 @@ pub struct PeopleStep {
     pub step: String,
     pub who: Option<String>,
     pub wait_on: Vec<String>,
+    /// What kind of step it is (one of [`STEP_KINDS`]); `None` is person.
+    pub step_kind: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Breakdown {
     pub build: Vec<BuildPiece>,
     pub people: Vec<PeopleStep>,
+}
+
+/// The kinds a plan's step can be (idea-plan-done.md section 8.4 in the store's repo): the store's `shared/stepKinds.ts`.
+pub const STEP_KINDS: [&str; 9] = [
+    "build", "check", "review", "flag", "rollout", "measure", "release", "wait", "person",
+];
+
+/// A step's `stepKind` when it is one of [`STEP_KINDS`] (any case); anything else is `None`, the default, never a reason to drop the step.
+fn step_kind(v: Option<&Value>) -> Option<String> {
+    let k = v.and_then(Value::as_str)?.trim().to_lowercase();
+    STEP_KINDS.contains(&k.as_str()).then_some(k)
 }
 
 fn words(v: Option<&Value>, max: usize) -> String {
@@ -226,7 +280,12 @@ pub fn checked_breakdown(raw: Option<&Value>, item_ids: &[String]) -> Option<Bre
         {
             continue;
         }
-        kept.push(BuildPiece { id, line, size });
+        kept.push(BuildPiece {
+            id,
+            line,
+            size,
+            step_kind: step_kind(p.get("stepKind")),
+        });
     }
     let build: Vec<BuildPiece> = item_ids
         .iter()
@@ -260,7 +319,12 @@ pub fn checked_breakdown(raw: Option<&Value>, item_ids: &[String]) -> Option<Bre
                     wait_on.push(id);
                 }
             }
-            Some(PeopleStep { step, who, wait_on })
+            Some(PeopleStep {
+                step,
+                who,
+                wait_on,
+                step_kind: step_kind(s.get("stepKind")),
+            })
         })
         .take(BREAKDOWN_MAX)
         .collect();
@@ -298,6 +362,24 @@ mod tests {
         assert!(r.breakdown.is_some());
     }
 
+    /// The plan's `rollout` is kept as the drafter wrote it, and a result without one still parses.
+    #[test]
+    fn rollout_is_optional_and_kept_as_written() {
+        let with = result(
+            json!({ "status": "pr_opened", "summary": "s", "rollout": { "userFacing": true, "flag": "new search" } }),
+        );
+        assert_eq!(with.rollout.unwrap()["flag"], "new search");
+        assert!(
+            result(json!({ "status": "pr_opened", "summary": "s" }))
+                .rollout
+                .is_none()
+        );
+        assert_eq!(
+            drafter_result_schema()["properties"]["rollout"]["required"],
+            json!(["userFacing"])
+        );
+    }
+
     #[test]
     fn the_schema_requires_only_status_and_summary() {
         assert_eq!(drafter_result_schema()["required"], json!(["status", "summary"]));
@@ -333,11 +415,43 @@ mod tests {
             BuildPiece {
                 id: "b".into(),
                 line: "Two".into(),
-                size: "XL".into()
+                size: "XL".into(),
+                step_kind: None,
             }
         );
         assert_eq!(b.people[0].wait_on, ["a"]);
         assert_eq!(b.people[0].who.as_deref(), Some("Legal"));
+    }
+
+    #[test]
+    fn a_step_kind_is_kept_when_known_and_the_default_otherwise() {
+        let raw = json!({
+            "build": [
+                { "id": "a", "line": "One", "size": "S", "stepKind": "Rollout" },
+                { "id": "b", "line": "Two", "size": "S", "stepKind": "zzz" },
+                { "id": "c", "line": "Three", "size": "S" }
+            ],
+            "people": [
+                { "step": "Sign", "stepKind": "person" },
+                { "step": "Look", "stepKind": 7 },
+                { "step": "Hold", "stepKind": "wait" }
+            ]
+        });
+        let b = checked_breakdown(Some(&raw), &ids(&["a", "b", "c"])).unwrap();
+        assert_eq!(
+            b.build.iter().map(|p| p.step_kind.as_deref()).collect::<Vec<_>>(),
+            [Some("rollout"), None, None]
+        );
+        assert_eq!(
+            b.people.iter().map(|p| p.step_kind.as_deref()).collect::<Vec<_>>(),
+            [Some("person"), None, Some("wait")]
+        );
+    }
+
+    #[test]
+    fn the_schema_lists_the_step_kinds() {
+        let schema = drafter_result_schema().to_string();
+        assert!(schema.contains("\"stepKind\"") && schema.contains("\"rollout\""));
     }
 
     #[test]
@@ -358,7 +472,8 @@ mod tests {
             [BuildPiece {
                 id: "c".into(),
                 line: "Three".into(),
-                size: "M".into()
+                size: "M".into(),
+                step_kind: None,
             }]
         );
         assert_eq!(b.people.len(), 1);
@@ -367,5 +482,41 @@ mod tests {
         assert!(checked_breakdown(Some(&none), &ids(&["a"])).is_none());
         assert!(checked_breakdown(None, &ids(&["a"])).is_none());
         assert!(checked_breakdown(Some(&json!({ "people": [] })), &ids(&["a"])).is_none());
+    }
+}
+
+/// A requirement a plan tightens or reverses (the store's `PlanFacts.requirement`).
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, serde::Serialize)]
+pub struct PlanRequirement {
+    pub id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub area: Option<String>,
+}
+
+/// The item ids a drafter listed, kept when they look like ids: trimmed, not empty, at most 200 characters, no repeats, at most 500 of them.
+pub fn plan_touches(listed: &[String]) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    for id in listed.iter().map(|s| s.trim()) {
+        if !id.is_empty() && id.len() <= 200 && !out.iter().any(|o| o == id) && out.len() < 500 {
+            out.push(id.to_string());
+        }
+    }
+    out
+}
+
+#[cfg(test)]
+mod plan_touches_tests {
+    use super::plan_touches;
+
+    #[test]
+    fn keeps_well_formed_ids_once_and_drops_the_rest() {
+        let listed = [
+            "a".to_string(),
+            " b ".to_string(),
+            "a".to_string(),
+            "".to_string(),
+            "x".repeat(201),
+        ];
+        assert_eq!(plan_touches(&listed), vec!["a".to_string(), "b".to_string()]);
     }
 }

@@ -40,9 +40,11 @@ use super::Shared;
 use super::drafts::claim_agent;
 use super::project::ProjectLoop;
 use crate::ask::pictures::{self, Pictures};
+use crate::backlog::budget::for_a_person;
 use crate::backlog::expert::{ExpertItem, ShipOwed};
 use crate::backlog::{ClaimNextAgent, Client};
 use crate::config::ProjectConfig;
+use crate::engines::Said;
 use crate::expert::claude_sessions::Continued;
 use crate::expert::history;
 use crate::expert::{self, Detail, Question, Reply};
@@ -57,6 +59,7 @@ mod backlog;
 mod carry;
 mod helpers;
 mod limit;
+mod pick_up;
 mod ship;
 mod ship_runs;
 mod specs;
@@ -76,6 +79,8 @@ pub struct ExpertJob {
     pub session_id: Option<String>,
     /// The person's message, the first turn's prompt not included, with its pictures listed after it.
     pub message: String,
+    /// What the person said in it, for the session's history; `None` when the turn is helpers' results.
+    pub said: Option<Said>,
     /// The message's pictures on disk: kept until the turn is over, then removed.
     pub pictures: Pictures,
     /// Whether the lane is set up first (a new session, or one back from a park).
@@ -143,15 +148,6 @@ pub trait ExpertHost: Send + Sync {
     /// Saves what the lane left uncommitted, pushes its work as `job.target` and opens the change, or finds the one
     /// already open for it. An `Err` says why, and leaves the session as it was.
     fn ship(&self, job: ShipJob) -> BoxFuture<'static, Result<Opened, String>>;
-    /// The turns of the session's own run files (`session_id`'s `.jsonl`) and, for a session that continues one, of the
-    /// Claude Code conversation it carries on: `(earlier, own)`, each oldest first (`session_history`).
-    fn history(
-        &self,
-        project: &ProjectConfig,
-        item: &str,
-        session_id: Option<&str>,
-        from: Option<&str>,
-    ) -> BoxFuture<'static, (Vec<history::Turn>, Vec<history::Turn>)>;
     /// Reads the session's work: its lane's git (when it has a lane) and its pull requests, for `branch` and the
     /// `helpers` lane helpers' branches. A part the machine can't read is left out.
     fn work(
@@ -200,6 +196,8 @@ struct Session {
     /// The Claude Code session this one continues, until a turn has answered: the turn that starts a conversation
     /// opens with its handover.
     handover_from: Option<String>,
+    /// It was had again after a restart, until a turn has answered (`pick_up.rs`).
+    picked_up: bool,
     /// The plan that revises the item, while the session is handed to the backlog.
     plan: Option<String>,
     /// The item as the store added it, and the request the session began with: what a shipped change is made from.
@@ -220,6 +218,51 @@ struct Session {
     tell_now: bool,
     /// While set and in the future, the queue waits for Claude's usage limit to lift (`limit.rs`).
     limit_until: Option<Instant>,
+}
+
+impl Session {
+    /// A session with nothing running and no lane: parked, until it is given one.
+    fn new(
+        started_by: String,
+        id: &str,
+        title: &str,
+        lease: String,
+        item: crate::backlog::Item,
+        request: String,
+    ) -> Self {
+        Self {
+            started_by,
+            title: title.to_string(),
+            branch: expert::branch(id, title),
+            lease,
+            lane: None,
+            session_id: None,
+            prepared: false,
+            from_branch: false,
+            queue: Vec::new(),
+            consumed: BTreeSet::new(),
+            turn: None,
+            detail: Detail::Parked,
+            ask: None,
+            idle_since: Instant::now(),
+            stopped: false,
+            mid_step: false,
+            handover_from: None,
+            picked_up: false,
+            plan: None,
+            item,
+            request,
+            talk: Vec::new(),
+            work: None,
+            reading: None,
+            prs_at: None,
+            helpers: 0,
+            helping: Vec::new(),
+            results: Vec::new(),
+            tell_now: false,
+            limit_until: None,
+        }
+    }
 }
 
 /// A project's expert sessions, by item id.
@@ -286,6 +329,8 @@ struct Cx<'a> {
     ships: bool,
     /// The store socket said the queue changed (`facts_changed` naming `expert_queue`): the beat is due now.
     woke: bool,
+    /// This computer takes no expert sessions (agent-settings.md section 3.1): a start is refused.
+    no_experts: bool,
 }
 
 impl Cx<'_> {
@@ -378,6 +423,13 @@ impl ProjectLoop {
                     lane: s.lane,
                     branch: s.branch.clone(),
                     expert: Some(expert),
+                    held: Some(history::Held {
+                        started_by: s.started_by.clone(),
+                        running: s.turn.is_some(),
+                        continues: (self.experts.queue.as_ref())
+                            .and_then(|q| q.continued_from(id))
+                            .map(|f| f.session_id),
+                    }),
                     ..Default::default()
                 }
             })
@@ -394,10 +446,24 @@ impl ProjectLoop {
 
     /// Carries out the expert commands queued for this project, then moves each session on: finished turns are
     /// taken in, the next queued message of each idle session starts, idle sessions park, and once a minute the
-    /// leases are beaten and the queue read back.
+    /// leases are beaten and the queue read back. With a command to carry out, its store calls are on the person's share.
     pub(super) async fn expert_pass(&mut self, pool: &mut LanePool, host: &Arc<dyn ExpertHost>, shared: &Shared<'_>) {
+        let cmds = shared.links.item_commands.take_experts(&self.id);
+        if cmds.is_empty() {
+            self.expert_steps(cmds, pool, host, shared).await;
+        } else {
+            for_a_person(self.expert_steps(cmds, pool, host, shared)).await;
+        }
+    }
+
+    async fn expert_steps(
+        &mut self,
+        cmds: Vec<ExpertCommand>,
+        pool: &mut LanePool,
+        host: &Arc<dyn ExpertHost>,
+        shared: &Shared<'_>,
+    ) {
         let out = &shared.links.item_commands;
-        let cmds = out.take_experts(&self.id);
         if cmds.is_empty() && self.experts.sessions.is_empty() && self.experts.owed.is_empty() {
             return;
         }
@@ -446,6 +512,7 @@ impl ProjectLoop {
             limit_floor: ex.limit_floor,
             ships: self.takes_tasks,
             woke: shared.links.work.take(&self.id, crate::work_signal::Wake::ExpertQueue),
+            no_experts: shared.links.expert_only.no_experts(),
         };
         let mut saved = ex.owed.clone();
         ship_runs::retry(&cx, &mut ex, pool).await;
@@ -496,6 +563,7 @@ async fn command(cx: &Cx<'_>, ex: &mut Experts, pool: &mut LanePool, cmd: &Exper
             pictures,
             now,
         } => {
+            pick_up::pick_up(cx, ex, item, &cmd.by, false).await?;
             let s = driven(ex, item, &cmd.by)?;
             say(cx, pool, s, item, text, pictures, *now).await?;
             Ok(Value::Null)
@@ -514,44 +582,7 @@ async fn command(cx: &Cx<'_>, ex: &mut Experts, pool: &mut LanePool, cmd: &Exper
             let helper = helpers::start(cx, item, s, task, *lane).await?;
             Ok(json!({ "helper": helper }))
         }
-        ExpertAction::History { item, before, limit } => session_history(cx, ex, &cmd.by, item, *before, *limit).await,
     }
-}
-
-/// `session_history`: any member may ask, but a continued session's Claude Code conversation is its starter's.
-async fn session_history(
-    cx: &Cx<'_>,
-    ex: &Experts,
-    by: &str,
-    item: &str,
-    before: Option<i64>,
-    limit: Option<usize>,
-) -> Result<Value, String> {
-    let s = (ex.sessions.get(item)).ok_or("That's not an expert session.")?;
-    let from = cx
-        .queue
-        .continued_from(item)
-        .filter(|_| by == s.started_by)
-        .map(|f| f.session_id);
-    let (earlier, own) = cx
-        .host
-        .history(cx.project, item, s.session_id.as_deref(), from.as_deref())
-        .await;
-    // The running turn is `watch`'s: its meta line is the last, so it goes.
-    let own = if s.turn.is_some() {
-        &own[..own.len().saturating_sub(1)]
-    } else {
-        &own[..]
-    };
-    let all: Vec<history::Turn> = earlier.iter().chain(own).cloned().collect();
-    Ok(history::answer(
-        &all,
-        history::Pick {
-            before,
-            limit,
-            running: false,
-        },
-    ))
 }
 
 /// Queues the person's message for the session; with `now` the running turn is cut and the message goes next.
@@ -594,6 +625,9 @@ async fn start(
     request: &str,
     continue_from: Option<&str>,
 ) -> Result<Value, String> {
+    if cx.no_experts {
+        return Err("This computer takes no expert sessions: start it on your expert computer.".into());
+    }
     // Checked before anything is added: a Claude Code session that's gone is refused.
     let from = continue_from.map(|id| cx.host.continuing(id)).transpose()?;
     // A Claude Code session carried on already: its open session takes the message, rather than a second starting.
@@ -648,41 +682,19 @@ async fn start(
         );
         cx.note(&id, &added.token, &why).await;
     }
-    let mut session = Session {
-        started_by: by.to_string(),
-        title: title.clone(),
-        branch: expert::branch(&id, &title),
-        lease: added.token,
-        lane,
-        session_id: None,
-        prepared: false,
-        from_branch: false,
-        queue,
-        consumed: BTreeSet::new(),
-        turn: None,
-        detail: if lane.is_some() {
-            Detail::Working
-        } else {
-            Detail::Parked
-        },
-        ask: None,
-        idle_since: Instant::now(),
-        stopped: false,
-        mid_step: false,
-        handover_from: None,
-        plan: None,
-        item: added.item.clone(),
-        request: request.to_string(),
-        talk: Vec::new(),
-        work: None,
-        reading: None,
-        prs_at: None,
-        helpers: 0,
-        helping: Vec::new(),
-        results: Vec::new(),
-        tell_now: false,
-        limit_until: None,
-    };
+    let mut session = Session::new(
+        by.to_string(),
+        &id,
+        &title,
+        added.token,
+        added.item,
+        request.to_string(),
+    );
+    session.lane = lane;
+    session.queue = queue;
+    if lane.is_some() {
+        session.detail = Detail::Working;
+    }
     if let Some(from) = &from {
         carry::carry_on(cx, &mut session, &id, from).await;
     }
@@ -700,6 +712,9 @@ async fn end(
 ) -> Result<Value, String> {
     if !matches!(outcome, "ship" | "park" | "discard" | "backlog") {
         return Err(format!("{outcome} isn't a way to end a session."));
+    }
+    if pick_up::pick_up(cx, ex, item, by, outcome == "discard").await? {
+        return Ok(Value::Null);
     }
     let s = driven(ex, item, by)?;
     stop_turn(cx, item, s).await;
@@ -782,6 +797,7 @@ async fn finish(cx: &Cx<'_>, item: &str, s: &mut Session, ids: Vec<String>, end:
         TurnEnd::Done { session_id, reply } => {
             s.session_id = Some(session_id);
             s.handover_from = None;
+            s.picked_up = false;
             s.mid_step = false;
             s.from_branch = false;
             let said = expert::answer_line(&reply);
@@ -883,17 +899,19 @@ async fn start_turns(cx: &Cx<'_>, ex: &mut Experts, pool: &mut LanePool) {
         let text = expert::with_images(&m.text, &saved.block());
         let message = if s.handover_from.is_some() && s.session_id.is_none() {
             carry::first_message(cx, s, text).await
+        } else if s.picked_up && s.session_id.is_none() {
+            pick_up::first_message(s, &text)
         } else if s.mid_step {
             format!("{}\n\n{text}", expert::MID_STEP)
         } else {
             text
         };
         let message = helpers::with_results(s, message);
-        begin_turn(cx, id, s, lane, message, saved, vec![m.id]);
+        begin_turn(cx, id, s, lane, message, saved, Some(m));
     }
 }
 
-/// Runs a turn of `message` in `lane`: the session is working until it ends. `ids` are the queue rows it reads.
+/// Runs a turn of `message` in `lane`: the session is working until it ends. `row` is the person's message it reads.
 fn begin_turn(
     cx: &Cx<'_>,
     id: &str,
@@ -901,7 +919,7 @@ fn begin_turn(
     lane: u32,
     message: String,
     pictures: Pictures,
-    ids: Vec<String>,
+    row: Option<Queued>,
 ) {
     let stop = Arc::new(Notify::new());
     let (steering, input) = steer::open();
@@ -912,6 +930,10 @@ fn begin_turn(
         lane,
         session_id: s.session_id.clone(),
         message,
+        said: row.as_ref().map(|r| Said {
+            by: s.started_by.clone(),
+            text: r.text.clone(),
+        }),
         pictures,
         prepare: !s.prepared,
         from_branch: s.from_branch,
@@ -926,7 +948,7 @@ fn begin_turn(
     s.turn = Some(Turn {
         task: tokio::spawn(cx.host.turn(job)),
         stop,
-        ids,
+        ids: row.into_iter().map(|r| r.id).collect(),
         steering: Some(steering),
     });
 }

@@ -177,11 +177,6 @@ fn quiet_for(first: u64, now: u64) -> u64 {
     }
 }
 
-/// Now, in milliseconds.
-pub fn now_ms() -> u64 {
-    crate::program_status::now_ms()
-}
-
 /// A head's checks, read on a blocking thread (the host runs programs).
 async fn checks_of(host: &Arc<dyn CiHost>, sha: String) -> Result<CiChecks> {
     let host = host.clone();
@@ -582,7 +577,7 @@ impl Pass<'_> {
                 tracing::info!(
                     "ci watch: pull request #{} waits for main's CI to go green (red at {})",
                     facts.pr,
-                    main.sha.chars().take(7).collect::<String>()
+                    crate::text::truncate(&main.sha, 7)
                 );
                 None
             }

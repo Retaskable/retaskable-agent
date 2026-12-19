@@ -532,6 +532,7 @@ async fn spawn_and_read_tees_the_sessions_raw_lines_to_the_sink_after_opening_it
             path: sink_path.clone(),
             lane: Some(3),
             append: false,
+            said: None,
         },
         &base_spec(dir.path()),
     )
@@ -565,6 +566,7 @@ fn only_a_resumed_session_that_appends_carries_on_in_its_run_file() {
         path: dir.path().join("s.jsonl"),
         lane: None,
         append,
+        said: None,
     };
     let with = |start: SessionStart| SessionSpec {
         start,
@@ -598,6 +600,7 @@ async fn run_session_opens_the_sink_itself_so_a_transcript_reads_back_through_st
         path: crate::paths::run_dir(data_dir.path(), "proj", "A1").join("sess-1.jsonl"),
         lane: Some(2),
         append: false,
+        said: None,
     };
 
     let result = run_session(
@@ -634,6 +637,7 @@ fn a_claude_session_on_the_local_model_records_local_in_its_header_and_started_o
         path: crate::paths::run_dir(dir.path(), "proj", "A1").join("drafter.jsonl"),
         lane: None,
         append: false,
+        said: None,
     };
     open_sink(&sink, &local).unwrap();
     let started = crate::engines::transcripts::started_on(dir.path(), "proj", "A1", "drafter").unwrap();
@@ -708,6 +712,77 @@ async fn an_opus_cap_of_one_runs_opus_sessions_one_after_the_other() {
     }
 }
 
+/// A sink with nothing of its own for the meta line.
+fn no_sink() -> TranscriptSink {
+    TranscriptSink {
+        path: std::path::PathBuf::new(),
+        lane: None,
+        append: false,
+        said: None,
+    }
+}
+
 fn base_spec(cwd: &Path) -> SessionSpec {
     crate::engines::engine::test_spec(cwd, "hi")
+}
+
+#[test]
+fn killed_for_time_is_a_failed_cursor_time_result_naming_whole_minutes() {
+    let r = killed_for_time("known", Duration::from_secs(25 * 60 + 59));
+    assert!(!r.ok);
+    assert_eq!(r.subtype, "cursor_time");
+    assert_eq!(r.session_id, "known");
+    assert_eq!(r.error.as_deref(), Some("killed after 25 minutes, past its time limit"));
+    assert!(!r.limit_hit && !r.signed_out);
+}
+
+#[test]
+fn meta_line_names_the_engine_model_and_lane_it_started_on() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut spec = base_spec(dir.path());
+    spec.engine = Some(EngineId::Codex);
+    spec.model = "gpt-x".to_string();
+    let sink = TranscriptSink {
+        lane: Some(3),
+        said: Some(Said {
+            by: "ada".into(),
+            text: "Fix the login".into(),
+        }),
+        ..no_sink()
+    };
+    let line: serde_json::Value = serde_json::from_str(&meta_line(&spec, &sink)).unwrap();
+    assert_eq!(line["type"], "retaskable_meta");
+    assert_eq!(line["engine"], EngineId::Codex.to_string());
+    assert_eq!(line["model"], "gpt-x");
+    assert_eq!(line["lane"], 3);
+    assert_eq!((&line["said"], &line["by"]), (&json!("Fix the login"), &json!("ada")));
+    assert!(line["at"].is_i64() || line["at"].is_u64());
+}
+
+#[test]
+fn meta_line_defaults_to_claude_and_leaves_out_a_missing_lane() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut spec = base_spec(dir.path());
+    spec.engine = None;
+    let line: serde_json::Value = serde_json::from_str(&meta_line(&spec, &no_sink())).unwrap();
+    assert_eq!(line["engine"], EngineId::Claude.to_string());
+    assert!(line.get("lane").is_none() && line.get("said").is_none());
+}
+
+#[test]
+fn meta_line_only_says_local_for_a_claude_session() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut spec = base_spec(dir.path());
+    spec.local = Some(crate::engines::engine::LocalTarget {
+        base_url: "http://127.0.0.1:11436".into(),
+        model: "tiel-coder-35b".into(),
+    });
+    let model_of = |spec: &SessionSpec| {
+        let v: serde_json::Value = serde_json::from_str(&meta_line(spec, &no_sink())).unwrap();
+        v["model"].as_str().unwrap().to_string()
+    };
+    spec.engine = Some(EngineId::Claude);
+    assert_eq!(model_of(&spec), "local");
+    spec.engine = Some(EngineId::Codex);
+    assert_eq!(model_of(&spec), spec.model);
 }

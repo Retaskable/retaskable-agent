@@ -19,7 +19,7 @@ const CHECK_TIMEOUT: Duration = Duration::from_secs(5);
 /// One check of `GET <base_url>/v1/models`: up only on a successful status, never guessed from a
 /// partial answer. A timeout, connection refusal or any other transport error counts as down.
 pub async fn check_up(http: &reqwest::Client, base_url: &str) -> bool {
-    let url = format!("{}/v1/models", base_url.trim_end_matches('/'));
+    let url = format!("{}/v1/models", crate::text::trim_url(base_url));
     matches!(http.get(url).send().await, Ok(res) if res.status().is_success())
 }
 

@@ -218,6 +218,7 @@ async fn run_stub_turn(out: &str) -> TurnEnd {
         lane: 1,
         session_id: None,
         message: "hi".into(),
+        said: None,
         pictures: Default::default(),
         prepare: true,
         from_branch: false,
@@ -259,6 +260,7 @@ async fn each_resumed_turn_adds_its_meta_line_to_the_sessions_run_file() {
                 lane: 1,
                 session_id: Some("sess-9".into()),
                 message: format!("turn {n}"),
+                said: None,
                 pictures: Default::default(),
                 prepare: n == 0,
                 from_branch: false,
@@ -272,7 +274,12 @@ async fn each_resumed_turn_adds_its_meta_line_to_the_sessions_run_file() {
     let file = paths::run_dir(&root.path().join("data"), &project.id_or_derived(), "expert-x").join("sess-9.jsonl");
     let turns = crate::expert::history::read_turns(&file);
     assert_eq!(turns.len(), 2, "both turns are there to read back");
-    assert!(turns.iter().all(|t| t.events.len() == 1), "{turns:?}");
+    assert!(
+        turns
+            .iter()
+            .all(|t| t.events.len() == 2 && t.events[1].kind == crate::engines::EventKind::Result),
+        "each turn keeps its step and its reply: {turns:?}"
+    );
 }
 
 #[cfg(unix)]
@@ -305,6 +312,7 @@ async fn a_turn_with_an_open_input_takes_a_message_as_it_works() {
             lane: 1,
             session_id: Some("sess-9".into()),
             message: "go".into(),
+            said: None,
             pictures: Default::default(),
             prepare: true,
             from_branch: false,

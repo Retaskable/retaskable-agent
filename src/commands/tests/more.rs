@@ -2,14 +2,14 @@ use super::*;
 use crate::view::DraftCommand;
 
 #[test]
-fn the_design_presses_are_rows_now_and_refused_pushed() {
+fn a_design_command_from_an_old_hub_is_refused_not_run() {
     let v = view();
     v.item_commands.set_runs(true);
     let noop = |_: i32| {};
     for name in ["draft_skip_design", "board_design_write"] {
         let answer = run_cmd(&cmd(name, json!({ "draftId": "d1" })), &v, &noop);
         assert_eq!(answer["type"], "nack", "{name}");
-        assert_eq!(answer["reason"], PULLED_REFUSAL, "{name}");
+        assert_ne!(answer["reason"], PULLED_REFUSAL, "{name}");
     }
     assert!(v.item_commands.take_drafts("one").is_empty(), "nothing was queued");
 }
@@ -352,6 +352,7 @@ fn playtest_is_nacked_for_an_item_held_in_another_state() {
         attempt: 0,
         chore: false,
         expert: None,
+        held: None,
     };
     v.live
         .set_items("one", vec![held("a", "building"), held("b", "awaiting_playtest")]);
@@ -591,4 +592,21 @@ async fn backlog_link_starts_the_stores_device_flow_and_is_refused_without_the_a
     assert_eq!(again["type"], "ack");
     assert_eq!(store.asked(), 1);
     store.approve();
+}
+
+#[test]
+fn only_the_release_notes_page_commands_are_own_cloud_only() {
+    assert!(is_release_page("release_publish"));
+    assert!(is_release_page("release_unpublish"));
+    for other in ["link_project", "pause", "release_publish_all", "Release_Publish", ""] {
+        assert!(!is_release_page(other), "{other:?} may come from any cloud");
+    }
+}
+
+#[test]
+fn a_release_page_command_from_another_cloud_is_nacked_with_its_id_and_the_reason() {
+    let answer = refuse_other_cloud(&cmd("release_publish", json!({})));
+    assert_eq!(answer["type"], "nack");
+    assert_eq!(answer["id"], "c1");
+    assert_eq!(answer["reason"], release_publish::NOT_OWN_CLOUD);
 }

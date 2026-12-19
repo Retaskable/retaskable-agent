@@ -32,7 +32,7 @@ fn base_moves(r: &Rig) {
 /// Changes the first `n` lines of `feat.rs`, committed, after merging the base in.
 fn merge_then_edit(n: u32) -> String {
     format!(
-        "{MERGE_MAIN}; sed -i '1,{n}s/$/ edited/' feat.rs; git add -A; git -c user.name=t -c user.email=t@t commit -qm edit"
+        "{MERGE_MAIN}; sed '1,{n}s/$/ edited/' feat.rs > feat.tmp; mv feat.tmp feat.rs; git add -A; git -c user.name=t -c user.email=t@t commit -qm edit"
     )
 }
 

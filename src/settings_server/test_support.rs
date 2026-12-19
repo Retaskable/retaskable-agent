@@ -103,6 +103,21 @@ pub(crate) async fn signed_in_app(dir: &Path) -> (Arc<SettingsServer>, Router, S
     (settings, app, cookie, csrf)
 }
 
+/// An environment that keeps each program's link tokens in a file under `dir`. Without it a page that shows a
+/// program's link asks the machine's real OS credential store, which can prompt or hang a test.
+pub(crate) fn file_credentials(dir: &Path) -> Env {
+    Env::from_pairs([
+        (
+            "RETASKABLE_CI_CREDENTIALS_FILE",
+            dir.join("ci-credentials.json").to_string_lossy(),
+        ),
+        (
+            "RETASKABLE_CHAT_CREDENTIALS_FILE",
+            dir.join("chat-credentials.json").to_string_lossy(),
+        ),
+    ])
+}
+
 pub(crate) fn settings_with_network(
     dir: &Path,
     network_enabled: bool,
@@ -116,7 +131,7 @@ pub(crate) fn settings_with_network(
         4700,
         4700,
         network_enabled,
-        Env::empty(),
+        file_credentials(dir),
         || 1_700_000_000,
         |_: i32| {},
         test_keychain(dir),

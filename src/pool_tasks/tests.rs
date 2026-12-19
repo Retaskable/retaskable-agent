@@ -152,6 +152,60 @@ fn an_items_state_says_what_its_task_is() {
 }
 
 #[test]
+fn a_chore_task_stays_open_from_its_changes_ci_to_its_merge() {
+    use ItemState::*;
+    // The end carries the merge commit, so the task must outlive the hand-on that ends an item's own task.
+    for open in [AwaitingCi, Merging, AwaitingMerge] {
+        assert_eq!(chore_task_state(open), TaskState::Open);
+        assert_eq!(
+            task_state(open),
+            TaskState::Done,
+            "an item's task is over at the same state"
+        );
+    }
+    // Every other state reads as an item's does: a change closed unmerged still ends not ok.
+    for other in [
+        Queued,
+        Implementing,
+        Checking,
+        Reviewing,
+        AwaitingPlaytest,
+        Merged,
+        Done,
+        NeedsClarification,
+        NeedsHuman,
+    ] {
+        assert_eq!(chore_task_state(other), task_state(other));
+    }
+}
+
+#[test]
+fn only_a_smoke_job_is_the_staging_smoke() {
+    let job = |kind: &str| JobSpec {
+        kind: kind.into(),
+        day: String::new(),
+        args: None,
+    };
+    let with_job = |run: Option<&str>, kind: &str| TaskInput {
+        run: run.map(String::from),
+        job: Some(job(kind)),
+        ..task("t", "whatever")
+    };
+    assert!(is_smoke(&with_job(Some("job"), "smoke")));
+    assert!(!is_smoke(&with_job(Some("job"), "security")));
+    // A task with no `run` from an older store is read by its job.
+    assert!(is_smoke(&with_job(None, "smoke")));
+    // The word alone is not enough: an item or a chore named smoke is not the job.
+    assert!(!is_smoke(&run_task("item", "smoke")));
+    assert!(!is_smoke(&TaskInput {
+        kind: Some("smoke".into()),
+        ..run_task("chore", "smoke")
+    }));
+    // A job task with no job is unknown, not a smoke.
+    assert!(!is_smoke(&run_task("job", "smoke")));
+}
+
+#[test]
 fn a_task_ends_when_its_item_leaves_the_sessions() {
     let mut runs = TaskRuns::default();
     runs.start("t1", "a-1", Tier::Smart);

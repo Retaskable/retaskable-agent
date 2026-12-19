@@ -23,6 +23,8 @@ use crate::orchestrator::live::sessions::Sessions;
 #[cfg(test)]
 mod agent_ci_tests;
 pub(in crate::orchestrator) mod answer;
+#[cfg(test)]
+mod answer_tests;
 mod checks;
 #[cfg(test)]
 mod checks_tests;

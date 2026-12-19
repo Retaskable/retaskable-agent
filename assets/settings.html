@@ -111,15 +111,16 @@
   <div id="signin">
     <h1>This computer</h1>
     <p id="signedOutMessage">
-      Open the tray's "Settings&hellip;" link for a fresh one-time link, or sign in below with this
-      computer's password. In Docker, run <code>docker compose logs agent</code> and open the address after
-      "Settings page, open it once with".
+      Open the tray's "Settings&hellip;" link for a fresh one-time link. Or sign in below with the password you
+      set on this page: it is not your Mac's login password, and there is none until you set one here. In Docker,
+      run <code>docker compose logs agent</code> and open the address after "Settings page, open it once with".
     </p>
     <div id="password-box">
       <label for="password">Password</label>
       <input type="password" id="password" autocomplete="current-password" />
       <button type="button" class="btn primary" id="signIn">Sign in</button>
     </div>
+    <p id="signInStatus" role="alert"></p>
   </div>
 </div>
 
@@ -224,6 +225,18 @@
               <p class="hint" id="ciHint" hidden></p>
               <button type="button" class="btn save" id="saveCi">Save</button>
             </div>
+            <div id="trustMount"></div><div class="field group" id="expertOnlyGroup">
+              <div class="check"><input id="expertOnly" type="checkbox" /><label for="expertOnly">Expert sessions only</label></div>
+              <p class="hint">This computer runs only your expert sessions: no backlog work, CI or Chat Agent.</p>
+              <p class="hint" id="expertOnlyHint" hidden></p>
+              <button type="button" class="btn save" id="saveExpertOnly">Save</button>
+            </div>
+            <div class="field group" id="noExpertsGroup">
+              <div class="check"><input id="noExperts" type="checkbox" /><label for="noExperts">No expert sessions</label></div>
+              <p class="hint">This computer takes no expert sessions: start them on your expert computer. Work already running here carries on.</p>
+              <p class="hint" id="noExpertsHint" hidden></p>
+              <button type="button" class="btn save" id="saveNoExperts">Save</button>
+            </div>
             <div class="field group" id="tagsGroup">
               <label for="tags">Tags</label>
               <textarea id="tags" rows="3" placeholder="one tag per line"></textarea>
@@ -252,6 +265,14 @@
             <span class="hint" id="releasesState"></span>
             <p class="hint" id="releasesHint" hidden></p>
             <button type="button" class="btn save" id="saveReleases">Save</button>
+          </section>
+          <section class="card" id="computerCard" aria-labelledby="computer-h" hidden>
+            <h2 id="computer-h">This computer</h2>
+            <div class="field group">
+              <div class="check" id="loginRow" hidden><input id="startAtLogin" type="checkbox" /><label for="startAtLogin" id="startAtLoginLabel">Start at login</label></div>
+              <div class="check" id="awakeRow" hidden><input id="keepAwake" type="checkbox" /><label for="keepAwake">Keep this computer awake</label></div>
+              <p class="hint" id="logHint" hidden></p>
+            </div>
           </section>
           <section class="card">
             <div class="head2 inline"><h2>This page</h2><span class="chip warn">Changes need a restart</span></div>
@@ -294,7 +315,7 @@
 <script nonce="{{NONCE}}">
 {{RT_JS}}
 {{SECRETS_JS}}
-{{PROJECTS_JS}}
+{{PROJECTS_JS}}{{TRUST_JS}}
 {{WIZARD_JS}}
 </script>
 <!-- The programs tabs (RT.programs) before the page script below, which calls RT.programs.init as it loads. -->
@@ -392,7 +413,9 @@
     { groupId: "tagsGroup", hintId: "tagsHint", vars: ["RETASKABLE_TAGS"] },
     { groupId: "portGroup", hintId: "portHint", vars: ["RETASKABLE_PORT"] },
     { groupId: "pollGroup", hintId: "pollHint", vars: ["RETASKABLE_POLL_SEC"] },
-    { groupId: "ciGroup", hintId: "ciHint", vars: ["RETASKABLE_CI_SLOTS"] },
+    { groupId: "ciGroup", hintId: "ciHint", vars: ["RETASKABLE_CI_SLOTS"] }, { groupId: "trustGroup", hintId: "trustHint", vars: ["RETASKABLE_TRUST"] },
+    { groupId: "expertOnlyGroup", hintId: "expertOnlyHint", vars: ["RETASKABLE_EXPERT_ONLY"] },
+    { groupId: "noExpertsGroup", hintId: "noExpertsHint", vars: ["RETASKABLE_NO_EXPERTS"] },
     { groupId: "localGroup", hintId: "localHint", vars: ["RETASKABLE_LOCAL_MODEL", "RETASKABLE_LOCAL_URL"] },
     { groupId: "engineGroup", hintId: "engineHint", vars: ["RETASKABLE_ENGINE", "RETASKABLE_ENGINES", "RETASKABLE_CURSOR_MODELS"] },
     { groupId: "networkGroup", hintId: "networkHint", vars: ["RETASKABLE_NETWORK_PASSWORD"] },
@@ -445,6 +468,8 @@
     $("pollIntervalSec").value = s.pollIntervalSec;
     $("ciGroup").hidden = s.ciSlots === undefined;
     if (s.ciSlots !== undefined) $("ciSlots").value = s.ciSlots;
+    RT.trust.show(s); $("expertOnly").checked = !!s.expertOnly;
+    $("noExperts").checked = !!s.noExperts;
     $("lanesNote").textContent = s.lanes + (s.lanes === 1 ? " lane" : " lanes") + " (set on retaskable.com or in config.json).";
     $("localEnabled").checked = s.local.enabled;
     $("localModel").value = s.local.model;
@@ -556,6 +581,18 @@
     if (e.connected) {
       if (linkWas[target]) setStatus("Linked to " + e.name + ".");
       linkWas[target] = false;
+      // Forget this computer's link to it (not the shared backlog's); it can be linked again with Link.
+      if (can && target !== "backlog") {
+        var forget = h("button", "btn small", "Forget");
+        forget.type = "button";
+        forget.addEventListener("click", function () {
+          forget.disabled = true;
+          api("/api/link/" + target + "/forget", { method: "POST" })
+            .then(function () { setStatus("Forgot the link to " + e.name + "."); return loadLink(); })
+            .catch(function (err) { forget.disabled = false; setStatus("Couldn't forget it: " + err.message, true); });
+        });
+        li.append(forget);
+      }
       return li;
     }
     if (e.working) {
@@ -594,8 +631,30 @@
 
   function loadLink() { return api("/api/link").then(renderLink); }
 
+  // ---- This computer (agent-settings.md section 4.8): Start at login, Keep awake and the log; a tick saves at once ----
+  function renderComputer(c) {
+    $("loginRow").hidden = c.startAtLogin === null;
+    $("startAtLogin").checked = c.startAtLogin === true;
+    $("startAtLoginLabel").textContent = c.startAtLoginLabel;
+    $("awakeRow").hidden = c.keepAwake === null;
+    $("keepAwake").checked = c.keepAwake === true;
+    $("logHint").hidden = !c.logFile;
+    $("logHint").textContent = c.logFile ? "The log is at " + c.logFile : "";
+    $("computerCard").hidden = c.startAtLogin === null && c.keepAwake === null && !c.logFile;
+  }
+  function loadComputer() { return api("/api/computer").then(renderComputer); }
+  [["startAtLogin", "startAtLogin"], ["keepAwake", "keepAwake"]].forEach(function (pair) {
+    $(pair[0]).addEventListener("change", function () {
+      var body = {};
+      body[pair[1]] = $(pair[0]).checked;
+      api("/api/computer", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) })
+        .then(function (c) { renderComputer(c); setStatus("Saved."); })
+        .catch(function (err) { setStatus("Couldn't change it: " + err.message, true); return loadComputer().catch(function () {}); });
+    });
+  });
+
   function loadExtras() {
-    return Promise.all([loadLink(), RT.projects.load(), RT.programs.load(true)]);
+    return Promise.all([loadLink(), loadComputer(), RT.projects.load(), RT.programs.load(true)]);
   }
 
   // ---- Now tab (agent-settings.md section 4.5) ----
@@ -822,17 +881,24 @@
     });
   }
 
+  // The page's own status line is inside the signed-in view, hidden until now: the sign-in's words go under its own button.
+  function signInStatus(message, isError) {
+    var el = $("signInStatus");
+    el.textContent = message;
+    el.className = isError ? "error" : "";
+  }
+
   function signInFailed(e) {
     showSignedOut();
-    setStatus("Couldn't sign in: " + e.message, true);
+    signInStatus("Couldn't sign in: " + e.message + (/wrong|expired/i.test(e.message) ? " Use the tray's Settings… link for a fresh one." : ""), true);
   }
 
   function signIn() {
     var password = $("password").value;
     if (!password) return;
-    setStatus("Signing in…");
+    signInStatus("Signing in…", false);
     signInWith({ password: password })
-      .then(function () { setStatus(""); })
+      .then(function () { signInStatus("", false); setStatus(""); })
       .catch(signInFailed);
   }
   $("signIn").addEventListener("click", signIn);
@@ -866,6 +932,10 @@
   $("saveCi").addEventListener("click", function () {
     save({ ciSlots: Number($("ciSlots").value) });
   });
+  RT.trust.init(save); $("saveExpertOnly").addEventListener("click", function () {
+    save({ expertOnly: $("expertOnly").checked });
+  });
+  $("saveNoExperts").addEventListener("click", function () { save({ noExperts: $("noExperts").checked }); });
   $("savePoll").addEventListener("click", function () {
     save({ pollIntervalSec: Number($("pollIntervalSec").value) });
   });

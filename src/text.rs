@@ -21,6 +21,18 @@ pub fn truncate(s: &str, max: usize) -> String {
     s.chars().take(max).collect()
 }
 
+/// The first characters of `s` that fit in `max` UTF-16 units, as the store counts a text (JavaScript's `length`): an
+/// emoji is two units, and one the limit falls inside is dropped.
+pub fn truncate_utf16(s: &str, max: usize) -> String {
+    let mut used = 0;
+    s.chars()
+        .take_while(|c| {
+            used += c.len_utf16();
+            used <= max
+        })
+        .collect()
+}
+
 /// The last (up to) `max_chars` characters of `s`, on a char boundary (`tail`).
 pub fn tail(s: &str, max_chars: usize) -> String {
     let chars: Vec<char> = s.chars().collect();
@@ -72,6 +84,16 @@ pub fn non_blank(s: &str) -> Option<&str> {
     Some(s.trim()).filter(|t| !is_blank(t))
 }
 
+/// The first line of `s` with anything in it, trimmed; `None` when `s` is blank.
+pub fn first_line(s: &str) -> Option<&str> {
+    s.lines().map(str::trim).find(|l| !l.is_empty())
+}
+
+/// The last line of `s` with anything in it, trimmed; `None` when `s` is blank.
+pub fn last_line(s: &str) -> Option<&str> {
+    s.lines().rev().map(str::trim).find(|l| !l.is_empty())
+}
+
 /// `s` trimmed, then without any trailing `/`: a URL ready to have a path appended.
 pub fn trim_url(s: &str) -> &str {
     s.trim().trim_end_matches('/')
@@ -98,9 +120,23 @@ pub fn iso8601_in(after: std::time::Duration) -> String {
         .unwrap_or_default()
 }
 
+/// `before` ago, as ISO 8601 (UTC).
+pub fn iso8601_ago(before: std::time::Duration) -> String {
+    (time::OffsetDateTime::now_utc() - before)
+        .format(&time::format_description::well_known::Rfc3339)
+        .unwrap_or_default()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn truncate_utf16_counts_an_emoji_as_two_units_and_drops_one_the_limit_splits() {
+        assert_eq!(truncate_utf16("hello", 10), "hello");
+        assert_eq!(truncate_utf16("a😀b", 3), "a😀");
+        assert_eq!(truncate_utf16("a😀b", 2), "a");
+    }
 
     #[test]
     fn trim_url_drops_whitespace_and_trailing_slashes() {
@@ -139,6 +175,24 @@ mod tests {
     }
 
     #[test]
+    fn first_line_skips_blank_lines_and_trims() {
+        assert_eq!(first_line("\n  \n  boom \nmore"), Some("boom"));
+        assert_eq!(first_line(" \n\t"), None);
+    }
+
+    #[test]
+    fn last_line_skips_trailing_blank_lines_and_trims() {
+        assert_eq!(last_line("more\n  boom \n\n  \n"), Some("boom"));
+        assert_eq!(last_line(" \n\t"), None);
+    }
+
+    #[test]
+    fn first_and_last_line_agree_on_a_single_line() {
+        assert_eq!(first_line("  Just a test \n"), Some("Just a test"));
+        assert_eq!(last_line("  Just a test \n"), Some("Just a test"));
+    }
+
+    #[test]
     fn clip_to_nothing_is_empty_not_an_ellipsis() {
         assert_eq!(clip("hello", 0), "");
         assert_eq!(clip("", 0), "");
@@ -161,5 +215,34 @@ mod tests {
     fn collapse_and_clip_joins_whitespace_runs_before_clipping() {
         assert_eq!(collapse_and_clip("hello\n  world", 20), "hello world");
         assert_eq!(collapse_and_clip("hello   world", 7), "hello …");
+    }
+
+    #[test]
+    fn is_blank_is_true_for_empty_and_whitespace_only_text_of_any_kind() {
+        assert!(is_blank(""));
+        assert!(is_blank(" \t\r\n"));
+        assert!(is_blank("\u{a0}\u{2003}"));
+        assert!(!is_blank(" a "));
+    }
+
+    #[test]
+    fn iso8601_in_and_ago_move_the_clock_the_right_way_and_read_back_as_utc() {
+        use std::time::Duration;
+        use time::{OffsetDateTime, format_description::well_known::Rfc3339};
+        let parse = |s: String| {
+            assert!(s.ends_with('Z'), "{s} is UTC");
+            OffsetDateTime::parse(&s, &Rfc3339).unwrap()
+        };
+        let hour = Duration::from_secs(3600);
+        let before = OffsetDateTime::now_utc();
+        let now = parse(now_iso8601());
+        let later = parse(iso8601_in(hour));
+        let earlier = parse(iso8601_ago(hour));
+        let after = OffsetDateTime::now_utc();
+        // Whole seconds only is not promised; allow the sub-second slack of the calls themselves.
+        let slack = time::Duration::seconds(5);
+        assert!(now >= before - slack && now <= after + slack);
+        assert!((later - now - time::Duration::hours(1)).abs() < slack);
+        assert!((now - earlier - time::Duration::hours(1)).abs() < slack);
     }
 }

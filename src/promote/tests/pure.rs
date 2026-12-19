@@ -1,7 +1,8 @@
+use crate::backlog::runs::short_sha;
 use crate::config::{DeployConfig, DeployTarget};
 use crate::promote::git::push_args;
 use crate::promote::site::{is_login, version_url};
-use crate::promote::{environments_of, merges_to_production, push_refusal, short};
+use crate::promote::{environments_of, merges_to_production, push_refusal};
 
 fn target(branch: &str, url: Option<&str>) -> Option<DeployTarget> {
     Some(DeployTarget {
@@ -105,5 +106,5 @@ fn only_a_login_shaped_name_reaches_github() {
     for bad in ["", "-ann", "a_b", "a/b", "a b", "ann\n", "../x", &"a".repeat(40)] {
         assert!(!is_login(bad), "{bad:?}");
     }
-    assert_eq!(short("0123456789"), "0123456");
+    assert_eq!(short_sha("0123456789"), "0123456");
 }

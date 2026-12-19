@@ -167,7 +167,8 @@ pub fn start_check(
     for key in ["HOME", "USERPROFILE", "LOCALAPPDATA", "XDG_DATA_HOME", "XDG_STATE_HOME"] {
         cmd.env(key, scratch.path());
     }
-    cmd.env("RETASKABLE_PORT", port.to_string())
+    cmd.env("RETASKABLE_NO_BROWSER", "1")
+        .env("RETASKABLE_PORT", port.to_string())
         .env("RETASKABLE_CREDENTIALS_FILE", scratch.path().join("credentials.json"))
         .envs(extra_env.iter().copied())
         .stdin(std::process::Stdio::null())

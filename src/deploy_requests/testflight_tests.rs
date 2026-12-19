@@ -1,9 +1,13 @@
 //! The `testflight_build` request against a fake runner: who claims it, and how a build's end becomes the request's.
 use serde_json::{Value, json};
 
+use super::RunError;
+#[cfg(not(target_os = "macos"))]
+use super::deps::Deps;
 use super::testflight::{can, run};
-use super::tests::{live, request};
-use super::{Deps, RunError};
+#[cfg(not(target_os = "macos"))]
+use super::tests::live;
+use super::tests::request;
 use crate::backlog::deploy::{DeployKind, DeployRequest, Finish};
 use crate::promote::DeployLog;
 use crate::testflight::fake::{BUILD_NUMBER, Fake, Project, SHA, exited};

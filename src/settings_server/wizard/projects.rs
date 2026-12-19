@@ -47,6 +47,8 @@ pub struct CloudProject {
     /// `owner/repo`, when the project has one.
     pub repo: Option<String>,
     pub role: String,
+    /// GitHub's numeric id of the repo, when the store knows it (`project.repoId`).
+    pub repo_id: Option<u64>,
     /// What the cloud says: a hub of this agent is attached to it.
     pub on_cloud: bool,
 }
@@ -88,7 +90,7 @@ pub async fn fetch(link: &dyn CloudToken, http: &reqwest::Client) -> Listed {
         }
     };
     let sent = http
-        .get(format!("{}/api/agents/projects", url.trim_end_matches('/')))
+        .get(format!("{}/api/agents/projects", crate::text::trim_url(&url)))
         .bearer_auth(token)
         .timeout(ASK_LIMIT)
         .send()
@@ -144,6 +146,7 @@ pub fn parse(answer: &Value) -> Option<Vec<CloudProject>> {
                     .and_then(Value::as_str)
                     .filter(|r| !r.is_empty())
                     .map(str::to_string),
+                repo_id: p.get("repoId").and_then(Value::as_u64),
                 role: row.get("role").and_then(Value::as_str).unwrap_or("member").to_string(),
                 on_cloud: row.get("onThisComputer").and_then(Value::as_bool).unwrap_or(false),
             })

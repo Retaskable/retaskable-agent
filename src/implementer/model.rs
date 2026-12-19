@@ -40,7 +40,7 @@ pub fn picks_schema() -> Value {
             "type": "object",
             "properties": {
                 "header": { "type": "string" },
-                "question": { "type": "string" },
+                "question": { "type": "string", "description": "One short, plain sentence for someone who isn't technical, about what they will see, do or get; never about how it is built." },
                 "options": {
                     "type": "array",
                     "items": { "type": "string" },
@@ -49,6 +49,7 @@ pub fn picks_schema() -> Value {
                     "description": "The 2 to 4 answers you'd suggest, the one you recommend first, the safe, sensible choice. A question always has them."
                 },
                 "obvious": { "type": "boolean" },
+                "person": { "type": "boolean", "description": "True only when no option can be taken without a person: it needs access, credentials, a payment or something outside the repository that only they can give." },
                 "why": { "type": "string" }
             },
             "required": ["question", "options"]
@@ -67,6 +68,10 @@ pub struct Question {
     /// The asker's own call that its first option is clearly right and needs no person (one-tap-or-none.md section 2).
     #[serde(default)]
     pub obvious: bool,
+    /// Only a person can answer: it needs access, credentials, a payment or something outside the repository
+    /// (agent/06.2-implementer.md "The recommended answer is taken"). Such a question is never answered for.
+    #[serde(default)]
+    pub person: bool,
     /// The asker's short reason for `obvious`.
     #[serde(default)]
     pub why: String,

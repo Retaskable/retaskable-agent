@@ -606,3 +606,12 @@ fn strip_scheme_drops_http_and_https_only() {
     assert_eq!(strip_scheme("http://127.0.0.1:3000"), "127.0.0.1:3000");
     assert_eq!(strip_scheme("a.example"), "a.example");
 }
+
+#[test]
+fn with_no_browser_set_open_url_opens_nothing_and_succeeds() {
+    // Set for this test only: another test reading it would see the same, and none opens a real browser.
+    unsafe { std::env::set_var("RETASKABLE_NO_BROWSER", "1") };
+    assert!(open_url("https://retaskable.com/link?code=ABCD-2345").is_ok());
+    unsafe { std::env::remove_var("RETASKABLE_NO_BROWSER") };
+    assert!(open_url("ftp://x").is_err(), "a bad address is still refused");
+}

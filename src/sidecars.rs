@@ -124,7 +124,7 @@ fn held_by_other(folder: &Path, ours: Option<u32>) -> bool {
         return false;
     };
     let fresh = !matches!(
-        status.state(program_status::now_ms()),
+        status.state(crate::telemetry::now_ms_u64()),
         State::Stopped(_) | State::NotInstalled
     );
     fresh && Some(status.pid) != ours
@@ -410,7 +410,7 @@ pub fn start_all(env: &Env, data_dir: &Path, exe: Option<&Path>) -> Sidecars {
         env,
         data_dir.to_path_buf(),
         exe_dir.clone(),
-        plan::chat_plan(),
+        plan::chat_plan(env.clone(), data_dir.to_path_buf()),
         Timing::default(),
     );
     let ci = Sidecar::start(

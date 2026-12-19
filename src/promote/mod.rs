@@ -121,11 +121,6 @@ pub fn push_refusal(out: &str) -> String {
     crate::text::truncate(if joined.is_empty() { "the push failed" } else { &joined }, REFUSAL_MAX)
 }
 
-/// The first seven characters of a commit, as the words show it.
-pub(crate) fn short(sha: &str) -> String {
-    sha.chars().take(7).collect()
-}
-
 /// What a project's promote runs against: its main checkout, its repo's name, its `deploy` section, the `gh` it asks
 /// and the deploy log it writes. Cheap to clone; both the deploy requests and the rollout hold one per project.
 #[derive(Clone)]
@@ -149,11 +144,7 @@ impl Promoter {
             deploy: project.deploy.clone(),
             gh: PathBuf::from("gh"),
             log: DeployLog::shared(&project_dir.join(log::FILE)),
-            now_ms: real_now,
+            now_ms: crate::telemetry::now_ms_u64,
         }
     }
-}
-
-fn real_now() -> u64 {
-    crate::program_status::now_ms()
 }

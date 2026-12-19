@@ -77,7 +77,7 @@ fn claude_request(row: &StoreIdea) -> String {
 }
 
 fn cut(s: &str) -> String {
-    crate::text::truncate(s, TITLE_MAX)
+    crate::text::truncate_utf16(s, TITLE_MAX)
 }
 
 /// The draft for `row`, which `by` (whoever pressed Build this) accepted.

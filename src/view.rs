@@ -73,6 +73,8 @@ pub struct AgentView {
     pub backlog_link: BacklogLinker,
     /// Adds a project (`link_project`, the settings page's Add project); empty until the agent has made it.
     pub add_project: AddProjectSlot,
+    /// The owner's other projects this computer can reach but has no checkout of (eligible.rs): hello only.
+    pub stubs: crate::eligible::Stubs,
 }
 
 /// The agent's one Add project flow ([`crate::add_project::AddProject`]), filled in once the agent has made it.
@@ -272,21 +274,6 @@ pub enum DraftCommand {
         project: String,
         draft: String,
     },
-    /// **Skip the design** (a `design_skip_requested` row): the plan's design review ends and **Approve plan** shows. The
-    /// loop answers `reply` when the store has.
-    SkipDesign {
-        project: String,
-        draft: String,
-        reply: Reply,
-    },
-    /// A `design_draw_requested` row: the plan's designs are drawn (again, with the person's `note`). The loop answers
-    /// `reply` once they are, or with why not.
-    DrawDesign {
-        project: String,
-        draft: String,
-        note: Option<String>,
-        reply: Reply,
-    },
 }
 
 impl DraftCommand {
@@ -295,15 +282,8 @@ impl DraftCommand {
             Self::Approve { project, .. }
             | Self::Merge { project, .. }
             | Self::MergeFor { project, .. }
-            | Self::Discard { project, .. }
-            | Self::SkipDesign { project, .. }
-            | Self::DrawDesign { project, .. } => project,
+            | Self::Discard { project, .. } => project,
         }
-    }
-
-    /// A press on a plan's design review, not on the plan itself.
-    pub fn is_design(&self) -> bool {
-        matches!(self, Self::SkipDesign { .. } | Self::DrawDesign { .. })
     }
 }
 
@@ -363,12 +343,6 @@ pub enum ExpertAction {
         item: String,
         task: String,
         lane: bool,
-    },
-    /// `session_history` (read only): the session's past turns, `before` a time in milliseconds, up to `limit` steps.
-    History {
-        item: String,
-        before: Option<i64>,
-        limit: Option<usize>,
     },
 }
 
@@ -501,6 +475,11 @@ impl ItemCommands {
 
     pub fn push_expert(&self, command: ExpertCommand) {
         crate::sync::lock(&self.experts).push(command);
+    }
+
+    /// Whether an expert command waits for `project`.
+    pub fn has_experts(&self, project: &str) -> bool {
+        crate::sync::lock(&self.experts).iter().any(|c| c.project == project)
     }
 
     /// Removes and returns the expert commands queued for `project`, oldest first.
@@ -749,6 +728,7 @@ impl AgentView {
             github: Default::default(),
             backlog_link: Default::default(),
             add_project: Default::default(),
+            stubs: Default::default(),
         }
     }
 
@@ -779,10 +759,16 @@ impl AgentView {
 
     /// [`hello`](Self::hello) to the cloud at `cloud`, which is told its own id for the project's organisation.
     pub async fn hello_on(&self, project: &str, cloud: &str) -> Value {
+        let stub = self
+            .stubs
+            .get(project)
+            .filter(|_| !self.projects.iter().any(|p| p.id == project));
+        let stub = stub.map(|s| s.view());
         let repo = self
             .projects
             .iter()
-            .find(|p| p.id == project && !p.github_repo.is_empty());
+            .find(|p| p.id == project && !p.github_repo.is_empty())
+            .or(stub.as_ref());
         let mut hello = json!({
             "type": "hello",
             "agentVersion": truncate(&self.version, 50),
@@ -818,10 +804,13 @@ impl AgentView {
     fn hello_project(&self, p: &ProjectView, cloud: &str) -> Value {
         let mut project = json!({
             "githubRepo": p.github_repo,
-            "backlogPath": p.backlog_path,
             "codeHost": p.code_host,
             "codeHostRef": p.code_host_ref,
         });
+        // A stub has no checkout, so no backlog file: none is said rather than an empty one.
+        if !p.backlog_path.is_empty() {
+            project["backlogPath"] = json!(p.backlog_path);
+        }
         let named = self.item_commands.organisations.naming(
             &p.id,
             cloud,
@@ -910,7 +899,12 @@ impl AgentView {
     /// approval, with the text to show. The values are never sent.
     pub fn commands_waiting_json(&self, project: &str) -> Option<Value> {
         let w = self.item_commands.gates().waiting(project)?;
-        Some(json!({ "version": w.version, "text": w.text, "by": w.by }))
+        let mut out = json!({ "version": w.version, "text": w.text, "by": w.by });
+        // Guarded auto's reason it didn't approve (auto-projects.md section 5.2), shown where the waiting version is.
+        if let Some(why) = w.why {
+            out["why"] = json!(why);
+        }
+        Some(out)
     }
 
     /// The snapshot's `items` and `milestones` (09.2): the items this agent holds a

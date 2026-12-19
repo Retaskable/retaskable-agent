@@ -17,7 +17,7 @@ pub fn socket_id(github_repo: &str) -> String {
         .filter(|s| !s.is_empty())
         .map(str::to_lowercase)
         .collect();
-    let key: String = kebab.join("-").chars().take(100).collect();
+    let key: String = crate::text::truncate(&kebab.join("-"), 100);
     let key = key.trim_end_matches('-');
     if key.is_empty() { "project".into() } else { key.into() }
 }

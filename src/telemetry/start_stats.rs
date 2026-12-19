@@ -202,7 +202,7 @@ pub fn start_stats_text(stats: &[StartStats]) -> String {
     let rows: Vec<String> = stats
         .iter()
         .map(|s| {
-            let label: String = format!("{}/{}", s.project, s.item).chars().take(44).collect();
+            let label = crate::text::truncate(&format!("{}/{}", s.project, s.item), 44);
             format!(
                 "{label:<44} {:>3} of {:<4} turns before the first edit, {:>3} calls, {:>4} of ${:.2}",
                 s.pre_turns,

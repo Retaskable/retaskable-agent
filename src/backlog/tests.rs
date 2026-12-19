@@ -753,6 +753,23 @@ fn an_error_carries_the_stores_code_only_when_it_refused_with_one() {
 }
 
 #[test]
+fn only_a_refusal_with_a_code_below_500_and_not_401_is_final() {
+    let bad = |status: u16, code: Option<&str>| BacklogError::BadAnswer {
+        status,
+        code: code.map(str::to_string),
+        message: "m".into(),
+    };
+    assert!(bad(409, Some("stale_lease")).is_refusal());
+    assert!(bad(400, Some("bad_request")).is_refusal());
+    // An unlinked computer, a failing store, an unreadable answer and an unreachable store are all sent again.
+    assert!(!bad(401, Some("unauthorized")).is_refusal());
+    assert!(!bad(500, Some("boom")).is_refusal());
+    assert!(!bad(503, Some("boom")).is_refusal());
+    assert!(!bad(400, None).is_refusal());
+    assert!(!BacklogError::Unreachable("down".into()).is_refusal());
+}
+
+#[test]
 fn errors_read_as_what_went_wrong() {
     assert_eq!(
         BacklogError::Unreachable("timed out".into()).to_string(),
@@ -831,4 +848,150 @@ fn only_a_coded_answer_below_500_is_a_refusal_the_call_is_dropped_for() {
         "unlinked: the result waits for the link"
     );
     assert!(!BacklogError::Unreachable("down".into()).is_refusal());
+}
+
+#[test]
+fn a_failure_reads_in_plain_words_on_the_page_and_exactly_in_the_log() {
+    let stale = BacklogError::BadAnswer {
+        status: 409,
+        code: Some("stale_lease".into()),
+        message: "draft-1 isn't held with that token".into(),
+    };
+    assert!(stale.plain().starts_with("Another computer took over"));
+    assert!(stale.to_string().contains("isn't held with that token"));
+    assert!(
+        BacklogError::Unreachable("timeout".into())
+            .plain()
+            .starts_with("Can't reach the shared backlog")
+    );
+    let refused = BacklogError::BadAnswer {
+        status: 401,
+        code: None,
+        message: "no".into(),
+    };
+    assert!(refused.plain().contains("link this computer again"));
+    let odd = BacklogError::BadAnswer {
+        status: 400,
+        code: Some("bad_request".into()),
+        message: "words".into(),
+    };
+    assert_eq!(odd.plain(), odd.to_string());
+}
+
+#[tokio::test]
+async fn draft_details_get_is_empty_at_version_0_when_the_store_holds_none() {
+    let (base, seen) = store(200, json!({ "value": null })).await;
+    let record = Client::new(base).draft_details_get(1, Some("tok"), "d1").await.unwrap();
+    assert_eq!(record, draft_details::DraftDetailsRecord::default());
+    assert_eq!(record.version, 0);
+    let sent = seen.lock().unwrap();
+    assert_eq!(sent[0]["op"], "draft_details_get");
+    assert_eq!(sent[0]["args"], json!({ "id": "d1" }));
+}
+
+#[tokio::test]
+async fn draft_details_get_reads_the_version_and_fields() {
+    let (base, _) = store(
+        200,
+        json!({ "value": { "version": 4, "details": { "request": "Add a snooze button" } } }),
+    )
+    .await;
+    let record = Client::new(base).draft_details_get(1, Some("tok"), "d1").await.unwrap();
+    assert_eq!(record.version, 4);
+    assert_eq!(record.details["request"], "Add a snooze button");
+}
+
+#[tokio::test]
+async fn draft_details_get_refuses_an_answer_that_is_not_a_record() {
+    let (base, _) = store(200, json!({ "value": { "version": "four" } })).await;
+    let err = Client::new(base)
+        .draft_details_get(1, Some("tok"), "d1")
+        .await
+        .unwrap_err();
+    match err {
+        BacklogError::BadAnswer { status, code, message } => {
+            assert_eq!(status, 200);
+            assert_eq!(code, None);
+            assert!(message.contains("draft's details"));
+        }
+        other => panic!("expected BadAnswer, got {other:?}"),
+    }
+}
+
+#[tokio::test]
+async fn draft_details_report_sends_the_patch_over_the_version_read() {
+    let (base, seen) = store(
+        200,
+        json!({ "value": { "version": 8, "details": { "files": "a.rs" } } }),
+    )
+    .await;
+    let mut patch = serde_json::Map::new();
+    patch.insert("files".into(), json!("a.rs"));
+    patch.insert("questions".into(), Value::Null);
+    let record = Client::new(base)
+        .draft_details_report(1, Some("tok"), ("d1", "lease-1"), 7, &patch)
+        .await
+        .unwrap();
+    assert_eq!(record.version, 8);
+    let sent = seen.lock().unwrap();
+    assert_eq!(sent[0]["op"], "draft_details_report");
+    assert_eq!(
+        sent[0]["args"],
+        json!({ "id": "d1", "token": "lease-1", "baseVersion": 7, "patch": { "files": "a.rs", "questions": null } })
+    );
+}
+
+#[tokio::test]
+async fn draft_details_report_with_no_answer_takes_the_patch_as_the_next_version() {
+    let (base, _) = store(200, json!({ "value": null })).await;
+    let mut patch = serde_json::Map::new();
+    patch.insert("request".into(), json!("Snooze"));
+    let record = Client::new(base)
+        .draft_details_report(1, Some("tok"), ("d1", "lease-1"), 7, &patch)
+        .await
+        .unwrap();
+    assert_eq!(record.version, 8);
+    assert_eq!(record.details, patch);
+}
+
+#[tokio::test]
+async fn draft_details_report_surfaces_a_conflict_code() {
+    let (base, _) = store(409, json!({ "error": "conflict", "message": "changed" })).await;
+    let err = Client::new(base)
+        .draft_details_report(1, Some("tok"), ("d1", "lease-1"), 7, &serde_json::Map::new())
+        .await
+        .unwrap_err();
+    assert_eq!(err.code(), Some("conflict"));
+}
+
+#[tokio::test]
+async fn tryout_taken_sends_the_key_and_machine_and_reads_a_taken_problem() {
+    let (base, seen) = store(
+        200,
+        json!({ "value": { "taken": true, "itemId": "i9", "title": "Chart blank", "steps": ["Open it", "Look"],
+                           "prUrl": "https://example.test/pr/1", "by": "Sam" } }),
+    )
+    .await;
+    let taken = Client::new(base)
+        .tryout_taken(1, Some("tok"), "k1", "box-1")
+        .await
+        .unwrap();
+    assert!(taken.taken);
+    assert_eq!(taken.item_id.as_deref(), Some("i9"));
+    assert_eq!(taken.steps, vec!["Open it".to_string(), "Look".to_string()]);
+    assert_eq!(taken.pr_url.as_deref(), Some("https://example.test/pr/1"));
+    assert_eq!(taken.by.as_deref(), Some("Sam"));
+    assert_eq!(taken.what, None);
+    assert_eq!(taken.merged_at, None);
+    let sent = seen.lock().unwrap();
+    assert_eq!(sent[0]["op"], "tryout_taken");
+    assert_eq!(sent[0]["args"], json!({ "key": "k1", "machine": "box-1" }));
+}
+
+#[tokio::test]
+async fn tryout_taken_false_leaves_every_other_field_empty() {
+    let (base, _) = store(200, json!({ "value": { "taken": false } })).await;
+    let taken = Client::new(base).tryout_taken(1, None, "k1", "box-1").await.unwrap();
+    assert!(!taken.taken);
+    assert!(taken.item_id.is_none() && taken.title.is_none() && taken.steps.is_empty());
 }

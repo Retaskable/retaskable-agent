@@ -8,6 +8,7 @@ use regex::Regex;
 use serde_json::{Map, Value};
 
 use super::event::{Entry, Event};
+use crate::text::clip;
 
 /// Days of files kept.
 pub const KEEP_DAYS: i64 = 14;
@@ -46,13 +47,7 @@ pub fn scrub(text: &str, max: usize) -> String {
         })
         .into_owned();
     t = WHITESPACE.replace_all(&t, " ").trim().to_string();
-    if t.chars().count() > max {
-        // Count characters, not bytes, so non-ASCII text isn't cut early.
-        let kept: String = t.chars().take(max.saturating_sub(1)).collect();
-        format!("{kept}…")
-    } else {
-        t
-    }
+    clip(&t, max)
 }
 
 /// Every string scrubbed, the dropped fields left out, missing fields left out.
@@ -84,9 +79,8 @@ pub fn day_file(dir: &Path, at_ms: i64) -> PathBuf {
 
 /// Deletes the day files older than `keep_days` (by their names). Answers the names deleted.
 pub fn prune(dir: &Path, now_ms: i64, keep_days: i64) -> Vec<String> {
-    let names = match std::fs::read_dir(dir) {
-        Ok(entries) => entries,
-        Err(_) => return Vec::new(),
+    let Ok(names) = std::fs::read_dir(dir) else {
+        return Vec::new();
     };
     let oldest = iso_utc_day(now_ms - (keep_days - 1) * DAY_MS);
     let mut gone = Vec::new();
@@ -136,9 +130,8 @@ pub fn read_events(dir: &Path, since: i64, until: i64) -> Vec<Entry> {
         if day < first.as_str() || day > last.as_str() {
             continue;
         }
-        let text = match std::fs::read_to_string(dir.join(&name)) {
-            Ok(t) => t,
-            Err(_) => continue,
+        let Ok(text) = std::fs::read_to_string(dir.join(&name)) else {
+            continue;
         };
         for line in text.split(['\n', '\r']) {
             let line = line.trim();
@@ -323,12 +316,15 @@ pub(crate) fn iso_utc_millis(ms: i64) -> String {
     format!("{y:04}-{m:02}-{d:02}T{hh:02}:{mm:02}:{ss:02}.{millis:03}Z")
 }
 
+/// `time` in epoch milliseconds; `None` when it is before the epoch.
+pub fn epoch_ms(time: std::time::SystemTime) -> Option<i64> {
+    let since = time.duration_since(std::time::UNIX_EPOCH).ok()?;
+    Some(since.as_millis() as i64)
+}
+
 /// Now, in epoch milliseconds.
 pub fn now_ms() -> i64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_millis() as i64)
-        .unwrap_or(0)
+    epoch_ms(std::time::SystemTime::now()).unwrap_or(0)
 }
 
 /// Now, in epoch nanoseconds (0 if the clock is before the epoch); for unique names, not timing.
@@ -341,6 +337,16 @@ pub fn now_nanos() -> u128 {
 /// Now, in epoch seconds.
 pub fn now_secs() -> i64 {
     now_ms() / 1000
+}
+
+/// Now, in unsigned epoch milliseconds, for the places that keep times as `u64`.
+pub fn now_ms_u64() -> u64 {
+    now_ms().max(0) as u64
+}
+
+/// Now, in unsigned epoch seconds, for the places that keep times as `u64`.
+pub fn now_secs_u64() -> u64 {
+    now_secs().max(0) as u64
 }
 
 pub(crate) fn parse_iso_ms(s: &str) -> Option<i64> {
@@ -371,7 +377,7 @@ pub(crate) fn parse_iso_ms(s: &str) -> Option<i64> {
         if frac.is_empty() || !frac.bytes().all(|b| b.is_ascii_digit()) {
             return None;
         }
-        let digits: String = frac.chars().take(3).collect();
+        let digits: String = crate::text::truncate(frac, 3);
         let padded = format!("{digits:0<3}");
         millis = padded.parse().ok()?;
     }
@@ -575,6 +581,30 @@ mod tests {
             cleaned,
             json!({ "item": "R-1", "note": "Merged PR #4", "nested": { "ok": true } })
         );
+    }
+
+    #[test]
+    fn clean_scrubs_inside_arrays_caps_them_at_50_and_nulls_what_nests_past_depth_3() {
+        // Secrets inside arrays and nested objects are scrubbed, and dropped fields go at any level.
+        let cleaned = clean(
+            &json!({ "list": ["ok", "password=hunter22"], "a": { "b": [{ "prompt": "p", "n": 1 }] } }),
+            0,
+        );
+        assert_eq!(
+            cleaned,
+            json!({ "list": ["ok", "password=[redacted]"], "a": { "b": [{ "n": 1 }] } })
+        );
+        // An array keeps its first 50 entries.
+        let many: Vec<Value> = (0..80).map(Value::from).collect();
+        let kept = clean(&Value::Array(many), 0);
+        let kept = kept.as_array().unwrap();
+        assert_eq!(kept.len(), 50);
+        assert_eq!(kept[49], json!(49));
+        // An object four levels down (depth 4) becomes null; scalars there are kept.
+        let deep = clean(&json!({ "a": { "b": { "c": { "d": 1 } } } }), 0);
+        assert_eq!(deep, json!({ "a": { "b": { "c": { "d": 1 } } } }));
+        let deeper = clean(&json!({ "a": { "b": { "c": { "d": { "e": 1 } } } } }), 0);
+        assert_eq!(deeper, json!({ "a": { "b": { "c": { "d": null } } } }));
     }
 
     #[test]

@@ -10,7 +10,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::backlog::{Item, ItemStatus};
 use crate::spec_items::{is_item_id, milestone_of};
-use crate::text::{squish, truncate};
+use crate::text::{squish, truncate_utf16 as truncate};
 
 static SECTION: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)\s+sections?\b.*$").expect("a valid regex"));
 
@@ -159,7 +159,7 @@ pub fn with_milestones(items: Vec<PlanItem>, dir: &Path) -> Vec<PlanItem> {
 }
 
 /// Each item's kind by id, and the kinds of all of them in order when every one is a tweak or a feature (none otherwise): the
-/// facts the store decides a plan's tier and design review from (`itemKinds`).
+/// facts the store decides a plan's tier from (`itemKinds`).
 pub fn kinds_of(items: &[PlanItem]) -> (std::collections::BTreeMap<String, String>, Vec<String>) {
     let by_id = (items.iter())
         .filter_map(|i| Some((i.id.clone(), i.kind.clone()?)))

@@ -22,7 +22,6 @@ use crate::backlog::Client;
 use crate::backlog::drafts::{DraftReport, TakenDraft};
 use crate::backlog::revise::Owed;
 use crate::config::ProjectConfig;
-use crate::design_board::{NEEDS_DESIGN_FIRST, design_pending};
 use crate::drafts::DrafterStatus;
 use crate::drafts::land::{PrState, deletes_head, pr_number, workflow};
 use crate::drafts::revision::revises_of;
@@ -242,7 +241,6 @@ impl Ctx {
             usage: None,
             engine: self.engine,
             sessions: self.sessions.clone(),
-            design_kit: String::new(),
         };
         let result = self.host.run(job).await.map_err(|e| format!("{e:#}"))?;
         if result.status == DrafterStatus::Failed {
@@ -327,14 +325,6 @@ async fn land(ctx: Ctx, id: String, merge_press: bool, taken: TakenDraft) -> Opt
         ctx.answer(Err(not_waiting(&id)));
         return None;
     };
-    // A plan that waits for its design review is not approved: review the designs, or skip the design first
-    // (`approveDraft`). The store's copy says so; one that can't say is no reason to hold a plan.
-    if !merge_press && design_pending(&draft.other) {
-        tracing::info!("dropped an Approve on {id}: it needs a design review first");
-        ctx.release(&id).await;
-        ctx.answer(Err(NEEDS_DESIGN_FIRST.to_string()));
-        return None;
-    }
     let own_branch = draft.branch.as_deref().is_some_and(deletes_head);
     let delete = wf.delete_branch && own_branch;
     if merge_press {
@@ -433,7 +423,7 @@ async fn merged(ctx: &Ctx, id: String, taken: &TakenDraft) -> Landed {
         remaining: remaining.to_string(),
         title: draft.titles.first().cloned().unwrap_or_default(),
         by: text(taken, "requestedBy").map(String::from),
-        since: crate::owed_file::now_secs(),
+        since: crate::telemetry::now_secs(),
     });
     // The plan's own items are owed to the store from here on, listed before the report is sent (`plan_items.rs`).
     super::plan_items::merged(&ctx.items, &id, text(taken, "requestedBy"));
@@ -649,6 +639,8 @@ impl ProjectLoop {
         }
         // The plans' own items, after the headers: the store adds the ones it lacks (`plan_items.rs`).
         self.send_plan_items(shared).await;
+        // The size results of the plans being built (`budget_results.rs`).
+        self.send_budget_results(shared).await;
         self.free_held(shared).await;
         self.free_own_held(shared).await;
         self.settle_landed(host, shared, wait).await;
@@ -656,9 +648,6 @@ impl ProjectLoop {
         if presses.is_empty() || shared.stopping {
             return;
         }
-        // A press on a plan's design review needs no engine slot (a skip is the store's own op) and starts its own task.
-        let (designs, presses): (Vec<_>, Vec<_>) = presses.into_iter().partition(DraftCommand::is_design);
-        self.design_presses(designs, host, shared).await;
         if presses.is_empty() {
             return;
         }
@@ -677,10 +666,7 @@ impl ProjectLoop {
             let (DraftCommand::Approve { draft, .. }
             | DraftCommand::Merge { draft, .. }
             | DraftCommand::MergeFor { draft, .. }
-            | DraftCommand::Discard { draft, .. }) = &press
-            else {
-                continue;
-            };
+            | DraftCommand::Discard { draft, .. }) = &press;
             let id = draft.clone();
             let merge_press = matches!(press, DraftCommand::Merge { .. } | DraftCommand::MergeFor { .. });
             let reply = match &press {

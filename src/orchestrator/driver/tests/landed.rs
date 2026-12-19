@@ -238,7 +238,7 @@ async fn a_report_taken_before_a_crash_that_listed_no_revision_still_revises_the
             lease: "lease-d".into(),
             status: "merged".into(),
             detail: Some("merged".into()),
-            since: crate::owed_file::now_secs(),
+            since: crate::telemetry::now_secs(),
             revision: Some(revision()),
             reported: true,
             ..Default::default()

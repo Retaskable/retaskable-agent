@@ -173,12 +173,12 @@ async fn it_is_not_started_while_another_instance_holds_its_status_and_is_when_t
         w.write(now, report).unwrap();
     };
     // The Docker CI container on the same data folder: its status is fresh and isn't a child of this agent.
-    writer(program_status::now_ms());
+    writer(crate::telemetry::now_ms_u64());
     let sc = f.start(spec.clone(), &Env::empty(), wanted(&[]));
     tokio::time::sleep(Duration::from_millis(200)).await;
     assert_eq!(count(&out), 0, "a running instance is left alone");
     // Its file goes stale (it was stopped): now it is started.
-    writer(program_status::now_ms() - 120_000);
+    writer(crate::telemetry::now_ms_u64() - 120_000);
     until("it started after the other went stale", || count(&out) == 1).await;
     sc.stop().await;
 }
@@ -339,6 +339,30 @@ async fn the_ci_runner_is_wanted_with_the_repos_whose_base_has_agent_ci_the_slot
 }
 
 #[tokio::test]
+async fn an_expert_only_computer_wants_neither_the_ci_runner_nor_the_chat_agent() {
+    let f = Fixture::new();
+    let a = checkout(f.root.path(), "a", "main", true);
+    config(&f.data(), Some(2), &[(&a, "o/r", "main")]);
+    let chat = |env: Env| super::plan::chat_plan(env, f.data())();
+    assert!(chat(Env::empty()).await.is_some());
+    assert!(planned(&f, Env::empty(), docker(DockerState::Ok)).await.is_some());
+    // The variable turns it on over the file, and off again.
+    let on = Env::from_pairs([("RETASKABLE_EXPERT_ONLY", "1")]);
+    assert_eq!(chat(on.clone()).await, None);
+    assert_eq!(planned(&f, on, docker(DockerState::Ok)).await, None);
+    // The file's own value does too.
+    let mut cfg: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(f.data().join("config.json")).unwrap()).unwrap();
+    cfg["expertOnly"] = true.into();
+    std::fs::write(f.data().join("config.json"), cfg.to_string()).unwrap();
+    assert_eq!(chat(Env::empty()).await, None);
+    assert_eq!(planned(&f, Env::empty(), docker(DockerState::Ok)).await, None);
+    let off = Env::from_pairs([("RETASKABLE_EXPERT_ONLY", "off")]);
+    assert!(chat(off.clone()).await.is_some());
+    assert!(planned(&f, off, docker(DockerState::Ok)).await.is_some());
+}
+
+#[tokio::test]
 async fn the_ci_runner_is_not_wanted_without_docker_with_no_slots_or_with_no_agent_ci() {
     let f = Fixture::new();
     let a = checkout(f.root.path(), "a", "main", true);
@@ -390,4 +414,63 @@ async fn what_the_runners_own_settings_file_sets_is_not_passed() {
     std::fs::write(ci.join("settings.json"), "{}").unwrap();
     config(&f.data(), Some(3), &[(&a, "o/r", "main")]);
     assert_eq!(keys(planned(&f, Env::empty(), docker(DockerState::Ok)).await).len(), 3);
+}
+
+#[test]
+fn a_binary_beside_the_agent_wins_over_the_data_folders_bin() {
+    let f = Fixture::new();
+    let beside = script(&f.exe_dir(), "retaskable-ci", "exit 0");
+    script(&f.data().join("bin"), "retaskable-ci", "exit 0");
+    let spec = ci_spec(&f.data());
+    let found = find_binary(&spec, &Env::empty(), Some(&f.exe_dir()), &f.data());
+    assert_eq!(found, Some(beside));
+}
+
+#[test]
+fn the_override_variable_names_the_binary_even_when_it_is_missing_and_blank_is_ignored() {
+    let f = Fixture::new();
+    script(&f.data().join("bin"), "retaskable-ci", "exit 0");
+    let spec = ci_spec(&f.data());
+    let missing = f.out("nowhere").display().to_string();
+    let env = Env::from_pairs([(spec.bin_var, missing)]);
+    assert_eq!(
+        find_binary(&spec, &env, None, &f.data()),
+        None,
+        "no fallback past a bad override"
+    );
+    let blank = Env::from_pairs([(spec.bin_var, "  ".to_string())]);
+    assert!(find_binary(&spec, &blank, None, &f.data()).is_some());
+}
+
+#[test]
+fn switched_off_needs_a_non_empty_value() {
+    let f = Fixture::new();
+    let spec = ci_spec(&f.data());
+    assert!(!switched_off(&spec, &Env::empty()));
+    assert!(!switched_off(&spec, &Env::from_pairs([(spec.off_var, String::new())])));
+    assert!(switched_off(&spec, &Env::from_pairs([(spec.off_var, "0".to_string())])));
+}
+
+#[test]
+fn the_log_is_made_with_its_folder_and_appended_to_while_small() {
+    use std::io::Write;
+    let f = Fixture::new();
+    let log = f.out("deep").join("er").join("agent.log");
+    writeln!(open_log(&log).unwrap(), "one").unwrap();
+    writeln!(open_log(&log).unwrap(), "two").unwrap();
+    assert_eq!(std::fs::read_to_string(&log).unwrap(), "one\ntwo\n");
+}
+
+#[test]
+fn a_log_over_the_limit_moves_to_dot_one_replacing_the_last() {
+    let f = Fixture::new();
+    let log = f.out("agent.log");
+    let old = f.out("agent.log.1");
+    std::fs::write(&old, "stale").unwrap();
+    std::fs::File::create(&log).unwrap().set_len(LOG_LIMIT + 1).unwrap();
+    assert_eq!(open_log(&log).unwrap().metadata().unwrap().len(), 0);
+    assert_eq!(std::fs::metadata(&old).unwrap().len(), LOG_LIMIT + 1);
+    // Exactly at the limit stays put.
+    std::fs::File::create(&log).unwrap().set_len(LOG_LIMIT).unwrap();
+    assert_eq!(open_log(&log).unwrap().metadata().unwrap().len(), LOG_LIMIT);
 }

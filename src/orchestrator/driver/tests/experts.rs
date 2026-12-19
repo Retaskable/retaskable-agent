@@ -2,19 +2,19 @@
 //! host whose turns are scripted.
 use super::*;
 use crate::config::ProjectConfig;
-use crate::engines::engine::{EventKind, SessionEvent};
 use crate::expert::claude_sessions::Continued;
-use crate::expert::history::Turn;
 use crate::expert::{Question, Reply};
 use crate::implementer::publish::Published;
 use crate::orchestrator::driver::{ExpertHost, ExpertJob, HelperJob, Opened, ShipJob, TurnEnd, WorkRead};
 use crate::view::{ExpertAction, ExpertCommand};
+use std::collections::BTreeSet;
 use tokio::sync::Notify;
 use tokio::sync::mpsc::UnboundedReceiver;
 
 #[derive(Debug, Clone)]
 struct Ran {
     message: String,
+    said: Option<crate::engines::Said>,
     session_id: Option<String>,
     prepare: bool,
     from_branch: bool,
@@ -65,12 +65,15 @@ struct Host {
     /// What the work read answers, and each read asked: (lane, helpers).
     read: Mutex<WorkRead>,
     reads: Mutex<Vec<(Option<u32>, u32)>>,
+    /// The items with run files on disk: those a turn has answered.
+    ran: Arc<Mutex<BTreeSet<String>>>,
 }
 
 impl ExpertHost for Host {
     fn turn(&self, mut job: ExpertJob) -> BoxFuture<'static, TurnEnd> {
         self.jobs.lock().unwrap().push(Ran {
             message: job.message.clone(),
+            said: job.said.clone(),
             session_id: job.session_id.clone(),
             prepare: job.prepare,
             from_branch: job.from_branch,
@@ -88,6 +91,7 @@ impl ExpertHost for Host {
         );
         let steered = self.steered.clone();
         let steer_turn = self.steer_turn.lock().unwrap().clone();
+        let ran = self.ran.clone();
         async move {
             if steering && let Some(mut input) = job.steer.take() {
                 if closed {
@@ -121,6 +125,7 @@ impl ExpertHost for Host {
             if limited {
                 return TurnEnd::Limited("You've hit your limit".into());
             }
+            ran.lock().unwrap().insert(job.item.clone());
             TurnEnd::Done {
                 session_id: job.session_id.unwrap_or_else(|| "sess-1".into()),
                 reply: Reply {
@@ -178,27 +183,6 @@ impl ExpertHost for Host {
         .boxed()
     }
 
-    fn history(
-        &self,
-        _: &ProjectConfig,
-        _: &str,
-        session_id: Option<&str>,
-        from: Option<&str>,
-    ) -> BoxFuture<'static, (Vec<Turn>, Vec<Turn>)> {
-        let said = |at: i64, text: &str, saying: Option<&str>| Turn {
-            at,
-            events: vec![SessionEvent {
-                at,
-                kind: EventKind::Text,
-                text: text.into(),
-            }],
-            said: saying.map(str::to_string),
-        };
-        let earlier = from.map(|f| vec![said(10, &format!("earlier {f}"), Some("Fix it"))]);
-        let own = session_id.map(|id| vec![said(100, &format!("first {id}"), None), said(200, "second", None)]);
-        async move { (earlier.unwrap_or_default(), own.unwrap_or_default()) }.boxed()
-    }
-
     fn helper(&self, job: HelperJob) -> BoxFuture<'static, crate::expert::helpers::Ended> {
         use crate::expert::helpers::Ended;
         self.helper_runs
@@ -251,8 +235,13 @@ async fn ex() -> Ex {
 }
 
 async fn ex_lanes(lanes: u32) -> Ex {
+    ex_projects(lanes, 1).await
+}
+
+/// The sessions are `p0`'s; any more projects share its store.
+async fn ex_projects(lanes: u32, projects: usize) -> Ex {
     let (base, st) = store().await;
-    let mut rig = rig(lanes, &[&base]);
+    let mut rig = rig(lanes, &vec![base.as_str(); projects]);
     rig.go_live();
     let host = Arc::new(Host::default());
     rig.machine.experts = Some(host.clone());
@@ -375,10 +364,14 @@ const ID: &str = "expert-fix-it";
 mod backlog;
 mod fake_store;
 use fake_store::{St, store};
+mod at_once;
 mod carry;
+mod expert_only;
 mod helpers;
 mod history;
 mod limit;
+mod no_experts;
+mod pick_up;
 mod pictures;
 mod ship;
 mod ship_runs;
@@ -456,6 +449,19 @@ async fn a_later_message_resumes_the_session_with_just_its_words() {
         (j.message.as_str(), j.session_id.as_deref(), j.prepare),
         ("and the tests", Some("sess-1"), false)
     );
+    let said: Vec<_> = x
+        .jobs()
+        .into_iter()
+        .filter_map(|j| j.said)
+        .map(|s| (s.by, s.text))
+        .collect();
+    assert_eq!(
+        said.len(),
+        2,
+        "each turn keeps what the person said, for the session's history"
+    );
+    assert!(said.iter().all(|(by, _)| by == "ada"), "{said:?}");
+    assert_eq!(said[1].1, x.jobs()[1].message);
 }
 
 #[tokio::test]

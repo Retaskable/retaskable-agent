@@ -72,6 +72,30 @@ fn icons(build: Option<&Build>, exe: &Path, os: OsKind) -> Icons {
     .map(|s| encode_icon(&load_tray_icon(s, build, exe, os)))
 }
 
+/// `retaskable-window` beside the executable (or in a `.app`'s `Contents/MacOS`), in a release build.
+fn window_beside(build: Option<&Build>, exe: Option<&Path>, env: &Env) -> Option<Arc<dyn super::agent::AppWindow>> {
+    let name = if cfg!(windows) {
+        "retaskable-window.exe"
+    } else {
+        "retaskable-window"
+    };
+    let program = exe?.parent()?.join(name);
+    let build = build?;
+    let origin = match build.environment {
+        crate::release::Environment::Staging => "https://staging.retaskable.com",
+        crate::release::Environment::Production => "https://retaskable.com",
+    };
+    program.is_file().then(|| {
+        let file = crate::link_beacon::file_in(&crate::release::data_dir(build, env));
+        Arc::new(super::agent::WindowProcess::new(
+            program,
+            origin.into(),
+            file,
+            crate::link::machine_name(env),
+        )) as _
+    })
+}
+
 type LoginParts = (Option<Arc<dyn super::agent::Login>>, Option<std::path::PathBuf>);
 
 /// Start at login and Open the log are a Linux release build's (macOS and Windows have the installer's and the
@@ -94,7 +118,18 @@ fn login(build: Option<&Build>, exe: Option<&Path>, env: &Env) -> LoginParts {
     (Some(Arc::new(StartAtLogin::new(file, text))), Some(log))
 }
 
-#[cfg(not(target_os = "linux"))]
+#[cfg(target_os = "macos")]
+fn login(build: Option<&Build>, exe: Option<&Path>, env: &Env) -> LoginParts {
+    use crate::start_at_login::{StartAtLogin, mac_login_entry};
+    let (Some(build), Some(exe)) = (build, exe) else {
+        return (None, None);
+    };
+    let (file, text) = mac_login_entry(build, &env.get("HOME").unwrap_or_default(), &exe.to_string_lossy());
+    let log = crate::release::logs_dir(build, env).join("retaskable.log");
+    (Some(Arc::new(StartAtLogin::new(file, text))), Some(log))
+}
+
+#[cfg(not(any(target_os = "linux", target_os = "macos")))]
 fn login(_: Option<&Build>, _: Option<&Path>, _: &Env) -> LoginParts {
     (None, None)
 }
@@ -159,6 +194,14 @@ pub async fn boot(b: Boot<'_>) -> Option<Shutdown> {
         }
     };
     let (login, log_file) = login(b.build, b.exe, b.env);
+    let is_release = login.is_some();
+    // Start at login, Keep awake and the log are on the settings page's **This computer** card, not the tray's.
+    b.settings.set_computer(crate::settings_server::Computer {
+        login,
+        keep_awake: b.keep_awake,
+        log_file,
+        windows: cfg!(windows),
+    });
     let quit: Arc<dyn Quit> = Arc::new(TrayQuit {
         now: b.quit_now,
         exit: b.exit,
@@ -168,27 +211,33 @@ pub async fn boot(b: Boot<'_>) -> Option<Shutdown> {
     } else {
         Arc::new(SystemOpener)
     };
+    let clouds: Vec<CloudSlot> = b
+        .clouds
+        .into_iter()
+        .map(|(url, conn)| CloudSlot {
+            name: crate::link::environment_name(&url).into(),
+            url,
+            conn: Arc::new(conn),
+        })
+        .collect();
+    // **Forget** is on the settings page, not the tray's: it is given the same connections.
+    b.settings.set_clouds(
+        clouds
+            .iter()
+            .map(|c| (c.url.clone(), c.conn.clone() as Arc<dyn super::agent::CloudConn>))
+            .collect(),
+    );
     let deps = TrayDeps {
         view: b.view,
-        clouds: b
-            .clouds
-            .into_iter()
-            .map(|(url, conn)| CloudSlot {
-                name: crate::link::environment_name(&url).into(),
-                url,
-                conn: Arc::new(conn),
-            })
-            .collect(),
+        clouds,
         links: Arc::new(b.links),
         sessions: b.sessions,
         restart: b.restart,
         opener,
         quit: quit.clone(),
         settings: b.settings,
-        login,
-        keep_awake: b.keep_awake,
-        log_file,
-        windows: cfg!(windows),
+        is_release,
+        window: window_beside(b.build, b.exe, b.env),
         link_backlog: b.link_backlog,
     };
     let Some(bin) = bin else {

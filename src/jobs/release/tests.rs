@@ -178,7 +178,9 @@ async fn a_range_with_something_for_the_readers_runs_the_writer_and_answers_its_
     }));
     let res = json!({ "status": "ok", "intro": "Charts arrived.", "highlights": [], "entries": [] });
     let out = release_job(&job(args()), true, &g, &w, |spec| async move {
-        assert!(spec.prompt.contains("o/r") && spec.prompt.contains("2026-11-10"));
+        // The prompt names the range's days in this computer's own timezone, so the expectation reads it the same way.
+        let from = crate::release_notes::local_day("2026-11-10T00:00:00.000Z");
+        assert!(spec.prompt.contains("o/r") && spec.prompt.contains(&from));
         assert_eq!(spec.model, "haiku");
         Ok(test_result(true, "success", Some(res), None))
     })

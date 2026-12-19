@@ -4,7 +4,8 @@ use crate::env::Env;
 /// The variable that switches the orchestrator on.
 pub const MODE_VAR: &str = "RETASKABLE_ORCHESTRATOR";
 
-/// What the orchestrator may do. Off by default, so installing a build never starts it by surprise.
+/// What the orchestrator may do. Off by default in a build from source; a release build runs on `runs` (pieces.md, "The default").
+/// Installing still starts nothing by surprise: work is taken only once the computer is linked, a project added and its commands approved.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum OrchestratorMode {
     /// Nothing runs.
@@ -24,8 +25,13 @@ impl OrchestratorMode {
     /// The mode `RETASKABLE_ORCHESTRATOR` names (`off`, `dry`, `claim` or `runs`, any case), and a warning
     /// for a value that is none of them, which counts as `off`.
     pub fn from_env(env: &Env) -> (Self, Option<String>) {
+        Self::from_env_for(env, false)
+    }
+
+    /// As [`from_env`](Self::from_env), for a release build or not: with the variable unset a release build is `runs`, a build from source `off`.
+    pub fn from_env_for(env: &Env, release: bool) -> (Self, Option<String>) {
         let Some(raw) = env.get(MODE_VAR) else {
-            return (Self::Off, None);
+            return (if release { Self::Runs } else { Self::Off }, None);
         };
         match raw.trim().to_ascii_lowercase().as_str() {
             "off" => (Self::Off, None),
@@ -51,8 +57,8 @@ impl OrchestratorMode {
     }
 
     /// Reads the mode and logs it once, with the warning or the note that `claim` isn't built.
-    pub fn read_and_log(env: &Env) -> Self {
-        let (mode, warning) = Self::from_env(env);
+    pub fn read_and_log(env: &Env, release: bool) -> Self {
+        let (mode, warning) = Self::from_env_for(env, release);
         if let Some(w) = warning {
             tracing::warn!("{w}");
         }

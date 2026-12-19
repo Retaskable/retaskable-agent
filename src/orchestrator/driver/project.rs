@@ -293,6 +293,12 @@ pub struct ProjectLoop {
     pub(super) build_play: super::build_play::BuildPlay,
     /// The spec draft running now, if any (`drafts.rs`): its ids only, in memory.
     pub(super) draft: Option<super::drafts::RunningDraft>,
+    /// Waits out a draft the store keeps refusing (draft_backoff.rs).
+    pub(super) draft_backoff: super::draft_backoff::DraftBackoff,
+    /// When this project's ideas were last listed for raw ones and each last read (ideas/bug_sort.rs).
+    pub(super) sort_tries: crate::ideas::bug_sort::Tries,
+    /// What this project's Map build and send came to (map_pass.rs).
+    pub(super) map: super::map_pass::MapKeep,
     /// Store failures of the draft and ask tasks, written to the event log by [`Self::drain_failures`].
     pub(super) failures: crate::backlog::failures::Failures,
     /// Approve and Merge presses being carried out, and the items of drafts merged since the store last took headers.
@@ -399,7 +405,7 @@ impl ProjectLoop {
             main_look: Default::default(),
             agent_ci: false,
             unreleased: store.unreleased(),
-            unreleased_since: store.unreleased_since(crate::telemetry::now_ms() / 1000),
+            unreleased_since: store.unreleased_since(crate::telemetry::now_secs()),
             #[cfg(test)]
             clock: None,
             unskipped: Default::default(),
@@ -449,6 +455,9 @@ impl ProjectLoop {
             restarting: BTreeMap::new(),
             build_play: Default::default(),
             draft: None,
+            draft_backoff: Default::default(),
+            sort_tries: Default::default(),
+            map: Default::default(),
             failures: Default::default(),
             landing: super::land::Landing::with_revisions(revisions),
             triaging: Default::default(),
@@ -528,6 +537,9 @@ impl ProjectLoop {
                 if let Err(e) = gates.consider(&self.id, settings.as_ref(), &self.file_project) {
                     tracing::warn!("{}: saving the allowed commands: {e:#}", self.id);
                 }
+                // The computer's trust level (auto-projects.md section 5.2): Full auto approves what waits now, Guarded auto
+                // has it judged; the next pass lays the approved commands over the config.
+                gates.auto(&self.id);
             }
             Some(Err(e)) => self.store_error("settings_get", &e),
             None => {}

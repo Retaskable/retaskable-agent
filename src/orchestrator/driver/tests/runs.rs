@@ -595,13 +595,26 @@ async fn a_beat_stop_between_polls_ends_the_run_and_starts_no_more_gh() {
         }
         tokio::time::sleep(Duration::from_millis(25)).await;
     }
-    // The poll's gh has finished and the task sleeps.
-    tokio::time::sleep(Duration::from_millis(300)).await;
-    let before = w::calls(dir.path()).len();
     script.lock().unwrap().beat = json!({ "w1": "stop" });
-    pass(&mut rig, &*starter, t0 + Duration::from_secs(61)).await;
-    tokio::time::sleep(Duration::from_millis(2500)).await;
-    pass(&mut rig, &*starter, t0 + Duration::from_secs(62)).await;
+    // A slow machine may poll a few more times before the stop is seen: count from when the run has ended.
+    for _ in 0..200 {
+        pass(&mut rig, &*starter, t0 + Duration::from_secs(61)).await;
+        if !script.lock().unwrap().args("run_done").is_empty() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(25)).await;
+    }
+    // A read that was in flight when the stop came registers its `gh` tree after that pass; the loop cuts it on a later
+    // pass (the driver passes every moment). Keep passing until that read is over, then count.
+    for _ in 0..60 {
+        pass(&mut rig, &*starter, t0 + Duration::from_secs(62)).await;
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    let before = w::calls(dir.path()).len();
+    for _ in 0..50 {
+        pass(&mut rig, &*starter, t0 + Duration::from_secs(62)).await;
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
     assert_eq!(w::calls(dir.path()).len(), before, "no gh after the stop");
     let done = script.lock().unwrap().args("run_done");
     assert_eq!(done.len(), 1, "{done:?}");

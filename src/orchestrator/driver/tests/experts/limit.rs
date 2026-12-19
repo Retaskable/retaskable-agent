@@ -50,8 +50,8 @@ async fn a_turn_at_the_limit_with_a_message_queued_holds_it_and_says_when_it_goe
 #[tokio::test]
 async fn a_held_queue_goes_when_the_time_comes() {
     let mut x = ex().await;
-    // No reset time is known here, so the hold lasts the floor.
-    x.rig.lp(0).experts.limit_floor = Some(Duration::from_millis(300));
+    // No reset time is known here, so the hold lasts the floor: long enough that a slow machine can't run it out during quiet().
+    x.rig.lp(0).experts.limit_floor = Some(Duration::from_millis(1500));
     limited_with_one_queued(&mut x).await;
     x.host.limited.store(false, Ordering::SeqCst);
     x.quiet().await;
@@ -85,8 +85,10 @@ async fn a_new_message_from_the_person_tries_again_at_once() {
     limited_with_one_queued(&mut x).await;
     x.host.limited.store(false, Ordering::SeqCst);
     x.say("m2", ID, "third", false);
-    x.until("the oldest sent", |x| x.jobs().len() == 2).await;
-    assert_eq!(x.jobs()[1].message, "second", "first in, first out");
+    // One lap can run both: the command is carried out early in it, and the session has its own pass later.
+    x.until("both sent", |x| x.jobs().len() == 3).await;
+    let sent: Vec<String> = x.jobs()[1..].iter().map(|j| j.message.clone()).collect();
+    assert_eq!(sent, ["second", "third"], "first in, first out");
 }
 
 #[tokio::test]

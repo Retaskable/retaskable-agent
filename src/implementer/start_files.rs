@@ -28,6 +28,13 @@ fn is_markdown(path: &str) -> bool {
     path.to_lowercase().ends_with(".md")
 }
 
+/// Whether `candidate` names a place inside the repo: not absolute (`Path::join` would swap the
+/// root for it and read any file on the machine) and with no `..` step out of it.
+fn stays_in_repo(candidate: &str) -> bool {
+    let rooted = candidate.starts_with(['/', '\\']);
+    !rooted && !Path::new(candidate).is_absolute() && !candidate.split(['/', '\\']).any(|part| part == "..")
+}
+
 fn to_forward_slashes(p: &Path) -> String {
     p.components()
         .map(|c| c.as_os_str().to_string_lossy().into_owned())
@@ -41,7 +48,7 @@ pub fn item_spec_files(spec_refs: &[String], root: &Path) -> Vec<String> {
     let mut seen = HashSet::new();
     spec_refs
         .iter()
-        .filter(|r| is_markdown(r) && seen.insert(r.as_str()))
+        .filter(|r| is_markdown(r) && stays_in_repo(r) && seen.insert(r.as_str()))
         .filter(|r| root.join(r).is_file())
         .cloned()
         .collect()
@@ -51,6 +58,9 @@ pub fn item_spec_files(spec_refs: &[String], root: &Path) -> Vec<String> {
 /// short word-character extension (`src/foo.rs`, `Cargo.toml`), ruling out flags (`--max-turns`,
 /// no dot), shell examples (`cargo test`, no dot) and calls (`session.save()`, has `(`).
 fn looks_like_a_path(candidate: &str) -> bool {
+    if !stays_in_repo(candidate) {
+        return false;
+    }
     if candidate.chars().any(|c| "()[]{}<>\"'=,;:!?*|&".contains(c)) {
         return false;
     }
@@ -235,6 +245,7 @@ pub struct StartFiles {
 pub async fn build(git_bin: &Path, root: &Path, base_ref: &str, item: &Item) -> StartFiles {
     let spec_files = item_spec_files(&item.spec_refs, root);
     let mut files = spec_files.clone();
+    files.truncate(MAX_FILES);
 
     for f in slice_changed_files(git_bin, root, base_ref, &item.id).await {
         if files.len() >= MAX_FILES {
@@ -290,7 +301,7 @@ pub fn render(start: &StartFiles) -> String {
         for sc in &start.changed {
             out.push_str(&format!("{}:\n", sc.spec));
             for c in &sc.commits {
-                let short = &c.sha[..c.sha.len().min(7)];
+                let short = crate::backlog::runs::short_sha(&c.sha);
                 out.push_str(&format!("- {short} {} ({})\n", c.subject, c.date));
             }
         }
@@ -398,6 +409,22 @@ mod tests {
                         `session.save()` or `docs/specs/missing.rs`.";
         let found = named_code_paths("docs/specs/x.md", content, dir.path());
         assert_eq!(found, vec!["src/a.rs".to_string(), "docs/specs/local.rs".to_string()]);
+    }
+
+    #[test]
+    fn paths_outside_the_repo_are_never_read() {
+        let outside = tempfile::tempdir().unwrap();
+        std::fs::write(outside.path().join("secret.md"), "x").unwrap();
+        std::fs::write(outside.path().join("secret.rs"), "x").unwrap();
+        let abs_md = outside.path().join("secret.md").to_string_lossy().into_owned();
+        let abs_rs = outside.path().join("secret.rs").to_string_lossy().into_owned();
+
+        let repo = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(repo.path().join("docs")).unwrap();
+        std::fs::write(repo.path().join("top.rs"), "x").unwrap();
+        let content = format!("`{abs_rs}` `../top.rs` `docs/../top.rs`");
+        assert!(named_code_paths("docs/x.md", &content, repo.path()).is_empty());
+        assert!(item_spec_files(&[abs_md, "../x.md".to_string()], repo.path()).is_empty());
     }
 
     #[test]
@@ -569,6 +596,21 @@ mod tests {
                 "docs/specs/x/local.rs".to_string()
             ]
         );
+    }
+
+    #[tokio::test]
+    async fn build_lists_at_most_the_cap_even_when_the_item_links_more_specs() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(dir.path().join("docs/specs")).unwrap();
+        let refs: Vec<String> = (0..MAX_FILES + 3).map(|i| format!("docs/specs/s{i}.md")).collect();
+        for r in &refs {
+            std::fs::write(dir.path().join(r), "# S\n").unwrap();
+        }
+        let missing = dir.path().join("no_git");
+        let refs: Vec<&str> = refs.iter().map(String::as_str).collect();
+        let start = build(&missing, dir.path(), "origin/main", &item("7", &refs)).await;
+        assert_eq!(start.files.len(), MAX_FILES);
+        assert_eq!(start.files[0], "docs/specs/s0.md");
     }
 
     #[test]

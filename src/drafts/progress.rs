@@ -116,23 +116,22 @@ pub fn scan(lines: &[(i64, Value)]) -> Live {
             let found = heading(input);
             match written.get(path) {
                 None => {
-                    let title = cut(&found.clone().unwrap_or_else(|| plain_name(path)));
-                    written.insert(path.to_string(), format!("Writing {title}"));
-                    out.push(Line {
-                        at: *at,
-                        line: cut(&format!("Writing {}", found.unwrap_or_else(|| plain_name(path)))),
-                    });
+                    let name = found.unwrap_or_else(|| plain_name(path));
+                    let title = cut(&name);
+                    // What `written` holds is the line as `out` has it (cut whole), so a rename finds it.
+                    let line = cut(&format!("Writing {name}"));
+                    written.insert(path.to_string(), line.clone());
+                    out.push(Line { at: *at, line });
                     piece_at.insert(path.to_string(), pieces.len());
                     pieces.push(title);
                 }
                 Some(_) => {
                     if let Some(h) = found {
                         // The same file again: its line is renamed, never added.
-                        let old = written
-                            .insert(path.to_string(), format!("Writing {}", cut(&h)))
-                            .unwrap_or_default();
+                        let line = cut(&format!("Writing {h}"));
+                        let old = written.insert(path.to_string(), line.clone()).unwrap_or_default();
                         if let Some(l) = out.iter_mut().find(|l| l.line == old) {
-                            l.line = cut(&format!("Writing {h}"));
+                            l.line = line;
                         }
                         if let Some(&i) = piece_at.get(path) {
                             pieces[i] = cut(&h);
@@ -163,6 +162,30 @@ mod tests {
 
     fn lines(live: &Live) -> Vec<&str> {
         live.lines.iter().map(|l| l.line.as_str()).collect()
+    }
+
+    #[test]
+    fn a_long_heading_written_again_renames_its_line_instead_of_adding_one() {
+        let long = "A".repeat(120);
+        let live = scan(&[
+            tool(
+                1,
+                "Write",
+                json!({ "file_path": "docs/specs/a.md", "content": format!("# {long}") }),
+            ),
+            tool(
+                2,
+                "Edit",
+                json!({ "file_path": "docs/specs/a.md", "new_string": format!("# {long}B") }),
+            ),
+            tool(
+                3,
+                "Edit",
+                json!({ "file_path": "docs/specs/a.md", "new_string": "# Short" }),
+            ),
+        ]);
+        assert_eq!(lines(&live), ["Writing Short"]);
+        assert_eq!(live.pieces, ["Short"]);
     }
 
     #[test]

@@ -11,8 +11,9 @@ use std::time::Duration;
 use serde_json::{Value, json};
 
 use super::{ReadError, Reading};
+use crate::backlog::runs::short_sha;
 use crate::config::{DeployTarget, ProjectConfig};
-use crate::promote::{self, NOTHING_TO_PROMOTE, git, merges_to_production, short, site};
+use crate::promote::{self, NOTHING_TO_PROMOTE, git, merges_to_production, site};
 
 /// How many commits the panel lists, and how many deploys it shows.
 const MAX_BEHIND: usize = 50;
@@ -137,7 +138,7 @@ async fn rules_or_why(cx: &Reading, branch: &str) -> String {
 async fn git_check(repo: &Path, staging: &str, production: &str, sha: &str) -> Option<String> {
     let (stage, prod) = (format!("origin/{staging}"), format!("origin/{production}"));
     if !git::is_ancestor(repo, sha, &stage).await.unwrap_or(false) {
-        return Some(format!("{} isn't on {staging}", short(sha)));
+        return Some(format!("{} isn't on {staging}", short_sha(sha)));
     }
     if git::is_ancestor(repo, sha, &prod).await.unwrap_or(false) {
         return Some("Up to date".into());

@@ -24,7 +24,8 @@ pub use concurrency::ModelConcurrency;
 pub use machine::{
     CloudConfig, CursorModels, DEFAULT_EXPERT_IDLE_MINUTES, DEFAULT_PORT, Engine, EngineChoiceConfig, LaneEngine,
     LocalModelConfig, MachineConfig, ModelsConfig, RoleEngines, ci_slots, collapse_engine_choice, cursor_models,
-    engine_choice, lanes, local_model, poll_interval_sec, port, releases_switch, tier_models,
+    engine_choice, expert_only, lanes, local_model, no_experts, no_experts_set, poll_interval_sec, port,
+    releases_switch, tier_models, trust,
 };
 pub(crate) use machine::{
     ci_slots_in_range, parse_engine, poll_interval_in_range, port_in_range, valid_cursor_model_name, valid_local_url,

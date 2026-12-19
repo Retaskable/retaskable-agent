@@ -484,6 +484,7 @@ async fn session(
             .join(format!("{id}-{}.jsonl", crate::telemetry::now_ms())),
         lane: None,
         append: false,
+        said: None,
     };
     let engine = engine_of(Some(job.engine))?;
     let quiet = watch_for(project, job.engine);
@@ -531,6 +532,12 @@ async fn build(job: &Job, cwd: &Path, branch: &str) -> Result<(RunOutcome, Value
     let base_ref = format!("origin/{base}");
     let where_to_start = start_files::render(
         &start_files::build(crate::git_bin::program(), cwd, &base_ref, &piece_item(&job.piece)).await,
+    );
+    // The plan's size budget, when the piece names its plan (`draftId`) and the plan has one (`budget::text`).
+    let where_to_start = crate::budget::kept::with_budget_text(
+        &crate::paths::project_dir(&job.data_dir, &job.project.id_or_derived()),
+        job.piece.other.get("draftId").and_then(Value::as_str),
+        where_to_start,
     );
     let sync = sync_of(job).is_some();
     let chore = chore_of(&job.piece).filter(|c| c.has_prompt() && (sync || c.kind != ChoreKind::SyncMain));
@@ -629,13 +636,12 @@ async fn build(job: &Job, cwd: &Path, branch: &str) -> Result<(RunOutcome, Value
             gated = gate_rounds(&rounds, next, &resume).await?;
             continue;
         }
-        // Still none: asked with "Follow the brief". Every question obvious: the end carries the answers for the loop to send.
+        // Still none: asked with "Follow the brief". Every question with a recommendation a session may take: the end carries the answers for the loop to send.
         let mut auto_answer = None;
         if let Ok(r) = &mut a.answer
             && r.status == "needs_clarification"
         {
-            let max = job.project.tuning.store.as_ref().map(|t| t.max_reasks);
-            auto_answer = super::piece_ask::auto_answer(&job.piece, job.kind, max, &r.questions);
+            auto_answer = super::piece_ask::auto_answer(&job.piece, job.kind, &r.questions);
             crate::obvious::fill_options(&mut r.questions);
         }
         if let Ok(r) = &a.answer
@@ -810,7 +816,7 @@ fn not_the_change_end(r: &crate::implementer::ImplementerResult) -> (RunOutcome,
     let failing: Vec<String> = r
         .failing
         .iter()
-        .map(|f| f.trim().chars().take(FAILING_LEN).collect::<String>())
+        .map(|f| crate::text::truncate(f.trim(), FAILING_LEN))
         .filter(|f| !f.is_empty())
         .take(FAILING_MAX)
         .collect();

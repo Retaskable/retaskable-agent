@@ -134,6 +134,77 @@ fn ci_slots_prefers_the_env_then_the_file_then_the_default_of_1() {
 }
 
 #[test]
+fn expert_only_prefers_the_env_then_the_file_and_is_off_by_default() {
+    let mut cfg = ConfigFile::default();
+    assert!(!expert_only(&cfg, &Env::empty()));
+    cfg.machine.expert_only = Some(true);
+    assert!(expert_only(&cfg, &Env::empty()));
+    for (v, want) in [
+        ("1", true),
+        ("TRUE", true),
+        ("yes", true),
+        ("on", true),
+        ("0", false),
+        ("False", false),
+        ("no", false),
+        ("off", false),
+    ] {
+        assert_eq!(
+            expert_only(&cfg, &Env::from_pairs([("RETASKABLE_EXPERT_ONLY", v)])),
+            want,
+            "{v}"
+        );
+    }
+    // Anything else falls through to the file.
+    assert!(expert_only(
+        &cfg,
+        &Env::from_pairs([("RETASKABLE_EXPERT_ONLY", "maybe")])
+    ));
+    cfg.machine.expert_only = None;
+    assert!(!expert_only(
+        &cfg,
+        &Env::from_pairs([("RETASKABLE_EXPERT_ONLY", "maybe")])
+    ));
+}
+
+#[test]
+fn no_experts_prefers_the_env_then_the_file_is_off_by_default_and_expert_only_wins() {
+    let mut cfg = ConfigFile::default();
+    assert!(!no_experts(&cfg, &Env::empty()));
+    cfg.machine.no_experts = Some(true);
+    assert!(no_experts(&cfg, &Env::empty()));
+    for (v, want) in [("1", true), ("ON", true), ("0", false), ("off", false), ("maybe", true)] {
+        assert_eq!(
+            no_experts(&cfg, &Env::from_pairs([("RETASKABLE_NO_EXPERTS", v)])),
+            want,
+            "{v}"
+        );
+    }
+    let both = Env::from_pairs([("RETASKABLE_EXPERT_ONLY", "1")]);
+    assert!(!no_experts(&cfg, &both), "expert only wins");
+    assert!(no_experts_set(&cfg, &both));
+    let cfg = crate::config::parse(r#"{"version":2,"projects":[],"noExperts":"yes"}"#).unwrap();
+    assert_eq!(cfg.machine.no_experts, None);
+}
+
+#[test]
+fn a_file_expert_only_that_is_not_a_boolean_is_dropped_and_ci_slots_is_0_while_it_is_on() {
+    let cfg = crate::config::parse(r#"{"version":2,"projects":[],"expertOnly":"yes","ciSlots":3}"#).unwrap();
+    assert_eq!(cfg.machine.expert_only, None);
+    assert_eq!(ci_slots(&cfg, &Env::empty()), 3);
+    let cfg = crate::config::parse(r#"{"version":2,"projects":[],"expertOnly":true,"ciSlots":3}"#).unwrap();
+    assert_eq!(ci_slots(&cfg, &Env::empty()), 0);
+    assert_eq!(ci_slots(&cfg, &Env::from_pairs([("RETASKABLE_CI_SLOTS", "5")])), 0);
+    assert_eq!(
+        ci_slots(
+            &cfg,
+            &Env::from_pairs([("RETASKABLE_EXPERT_ONLY", "off"), ("RETASKABLE_CI_SLOTS", "5")])
+        ),
+        5
+    );
+}
+
+#[test]
 fn ci_slots_accepts_0_to_8_and_anything_else_falls_through() {
     let mut cfg = ConfigFile::default();
     cfg.machine.ci_slots = 2;
@@ -469,4 +540,175 @@ fn the_release_switch_is_the_environments_over_the_files_and_a_bad_word_falls_th
     assert_eq!(releases_switch(&off, &env("YES")), Some(true));
     assert_eq!(releases_switch(&default, &env("0")), Some(false));
     assert_eq!(releases_switch(&off, &env("sometimes")), Some(false));
+}
+
+#[test]
+fn cursor_model_names_are_letters_digits_and_a_few_marks_never_a_leading_dash() {
+    for ok in ["auto", "gpt-5", "sonnet-4.5", "claude:opus", "org/model_v2", "a-b", "0"] {
+        assert!(valid_cursor_model_name(ok), "{ok} should be valid");
+    }
+    for bad in [
+        "",
+        "-",
+        "--force",
+        "-m",
+        "two words",
+        "a;b",
+        "a$b",
+        "a\nb",
+        "model\u{e9}",
+        "a=b",
+        " gpt",
+    ] {
+        assert!(!valid_cursor_model_name(bad), "{bad:?} should be invalid");
+    }
+}
+
+#[test]
+fn engine_names_parse_trimmed_and_in_any_case_and_an_unknown_one_is_none() {
+    assert_eq!(parse_engine("claude"), Some(Engine::Claude));
+    assert_eq!(parse_engine("  Cursor\n"), Some(Engine::Cursor));
+    assert_eq!(parse_engine("PI"), Some(Engine::Pi));
+    assert_eq!(parse_engine("Codex"), Some(Engine::Codex));
+    assert_eq!(parse_engine("local"), Some(Engine::Local));
+    assert_eq!(parse_engine(""), None);
+    assert_eq!(parse_engine("default"), None);
+    assert_eq!(parse_engine("claude code"), None);
+    // A name that is shown can be typed back.
+    for e in [Engine::Claude, Engine::Cursor, Engine::Pi, Engine::Codex, Engine::Local] {
+        assert_eq!(parse_engine(&e.to_string()), Some(e));
+    }
+}
+
+#[test]
+fn lane_engine_names_parse_trimmed_and_in_any_case_and_pi_or_local_are_not_lane_picks() {
+    assert_eq!(parse_lane_engine(" DEFAULT "), Some(LaneEngine::Default));
+    assert_eq!(parse_lane_engine("Claude"), Some(LaneEngine::Claude));
+    assert_eq!(parse_lane_engine("cursor"), Some(LaneEngine::Cursor));
+    assert_eq!(parse_lane_engine("codex"), Some(LaneEngine::Codex));
+    assert_eq!(parse_lane_engine("pi"), None);
+    assert_eq!(parse_lane_engine("local"), None);
+    assert_eq!(parse_lane_engine(""), None);
+    for l in [
+        LaneEngine::Claude,
+        LaneEngine::Cursor,
+        LaneEngine::Codex,
+        LaneEngine::Default,
+    ] {
+        assert_eq!(parse_lane_engine(&l.to_string()), Some(l));
+    }
+}
+
+#[test]
+fn the_port_range_starts_at_1024() {
+    assert!(!port_in_range(0));
+    assert!(!port_in_range(1023));
+    assert!(port_in_range(1024));
+    assert!(port_in_range(u16::MAX));
+}
+
+#[test]
+fn one_unknown_entry_drops_the_whole_lane_list_in_the_file() {
+    let ok = file_with(r#"{ "engineChoice": { "lanes": ["claude", "Cursor"] } }"#);
+    assert_eq!(
+        ok.machine.engine_choice.lanes,
+        vec![LaneEngine::Claude, LaneEngine::Cursor]
+    );
+    for json in [
+        r#"{ "engineChoice": { "lanes": ["claude", "pi"] } }"#,
+        r#"{ "engineChoice": { "lanes": ["claude", 3] } }"#,
+        r#"{ "engineChoice": { "lanes": "claude" } }"#,
+    ] {
+        assert!(file_with(json).machine.engine_choice.lanes.is_empty(), "{json}");
+    }
+}
+
+#[test]
+fn poll_interval_and_ci_slots_ranges_have_exact_edges() {
+    assert!(!poll_interval_in_range(1) && poll_interval_in_range(2));
+    assert!(poll_interval_in_range(3600) && !poll_interval_in_range(3601));
+    assert!(ci_slots_in_range(0) && ci_slots_in_range(8) && !ci_slots_in_range(9));
+}
+
+#[test]
+fn poll_interval_env_out_of_range_or_unparseable_falls_to_the_file() {
+    let mut cfg = ConfigFile::default();
+    cfg.machine.poll_interval_sec = 45;
+    for bad in ["1", "3601", "soon", "-5", ""] {
+        let env = Env::from_pairs([("RETASKABLE_POLL_SEC", bad)]);
+        assert_eq!(poll_interval_sec(&cfg, &env), 45, "{bad:?}");
+    }
+    let env = Env::from_pairs([("RETASKABLE_POLL_SEC", "120")]);
+    assert_eq!(poll_interval_sec(&cfg, &env), 120);
+}
+
+#[test]
+fn ci_slots_env_wins_and_a_file_value_out_of_range_is_the_default() {
+    let mut cfg = ConfigFile::default();
+    cfg.machine.ci_slots = 99;
+    assert_eq!(ci_slots(&cfg, &Env::empty()), 1);
+    let zero = Env::from_pairs([("RETASKABLE_CI_SLOTS", "0")]);
+    assert_eq!(ci_slots(&cfg, &zero), 0);
+    let big = Env::from_pairs([("RETASKABLE_CI_SLOTS", "9")]);
+    assert_eq!(ci_slots(&cfg, &big), 1);
+    cfg.machine.ci_slots = 4;
+    assert_eq!(ci_slots(&cfg, &big), 4);
+}
+
+#[test]
+fn model_names_allow_only_the_documented_characters_and_length() {
+    assert!(valid_model_name("llama3.1:8b-instruct_q4/x"));
+    assert!(!valid_model_name(""));
+    assert!(!valid_model_name("has space"));
+    assert!(!valid_model_name("semi;colon"));
+    assert!(valid_model_name(&"a".repeat(100)));
+    assert!(!valid_model_name(&"a".repeat(101)));
+}
+
+#[test]
+fn local_urls_must_be_http_with_a_host_and_no_userinfo() {
+    assert!(valid_local_url("http://localhost:11434"));
+    assert!(valid_local_url("https://example.com/v1"));
+    assert!(valid_local_url("http://host/path@with-at"));
+    assert!(!valid_local_url("ftp://localhost"));
+    assert!(!valid_local_url("localhost:11434"));
+    assert!(!valid_local_url("http://"));
+    assert!(!valid_local_url("http:///path"));
+    assert!(!valid_local_url("http://user:pw@host/"));
+}
+
+#[test]
+fn local_model_env_turns_it_on_or_off_and_ignores_invalid_values() {
+    let mut cfg = ConfigFile::default();
+    cfg.machine.local.enabled = true;
+    cfg.machine.local.model = "file-model".into();
+    let on = Env::from_pairs([("RETASKABLE_LOCAL_MODEL", "qwen:7b")]);
+    let r = local_model(&cfg, &on);
+    assert!(r.enabled);
+    assert_eq!(r.model, "qwen:7b");
+    for off in ["off", "FALSE", "0", "No"] {
+        let env = Env::from_pairs([("RETASKABLE_LOCAL_MODEL", off)]);
+        let r = local_model(&cfg, &env);
+        assert!(!r.enabled, "{off}");
+        assert_eq!(r.model, "file-model");
+    }
+    let bad = Env::from_pairs([
+        ("RETASKABLE_LOCAL_MODEL", "bad name"),
+        ("RETASKABLE_LOCAL_URL", "http://u:p@h"),
+    ]);
+    assert_eq!(local_model(&cfg, &bad), cfg.machine.local);
+    let url = Env::from_pairs([("RETASKABLE_LOCAL_URL", "http://127.0.0.1:9999")]);
+    assert_eq!(local_model(&cfg, &url).base_url, "http://127.0.0.1:9999");
+}
+
+#[test]
+fn collapsing_the_older_engine_choice_prefers_implementer_then_default_then_first_lane() {
+    let mut old = EngineChoiceConfig::default();
+    assert_eq!(collapse_engine_choice(&old), None);
+    old.lanes = vec![LaneEngine::Default, LaneEngine::Codex, LaneEngine::Cursor];
+    assert_eq!(collapse_engine_choice(&old), Some(Engine::Codex));
+    old.default = Some(Engine::Claude);
+    assert_eq!(collapse_engine_choice(&old), Some(Engine::Claude));
+    old.roles.implementer = Some(Engine::Cursor);
+    assert_eq!(collapse_engine_choice(&old), Some(Engine::Cursor));
 }

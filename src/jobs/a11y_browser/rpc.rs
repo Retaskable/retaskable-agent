@@ -83,9 +83,9 @@ impl Rpc {
         ProcessTree::prepare(&mut command);
         let mut child = command.spawn()?;
         let tree = ProcessTree::join(&child).map_err(|e| std::io::Error::other(format!("{e:#}")))?;
-        let (stdin, stdout, stderr) = match (child.stdin.take(), child.stdout.take(), child.stderr.take()) {
-            (Some(i), Some(o), Some(e)) => (i, o, e),
-            _ => return Err(std::io::Error::other("the process has no pipes")),
+        let (Some(stdin), Some(stdout), Some(stderr)) = (child.stdin.take(), child.stdout.take(), child.stderr.take())
+        else {
+            return Err(std::io::Error::other("the process has no pipes"));
         };
         let pending = Arc::new(Mutex::new(Pending::default()));
         let (tx, mut rx) = mpsc::unbounded_channel::<String>();

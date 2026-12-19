@@ -88,6 +88,56 @@ mod tests {
         assert!(!out.contains("{{"));
     }
 
+    /// The drafter plans for the project's phase and follows its planning notes without being asked, and the plan needs
+    /// no person once approved (06.5, "The project's phase and planning notes").
+    #[test]
+    fn the_prompt_says_what_each_phase_adds_and_to_follow_the_planning_notes() {
+        let template = include_str!("../../prompts/drafter.md");
+        for words in [
+            "**Plan for the project's phase, and follow its planning notes.**",
+            "- **New** (nothing released, nobody uses it)",
+            "- **Early** (released, a few users)",
+            "- **Live** (many users)",
+            "each with the level that turns the change off",
+            "**Once approved, the plan needs no person.**",
+            "Treat each as a rule for this plan wherever it applies",
+            "Never ask the person whether to add them.",
+        ] {
+            assert!(template.contains(words), "{words}");
+        }
+        // The block the store's `planning` makes lands with the pieces, and a draft without one leaves the prompt as it was.
+        let planning = crate::drafts::planning::planning_text(
+            serde_json::json!({ "planning": { "phaseName": "Live", "requires": ["Roll it out in stages."], "notes": ["Say what happens offline."] } })
+                .as_object()
+                .unwrap(),
+        );
+        let out = build_prompt(template, "Add search", &format!("- Search\n\n{planning}"), "b", "main").unwrap();
+        assert!(out.contains("The project's phase: Live. Every plan for this project includes these steps"));
+        assert!(out.contains("- Roll it out in stages.") && out.contains("- Say what happens offline."));
+    }
+
+    /// The drafter proposes a size budget and the implementers are told the rule (spec 06.11).
+    #[test]
+    fn the_prompts_carry_the_budget_step_and_the_trim_rule() {
+        let drafter = include_str!("../../prompts/drafter.md");
+        for words in [
+            "10. **Give the plan a size budget** (`budget`)",
+            "A plan that builds code always gets `lines` and `deps`.",
+            "only when \"The project's envelope\" is given above",
+            "`budget` (step 10)",
+        ] {
+            assert!(drafter.contains(words), "{words}");
+        }
+        for template in [
+            include_str!("../../prompts/implementer.md"),
+            include_str!("../../prompts/implementer-piece.md"),
+        ] {
+            assert!(template.contains(crate::budget::text::RULE));
+        }
+        let schema = serde_json::to_string(&crate::drafts::drafter_result_schema()).unwrap();
+        assert!(schema.contains("\"budget\"") && schema.contains("\"linesChanged\""));
+    }
+
     /// Ask-simple-first: the question is plain and the reasoning goes in the summary, in both prompts that ask a person.
     #[test]
     fn both_prompts_that_ask_a_person_say_to_ask_simple_first() {

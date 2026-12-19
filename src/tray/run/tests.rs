@@ -87,10 +87,8 @@ async fn up(on_stopped: impl FnOnce(String) + Send + 'static) -> Up {
         opener: Arc::new(Nothing),
         quit: quits.clone(),
         settings: Arc::new(Nothing),
-        login: None,
-        keep_awake: None,
-        log_file: None,
-        windows: false,
+        is_release: false,
+        window: None,
         link_backlog: Arc::new(|| {}),
     };
     let agent = TrayAgent::new(deps, view.clone());

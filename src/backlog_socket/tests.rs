@@ -274,7 +274,7 @@ fn rig_with(tokens: Vec<TokenAnswer>, script: Vec<Script>, repo_id: RepoId) -> R
     let deps = Deps {
         project: "p".into(),
         tokens: tokens.clone(),
-        transport: transport.clone(),
+        transport,
         repo_id,
         pushed: Arc::new(move |p| {
             let _ = ptx.send(p);

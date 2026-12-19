@@ -13,6 +13,9 @@ use crate::env::Env;
 const LIMIT: Duration = Duration::from_secs(25);
 /// A `claude -p` call has to start Claude Code and answer: longer.
 const CLAUDE_LIMIT: Duration = Duration::from_secs(90);
+/// How long `claude auth login` is given to print its address, and then to wait for the person at the browser.
+const LOGIN_URL_WAIT: Duration = Duration::from_secs(4);
+const LOGIN_LIMIT: Duration = Duration::from_secs(600);
 
 pub trait Probes: Send + Sync {
     /// `gh api -i user`'s whole output, or why it didn't answer.
@@ -23,6 +26,10 @@ pub trait Probes: Send + Sync {
     fn claude(&self) -> BoxFuture<'static, ClaudeStatus>;
     /// One tiny `claude -p` call on the cheapest model: what it said, or why it didn't.
     fn claude_test(&self) -> BoxFuture<'static, Result<String, String>>;
+    /// Starts `claude auth login` (it opens the browser itself) and answers the sign-in address it printed, if it printed one
+    /// within a few seconds, for a computer with no browser of its own (a container). The login keeps waiting for the
+    /// person in the background; `claude` then reads as signed in (`claude auth status`) once they finish.
+    fn claude_login(&self) -> BoxFuture<'static, Result<Option<String>, String>>;
     /// Sets git's identity from the account where git has none, and says whose commits these are now.
     fn identity(&self, user: Value) -> Option<String>;
 }
@@ -149,6 +156,43 @@ impl Probes for RealProbes {
                 )),
                 Err(e) => Err(format!("Claude Code didn't answer: {e}")),
             }
+        })
+    }
+
+    fn claude_login(&self) -> BoxFuture<'static, Result<Option<String>, String>> {
+        let env = self.env.clone();
+        Box::pin(async move {
+            use tokio::io::{AsyncBufReadExt, BufReader};
+            let bin = crate::engines::resolve::resolve_claude_on_path(&env).map_err(|e| e.to_string())?;
+            let args = ["auth", "login"];
+            crate::host_call::guard_program(&bin, None, &args).map_err(|e| e.to_string())?;
+            let mut cmd = crate::spawn::tokio_command(&bin);
+            cmd.args(args)
+                .stdin(std::process::Stdio::null())
+                .stdout(std::process::Stdio::piped())
+                .stderr(std::process::Stdio::null())
+                .kill_on_drop(true);
+            let mut child = cmd.spawn().map_err(|e| format!("Claude Code didn't start: {e}"))?;
+            let mut lines = BufReader::new(child.stdout.take().ok_or("Claude Code gave no output")?).lines();
+            let url = tokio::time::timeout(LOGIN_URL_WAIT, async {
+                while let Ok(Some(line)) = lines.next_line().await {
+                    if let Some(at) = line.find("https://") {
+                        return Some(line[at..].split_whitespace().next().unwrap_or_default().to_string());
+                    }
+                }
+                None
+            })
+            .await
+            .unwrap_or(None);
+            // The login waits for the person at the browser: keep it (and drain its output) for a while, then let go.
+            tokio::spawn(async move {
+                let _ = tokio::time::timeout(LOGIN_LIMIT, async {
+                    while let Ok(Some(_)) = lines.next_line().await {}
+                    let _ = child.wait().await;
+                })
+                .await;
+            });
+            Ok(url)
         })
     }
 

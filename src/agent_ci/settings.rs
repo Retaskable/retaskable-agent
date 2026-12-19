@@ -74,7 +74,7 @@ impl Settings {
         }
         let r = if from_agent && !named && file.repos.is_empty() {
             // No project yet: resolve with a stand-in repo for the numbers, then check nothing.
-            let mut stand_in = file.clone();
+            let mut stand_in = file;
             stand_in.repos = vec![ci::Repo::parse("none/none")?];
             let mut r = ci::resolve(env, &stand_in)?;
             r.repos.clear();

@@ -84,6 +84,36 @@
     return li;
   }
 
+  // The rest of the person's projects (auto-projects.md): Ready ones have their page on retaskable.com already and are
+  // cloned when first wanted; the ones this computer can't reach say why. Check again reads the list now.
+  function check() {
+    say("Asking retaskable.com…");
+    return api("/api/projects/check", { method: "POST" })
+      .then(function () { window.setTimeout(function () { say(""); load().catch(function () {}); }, 3000); })
+      .catch(function (err) { say(err.message, true); });
+  }
+
+  function eligible(v) {
+    var e = v.eligible;
+    if (!e) return null;
+    var rows = e.ready.map(function (p) {
+      var row = h("li", "proj", h("div", "who", h("span", "name", p.repo),
+        h("div", "chips", p.cantClone ? chip("Can't clone", "warn") : chip("Ready", "ok")),
+        h("span", "why", p.cantClone || "On this computer's list; it is copied here when first needed.")));
+      if (v.canPause) row.append(button("Start working on it", "btn small", function () { return setPaused(p.id, false); }));
+      return row;
+    }).concat(e.cant.map(function (p) {
+      return h("li", "proj", h("div", "who", h("span", "name", p.repo), h("div", "chips", chip("Can't reach", "warn")),
+        h("span", "why", p.why)));
+    }));
+    var parts = [h("h3", "", "Your other projects")];
+    if (e.note) parts.push(h("p", "hint", e.note));
+    if (rows.length) { var l = h("ul", "projlist"); rows.forEach(function (r) { l.append(r); }); parts.push(l); }
+    else if (!e.note) parts.push(h("p", "hint", "No other project."));
+    if (v.canAdd) parts.push(button("Check again", "btn small", check));
+    return h("div", "field group", parts);
+  }
+
   function progress(add) {
     if (working(add)) {
       return h("p", "", h("strong", "", "Adding " + add.repo + ". "), add.step);
@@ -188,6 +218,8 @@
     var list = h("ul", "projlist");
     items.forEach(function (li) { list.append(li); });
     var parts = [items.length ? list : h("p", "hint", "No project yet.")];
+    var more = eligible(v);
+    if (more) parts.push(more);
     var shown = progress(v.add);
     if (shown) parts.push(shown);
     if (state.confirm) {

@@ -74,9 +74,10 @@ impl OwedTryout {
         format!("{item}@{}", self.merged_at)
     }
 
-    /// The `tryout_add` call, cut to the store's limits (`what` 2000, each step 1000, the title 300).
+    /// The `tryout_add` call, cut to the store's limits (`what` 2000, each step 1000, the title 300), counted in
+    /// UTF-16 units as the store does: cut by chars, emoji-heavy text would be refused and the try-out held for good.
     pub fn add(&self, item: &str) -> crate::backlog::TryoutAdd {
-        use crate::text::truncate;
+        use crate::text::truncate_utf16 as truncate;
         crate::backlog::TryoutAdd {
             item_id: item.to_string(),
             merged_at: self.merged_at.clone(),

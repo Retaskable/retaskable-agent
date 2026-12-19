@@ -111,7 +111,7 @@ async fn a_row_is_taken_over_once_though_the_store_keeps_listing_it() {
 #[tokio::test]
 async fn the_claim_carries_this_computers_claude_week_like_every_claim() {
     let (mut rig, asked, listed) = rig_with_store(claimed("help")).await;
-    let now = crate::telemetry::now_secs() as u64;
+    let now = crate::telemetry::now_secs_u64();
     rig.lp(0)
         .store
         .set_usage(json!({"unifiedWindows": {"seven_day": {"utilization": 0.4, "resetsAt": now + 86_400}}}));

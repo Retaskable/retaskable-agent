@@ -262,7 +262,7 @@ fn an_approved_rollout_runs_on_a_project_whose_config_names_no_production_target
     let allowed = AllowedCommands {
         at: 1,
         commands_version: 5,
-        values: commands_of(&json!({"deploy": store.clone()})),
+        values: commands_of(&json!({"deploy": store})),
     };
     let laid = with_allowed(
         &ProjectConfig {
@@ -367,4 +367,49 @@ fn command_lines_list_each_command_marked_new_or_changed() {
             ("automatic rollout", "traffic", "t", "removed"),
         ]
     );
+}
+
+fn map(v: serde_json::Value) -> Map {
+    v.as_object().cloned().unwrap()
+}
+
+#[test]
+fn command_changes_lists_only_fields_whose_running_value_differs() {
+    let store = map(json!({"checks": "new", "playCommand": "same"}));
+    let allowed = map(json!({}));
+    let running = map(json!({"checks": "old", "playCommand": "same"}));
+    let changes = command_changes(&store, &allowed, &running, &map(json!({})));
+    assert_eq!(
+        changes,
+        vec![CommandChange {
+            field: "checks".into(),
+            before: Some(json!("old")),
+            after: Some(json!("new")),
+        }]
+    );
+}
+
+#[test]
+fn a_field_the_store_dropped_goes_back_to_the_files_value() {
+    let store = map(json!({}));
+    let allowed = map(json!({"playCommand": "from store"}));
+    let running = map(json!({"playCommand": "from store"}));
+    let file = map(json!({"playCommand": "from file"}));
+    let changes = command_changes(&store, &allowed, &running, &file);
+    assert_eq!(changes.len(), 1);
+    assert_eq!(changes[0].before, Some(json!("from store")));
+    assert_eq!(changes[0].after, Some(json!("from file")));
+    // With nothing in the file either, it goes to none.
+    let gone = command_changes(&store, &allowed, &running, &map(json!({})));
+    assert_eq!(gone[0].after, None);
+}
+
+#[test]
+fn null_and_missing_are_the_same_and_fields_come_sorted_once() {
+    let store = map(json!({"b": null, "a": "x"}));
+    let allowed = map(json!({"a": "x", "c": 1}));
+    let running = map(json!({}));
+    let changes = command_changes(&store, &allowed, &running, &map(json!({})));
+    let fields: Vec<_> = changes.iter().map(|c| c.field.as_str()).collect();
+    assert_eq!(fields, ["a"]);
 }

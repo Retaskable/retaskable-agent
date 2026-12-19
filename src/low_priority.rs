@@ -74,7 +74,8 @@ mod tests {
     #[tokio::test]
     async fn unix_child_runs_with_a_raised_nice_value() {
         let mut cmd = low_priority_tokio("sh");
-        cmd.args(["-c", "nice"]);
+        // `ps` reads the niceness on Linux and macOS alike; a bare `nice` prints it only on Linux.
+        cmd.args(["-c", "ps -o ni= -p $$"]);
         let out = cmd.output().await.unwrap();
         let stderr = String::from_utf8_lossy(&out.stderr);
         let ni: i32 = String::from_utf8_lossy(&out.stdout)
@@ -100,7 +101,10 @@ mod tests {
     fn a_lowered_program_starts_its_children_at_below_normal() {
         let out = std::thread::spawn(|| {
             lower_self().unwrap();
-            std::process::Command::new("nice").output().unwrap()
+            std::process::Command::new("sh")
+                .args(["-c", "ps -o ni= -p $$"])
+                .output()
+                .unwrap()
         })
         .join()
         .unwrap();

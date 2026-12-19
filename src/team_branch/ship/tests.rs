@@ -201,7 +201,7 @@ fn a_branch_github_deleted_is_created_again() {
         &format!("git --git-dir='{}' update-ref -d refs/heads/dev\n", fx.origin.display()),
     );
     assert_eq!(fx.ship(&[]).unwrap(), None);
-    assert_eq!(fx.origin_has("dev"), Some(fx.main.clone()));
+    assert_eq!(fx.origin_has("dev"), Some(fx.main));
 }
 
 #[test]
@@ -221,7 +221,7 @@ fn work_pushed_to_dev_after_the_read_is_left_alone() {
         "dev has new work since its pull request was read, so it wasn't started again from main."
     );
     assert_eq!(fx.origin_has("dev"), Some(fx.spare.clone()), "no push");
-    assert_eq!(fx.origin_has("main"), Some(fx.main.clone()));
+    assert_eq!(fx.origin_has("main"), Some(fx.main));
 }
 
 #[test]
@@ -261,7 +261,7 @@ exit $rc
         Some(fx.spare.clone()),
         "dev is as the other push left it"
     );
-    assert_eq!(fx.origin_has("main"), Some(fx.main.clone()));
+    assert_eq!(fx.origin_has("main"), Some(fx.main));
 }
 
 #[test]
@@ -275,7 +275,7 @@ fn a_merge_that_was_only_queued_leaves_dev_alone() {
         says(fx.ship(&[])),
         "PR #7 didn't go in straight away (GitHub may have queued it), so dev was left as it is."
     );
-    assert_eq!(fx.origin_has("dev"), Some(fx.dev.clone()));
+    assert_eq!(fx.origin_has("dev"), Some(fx.dev));
 }
 
 #[test]
@@ -284,7 +284,7 @@ fn a_look_after_the_merge_that_fails_twice_reads_as_not_merged() {
     fx.write("view2.fail", "");
     fx.write("view3.fail", "");
     assert!(says(fx.ship(&[])).starts_with("PR #7 didn't go in straight away"));
-    assert_eq!(fx.origin_has("dev"), Some(fx.dev.clone()));
+    assert_eq!(fx.origin_has("dev"), Some(fx.dev));
 }
 
 #[test]
@@ -296,7 +296,7 @@ fn a_look_after_the_merge_that_fails_once_is_asked_again() {
         &format!(r#"{{"state":"MERGED","headRefOid":"{}"}}"#, fx.dev),
     );
     assert_eq!(fx.ship(&[]).unwrap(), None);
-    assert_eq!(fx.origin_has("dev"), Some(fx.main.clone()));
+    assert_eq!(fx.origin_has("dev"), Some(fx.main));
 }
 
 /// `gh pr list --state merged` says pull request 7 from dev into main merged with `head`.
@@ -332,7 +332,7 @@ fn a_dev_branch_that_moved_on_since_the_merge_is_not_a_restart_to_finish() {
     let fx = fx();
     merged_at(&fx, "somethingelse");
     assert_eq!(unfinished(&fx), None);
-    assert_eq!(fx.origin_has("dev"), Some(fx.dev.clone()));
+    assert_eq!(fx.origin_has("dev"), Some(fx.dev));
     // No merged pull request at all is nothing to finish either.
     let fx = self::fx();
     assert_eq!(unfinished(&fx), None);
@@ -351,7 +351,7 @@ fn a_fetch_that_fails_says_so_and_pushes_nothing() {
     );
     let said = says(fx.ship(&[]));
     assert!(said.starts_with("Couldn't fetch main to start dev again: "), "{said}");
-    assert_eq!(fx.origin_has("dev"), Some(fx.dev.clone()));
+    assert_eq!(fx.origin_has("dev"), Some(fx.dev));
 }
 
 #[test]
@@ -383,7 +383,7 @@ fn each_refusal_comes_with_the_ts_words_before_anything_is_merged() {
         }
         assert_eq!(refused(fx.ship(items)), why);
         assert!(!fx.ran("pr view") && !fx.ran("pr merge"), "{:?}", fx.log());
-        assert_eq!(fx.origin_has("dev"), Some(fx.dev.clone()));
+        assert_eq!(fx.origin_has("dev"), Some(fx.dev));
     }
 }
 
@@ -414,7 +414,7 @@ fn a_gh_merge_failure_is_refused_in_githubs_words() {
         1,
         "no look after"
     );
-    assert_eq!(fx.origin_has("dev"), Some(fx.dev.clone()));
+    assert_eq!(fx.origin_has("dev"), Some(fx.dev));
 }
 
 #[test]

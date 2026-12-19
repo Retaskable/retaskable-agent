@@ -108,7 +108,7 @@ impl DeployLog {
     /// Queues a row and writes it to disk. Nothing is sent. A write that fails is logged and the row is still held
     /// here and sent as usual: only a restart before it is sent would lose it.
     pub fn add(&self, kind: &str, entry: Map<String, Value>) {
-        let at = crate::program_status::now_ms();
+        let at = crate::telemetry::now_ms_u64();
         let mut queue = self.queue.lock().unwrap();
         queue.push(Queued {
             kind: kind.into(),

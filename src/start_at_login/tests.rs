@@ -99,3 +99,22 @@ fn a_file_entry_is_added_and_removed_by_the_tick_and_on_by_default_on_the_first_
         "on: written again with where this copy is now"
     );
 }
+
+#[test]
+fn a_mac_login_item_runs_the_executable_at_login_and_names_production_and_staging_apart() {
+    let (file, text) = mac_login_entry(
+        &build(Environment::Production),
+        "/Users/a",
+        "/Applications/Retaskable.app/Contents/MacOS/retaskable",
+    );
+    assert_eq!(
+        file,
+        Path::new("/Users/a/Library/LaunchAgents/com.retaskable.agent.plist")
+    );
+    assert!(text.contains("<key>RunAtLoad</key><true/>"));
+    assert!(text.contains("<string>/Applications/Retaskable.app/Contents/MacOS/retaskable</string>"));
+    let (staging, _) = mac_login_entry(&build(Environment::Staging), "/Users/a", "/x");
+    assert!(staging.ends_with("com.retaskable.agent.staging.plist"));
+    let (_, odd) = mac_login_entry(&build(Environment::Production), "/Users/a", "/A & B/<x>");
+    assert!(odd.contains("/A &amp; B/&lt;x&gt;"));
+}

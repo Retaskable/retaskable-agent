@@ -75,7 +75,7 @@ fn every_build_and_fix_end_is_one_the_store_takes() {
         anyhow!(SilenceKilled(long.clone())),
         anyhow!(CursorTimeKilled(long.clone())),
         anyhow!(MaxTurns(long.clone())),
-        anyhow!(long.clone()),
+        anyhow!(long),
     ];
     let now = Utc.with_ymd_and_hms(2026, 11, 16, 12, 0, 0).unwrap();
     for kind in [RunKind::Build, RunKind::Fix] {

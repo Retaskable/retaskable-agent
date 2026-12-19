@@ -26,11 +26,6 @@ use crate::telemetry::{Event, event};
 
 use super::outbox::Sent;
 
-/// A change's number from its address (`.../pull/739`).
-fn change_number(url: &str) -> Option<u64> {
-    url.trim_end_matches('/').rsplit('/').next()?.parse().ok()
-}
-
 impl ProjectLoop {
     /// What `nothing_left` came to: `None` when the item is built here, else why a person is needed.
     pub(super) async fn nothing_left(
@@ -79,7 +74,7 @@ impl ProjectLoop {
                 tracing::warn!("{}: closing {item}'s change: {e:#}", self.id);
             }
         }
-        let closed = pr_url.as_deref().and_then(change_number);
+        let closed = pr_url.as_deref().and_then(crate::drafts::land::pr_number);
         let note = format!(
             "Nothing left to build{}: {why}",
             closed.map_or(String::new(), |n| format!(", so PR #{n} was closed"))
