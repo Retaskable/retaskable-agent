@@ -412,3 +412,36 @@ fn keep_failures_with_no_failure_line_keeps_the_end() {
     assert!(out.chars().count() <= 3000);
     assert!(out.contains("line 0999 of ordinary output"));
 }
+
+#[test]
+fn an_actions_check_link_gives_its_run_id_and_any_other_ci_gives_none() {
+    assert_eq!(
+        actions_run_id("https://github.com/o/r/actions/runs/42/job/7"),
+        Some("42")
+    );
+    assert_eq!(actions_run_id("https://github.com/o/r/actions/runs/9"), Some("9"));
+    assert_eq!(actions_run_id("https://ci.example.com/o/r/actions/runs/42"), None);
+    assert_eq!(actions_run_id("https://github.com/o/r/pull/3#issuecomment-5"), None);
+    assert_eq!(actions_run_id("https://github.com/o/r/actions/runs/latest"), None);
+}
+
+#[test]
+fn a_comment_link_gives_the_api_path_of_its_comment() {
+    assert_eq!(
+        log_comment_path("https://github.com/o/r/pull/3#issuecomment-55").as_deref(),
+        Some("issues/comments/55")
+    );
+    assert_eq!(
+        log_comment_path("https://github.com/o/r/issues/3#issuecomment-56").as_deref(),
+        Some("issues/comments/56")
+    );
+    assert_eq!(
+        log_comment_path("https://github.com/o/r/commit/abc123#commitcomment-77").as_deref(),
+        Some("comments/77")
+    );
+    // Not a comment link: no anchor, a different anchor, or trailing text after the id.
+    assert_eq!(log_comment_path("https://github.com/o/r/pull/3"), None);
+    assert_eq!(log_comment_path("https://github.com/o/r/pull/3#discussion_r5"), None);
+    assert_eq!(log_comment_path("https://github.com/o/r/pull/3#issuecomment-5x"), None);
+    assert_eq!(log_comment_path("https://github.com/o/r/actions/runs/42"), None);
+}
