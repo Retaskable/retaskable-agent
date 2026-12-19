@@ -17,12 +17,12 @@ mod stubs;
 mod tests;
 mod watching;
 
-use self::receive::{receive, settle_pending};
 pub(crate) use self::receive::on_the_wire;
-pub(crate) use self::session::{Socket, connect_url, open};
+use self::receive::{receive, settle_pending};
 use self::session::run;
 #[cfg(test)]
 use self::session::why;
+pub(crate) use self::session::{Socket, connect_url, open};
 
 use std::collections::HashMap;
 use std::collections::hash_map::RandomState;
