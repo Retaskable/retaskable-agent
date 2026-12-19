@@ -211,6 +211,11 @@ impl AddProject {
         self.begin(text, false, organisation)
     }
 
+    /// Writes the organisations [`crate::eligible::organisation::missing`] found into config.json: how many projects changed.
+    pub fn fill_organisations(&self, fills: &[(String, String)]) -> anyhow::Result<usize> {
+        crate::eligible::organisation::write(&self.dir, fills)
+    }
+
     /// Restarts the agent, as a finished add does, to take the project that was added.
     pub fn restart_now(&self) {
         (self.restart)();
