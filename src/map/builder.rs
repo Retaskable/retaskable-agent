@@ -251,6 +251,7 @@ fn assemble(
             list.sort();
             Part {
                 kind: kind_of(&name, &owned[i]),
+                runs_on: None,
                 health: health_of(d.lines, d.files, d.deps, budget.as_ref(), measured.as_ref()),
                 id: d.id.clone(),
                 name,
@@ -280,6 +281,8 @@ fn assemble(
         a.sort_by(|x, y| (&x.from, &x.to).cmp(&(&y.from, &y.to)));
         a
     };
+    // Before the sort: `owned` is in the parts' order.
+    super::runs_on::assign(&mut parts, &arrows, &owned);
     parts.sort_by(|a, b| a.id.cmp(&b.id));
     let totals = Totals {
         lines: parts.iter().map(|p| p.lines).sum(),

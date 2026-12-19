@@ -257,6 +257,7 @@ mod tests {
             name: id.into(),
             about: "No description yet".into(),
             kind: Kind::Library,
+            runs_on: None,
             paths: vec![id.into()],
             lines,
             files: 3,
