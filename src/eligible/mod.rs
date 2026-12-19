@@ -7,6 +7,7 @@
 //!
 //! Reach is `gh api repos/<owner/name> --jq .id`, the numeric id the store's `repoId` is ([`crate::repo_id`]); when the site
 //! knows a `repoId` it must be the same, else the name has been taken over by another repo and the project is refused.
+pub mod organisation;
 mod stubs;
 #[cfg(test)]
 mod tests;
@@ -171,6 +172,7 @@ pub async fn run_once(view: &Arc<AgentView>, source: &Source, gh: &Runner) -> bo
     };
     match source.list().await {
         Listed::Projects(listed) => {
+            fill_organisations(view, &listed).await;
             let have: Vec<(String, String)> = view
                 .projects
                 .iter()
@@ -194,6 +196,25 @@ pub async fn run_once(view: &Arc<AgentView>, source: &Source, gh: &Runner) -> bo
             view.stubs.set_note(Some(why));
             false
         }
+    }
+}
+
+/// Writes the organisation the list gives into each project that names none, and restarts the agent once to say it in
+/// the hello ([`organisation`]).
+async fn fill_organisations(view: &Arc<AgentView>, listed: &[CloudProject]) {
+    let fills = organisation::missing(&view.projects, listed);
+    let Some(adder) = view.add_project.get().filter(|_| !fills.is_empty()) else {
+        return;
+    };
+    let writer = adder.clone();
+    match tokio::task::spawn_blocking(move || writer.fill_organisations(&fills)).await {
+        Ok(Ok(0)) => {}
+        Ok(Ok(n)) => {
+            tracing::info!("Filled in the organisation of {n} project(s) from retaskable.com; restarting to say it.");
+            adder.restart_now();
+        }
+        Ok(Err(e)) => tracing::error!("Couldn't fill in the projects' organisations: {e:#}"),
+        Err(e) => tracing::error!("Couldn't fill in the projects' organisations: {e}"),
     }
 }
 

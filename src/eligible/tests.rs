@@ -2,6 +2,7 @@ use std::sync::Mutex;
 
 use super::*;
 use crate::github_pick::Out;
+use crate::view::ProjectView;
 
 fn project(repo: &str, repo_id: Option<u64>) -> CloudProject {
     CloudProject {
@@ -177,4 +178,80 @@ async fn a_stubs_hello_has_its_repo_and_no_backlog_path() {
     assert!(hello["project"].get("backlogPath").is_none());
     // Unknown ids still say no project.
     assert!(v.hello_on("nope", "http://cloud").await["project"].is_null());
+}
+
+fn configured(repo: &str, slug: Option<&str>, id: Option<u64>) -> ProjectView {
+    ProjectView::from(&crate::config::ProjectConfig {
+        github_repo: repo.into(),
+        organisation_slug: slug.map(Into::into),
+        organisation_id: id,
+        ..Default::default()
+    })
+}
+
+fn in_org(repo: &str, slug: &str) -> CloudProject {
+    CloudProject {
+        organisation_slug: slug.into(),
+        ..project(repo, None)
+    }
+}
+
+#[test]
+fn a_project_naming_no_organisation_takes_the_one_its_repo_is_listed_in() {
+    let projects = [
+        configured("Retaskable/retaskable-agent", None, None),
+        configured("acme/named", Some("acme"), None),
+        configured("acme/by-id", None, Some(3)),
+        configured("acme/unlisted", None, None),
+    ];
+    let listed = [
+        in_org("retaskable/Retaskable-Agent", "retaskable"),
+        in_org("acme/named", "other"),
+        in_org("acme/by-id", "other"),
+    ];
+    assert_eq!(
+        organisation::missing(&projects, &listed),
+        [("Retaskable/retaskable-agent".to_string(), "retaskable".to_string())]
+    );
+}
+
+#[test]
+fn a_repo_listed_in_two_organisations_or_on_another_host_fills_nothing() {
+    let projects = [configured("acme/two", None, None), configured("acme/lab", None, None)];
+    let mut lab = in_org("acme/lab", "acme");
+    lab.code_host = "gitlab".into();
+    let listed = [in_org("acme/two", "a"), in_org("acme/two", "b"), lab];
+    assert!(organisation::missing(&projects, &listed).is_empty());
+}
+
+#[test]
+fn the_slug_is_written_only_into_entries_that_name_no_organisation() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("config.json");
+    std::fs::write(
+        &file,
+        serde_json::json!({
+            "version": 2,
+            "keep": true,
+            "projects": [
+                { "githubRepo": "Retaskable/retaskable-agent", "repoPath": "a" },
+                { "githubRepo": "retaskable/retaskable-agent", "repoPath": "b", "organisationId": 1 },
+                { "githubRepo": "acme/other", "repoPath": "c" }
+            ]
+        })
+        .to_string(),
+    )
+    .unwrap();
+    let fills = [("retaskable/Retaskable-Agent".to_string(), "retaskable".to_string())];
+    assert_eq!(organisation::write(dir.path(), &fills).unwrap(), 1);
+    let saved: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(&file).unwrap()).unwrap();
+    assert_eq!(saved["keep"], true);
+    assert_eq!(saved["projects"][0]["organisationSlug"], "retaskable");
+    assert!(saved["projects"][1].get("organisationSlug").is_none());
+    assert!(saved["projects"][2].get("organisationSlug").is_none());
+    assert_eq!(
+        organisation::write(dir.path(), &fills).unwrap(),
+        0,
+        "a second look changes nothing"
+    );
 }
