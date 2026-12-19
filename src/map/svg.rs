@@ -173,6 +173,7 @@ mod tests {
             name: name.into(),
             about: String::new(),
             kind: Kind::Library,
+            runs_on: None,
             paths: vec![id.into()],
             lines,
             files: 2,

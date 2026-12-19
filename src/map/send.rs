@@ -44,14 +44,25 @@ pub async fn put(
     }
 }
 
-/// The commit whose snapshot was sent last.
+/// What the builder works out, as a number: a snapshot sent by an older builder is sent again for the same commit (2 added
+/// `runsOn`), so a new field shows without waiting for the next merge.
+pub const BUILDER: u64 = 2;
+
+/// The commit whose snapshot was sent last, by this builder.
 pub fn last_sent(dir: &Path) -> Option<String> {
     let v: Value = serde_json::from_str(&std::fs::read_to_string(dir.join(SENT_FILE)).ok()?).ok()?;
+    if v.get("builder")?.as_u64()? != BUILDER {
+        return None;
+    }
     v.get("commit")?.as_str().map(str::to_string)
 }
 
 pub fn note_sent(dir: &Path, commit: &str) -> anyhow::Result<()> {
-    crate::fs_util::write_json_atomic(&dir.join(SENT_FILE), &json!({ "commit": commit }), false)
+    crate::fs_util::write_json_atomic(
+        &dir.join(SENT_FILE),
+        &json!({ "commit": commit, "builder": BUILDER }),
+        false,
+    )
 }
 
 #[cfg(test)]
@@ -69,6 +80,7 @@ mod tests {
                 name: "Src".into(),
                 about: "No description yet".into(),
                 kind: Kind::Library,
+                runs_on: None,
                 paths: vec!["src".into()],
                 lines: 10,
                 files: 1,
@@ -109,6 +121,15 @@ mod tests {
             args("o/r", &snap(), true)["snapshot"]["parts"][0]["proposed"],
             json!({ "lines": 12, "deps": 0 })
         );
+    }
+
+    #[test]
+    fn a_snapshot_sent_by_an_older_builder_is_sent_again() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join(SENT_FILE), r#"{"commit":"abc"}"#).unwrap();
+        assert_eq!(last_sent(dir.path()), None);
+        note_sent(dir.path(), "abc").unwrap();
+        assert_eq!(last_sent(dir.path()).as_deref(), Some("abc"));
     }
 
     #[test]

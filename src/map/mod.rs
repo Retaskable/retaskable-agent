@@ -15,6 +15,7 @@ pub mod imports;
 pub mod label;
 pub mod manifests;
 pub mod parts;
+pub mod runs_on;
 pub mod send;
 pub mod svg;
 
@@ -70,6 +71,15 @@ pub struct Proposed {
     pub deps: u64,
 }
 
+/// The machine a part runs on.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Machine {
+    Phone,
+    Cloud,
+    Computer,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Kind {
@@ -96,6 +106,9 @@ pub struct Part {
     pub name: String,
     pub about: String,
     pub kind: Kind,
+    /// Where it runs, when the builder could tell (never for an outside thing).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub runs_on: Option<Machine>,
     pub paths: Vec<String>,
     pub lines: u64,
     pub files: u64,
