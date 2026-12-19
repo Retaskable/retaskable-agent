@@ -44,7 +44,7 @@ fn the_local_tier_runs_on_the_local_target_as_sonnet_for_claude() {
         &placed(EngineId::Claude),
         LOCAL,
         Path::new("."),
-        Some(target.clone()),
+        Some(target),
     );
     assert_eq!(cfg.local.as_ref().map(|t| t.model.as_str()), Some("m"));
     assert_eq!(cfg.model, claude_model_for(EngineId::Claude, LOCAL));

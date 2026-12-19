@@ -161,7 +161,7 @@ fn the_companion_hugs_the_bottom_or_top_edge_at_the_screens_width() {
     let top = CompanionPrefs {
         edge: Edge::Top,
         height: 280,
-        ..c.clone()
+        ..c
     };
     assert_eq!(
         companion_rect(&SCREEN, 1.0, &top),

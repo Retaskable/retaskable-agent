@@ -137,7 +137,7 @@ fn a_note_over_its_budget_keeps_the_failure_lines_and_the_end_and_the_closing_li
     log[30] = "AssertionError is not a failure line but Error: the real failure".into();
     let log = log.join("\n");
     let f = [failed("test", "https://x/1")];
-    let note = failed_note(&f, &[Some(log.clone())], "pull request", Some(WHAT_MAX));
+    let note = failed_note(&f, &[Some(log)], "pull request", Some(WHAT_MAX));
     assert!(note.chars().count() <= WHAT_MAX, "{}", note.chars().count());
     assert!(note.contains("Error: the real failure"), "{note}");
     assert!(note.contains("passing line 400"), "{note}");

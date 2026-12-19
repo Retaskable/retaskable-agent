@@ -21,7 +21,7 @@ fn computer(dir: &Path, env: Env) -> AgentView {
     let mut v = view();
     v.item_commands = Default::default();
     v.owner.set("jc".into()).unwrap();
-    v.settings = HelloSettings::new(dir.to_path_buf(), env.clone());
+    v.settings = HelloSettings::new(dir.to_path_buf(), env);
     let gates = v.item_commands.gates();
     gates.trust().set(Trust::Ask);
     gates.open(dir, "one");

@@ -262,7 +262,7 @@ fn an_approved_rollout_runs_on_a_project_whose_config_names_no_production_target
     let allowed = AllowedCommands {
         at: 1,
         commands_version: 5,
-        values: commands_of(&json!({"deploy": store.clone()})),
+        values: commands_of(&json!({"deploy": store})),
     };
     let laid = with_allowed(
         &ProjectConfig {

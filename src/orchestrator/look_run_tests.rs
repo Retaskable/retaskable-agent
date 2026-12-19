@@ -372,7 +372,7 @@ async fn no_consent_a_known_same_as_an_earlier_look_or_no_link_sends_nothing() {
 #[test]
 fn a_look_run_takes_the_stores_numbers_from_the_loops_project() {
     let r = rig(&answer(AGAIN), "", EngineChoiceConfig::default());
-    let mut roster = r.starter.roster.clone();
+    let mut roster = r.starter.roster;
     roster.projects[0].max_check_rounds = 0; // the file's project: none of the store's numbers
     let (mut req, _s) = request(brief());
     let mut laid = roster.projects[0].clone();

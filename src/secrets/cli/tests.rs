@@ -130,7 +130,7 @@ fn set_is_allowed_with_the_environment_set_and_reset_deletes_it_and_lists_the_en
         Owner::CiRunner,
         root.path(),
         &Env::empty(),
-        Some(os.clone() as Arc<dyn crate::link::TokenStore>),
+        Some(os as Arc<dyn crate::link::TokenStore>),
         &["GH_TOKEN".to_string()],
     );
     let listed = run_with(&s, Owner::CiRunner, &args(&["list"]), never_asked).unwrap();

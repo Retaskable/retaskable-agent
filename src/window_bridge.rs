@@ -248,7 +248,7 @@ mod tests {
         let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         let port = listener.local_addr().unwrap().port();
         let seen = std::sync::Arc::new(Mutex::new(Vec::<String>::new()));
-        let log = seen.clone();
+        let log = seen;
         std::thread::spawn(move || {
             let mut signins = 0;
             let mut refused = false;

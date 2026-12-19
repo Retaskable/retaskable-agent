@@ -122,7 +122,7 @@ fn a_path_with_spaces_a_trailing_separator_and_a_nested_folder_reads() {
     let root = base.path().join("My Projects").join("site");
     let nested: std::path::PathBuf = ["netlify", "functions"].iter().collect();
     std::fs::create_dir_all(root.join(nested)).unwrap();
-    let mut typed = root.clone().into_os_string();
+    let mut typed = root.into_os_string();
     typed.push(std::path::MAIN_SEPARATOR_STR);
     assert!(detect_hosting(std::path::Path::new(&typed)).back_end);
 }
