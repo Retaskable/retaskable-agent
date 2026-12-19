@@ -13,7 +13,7 @@ use crate::orchestrator::steps::{StepDetail, StepDone, StepRequest};
 use std::path::PathBuf;
 
 /// `checksFailedMessage`.
-fn failed_message(failed: &[&CheckRun]) -> String {
+pub(super) fn failed_message(failed: &[&CheckRun]) -> String {
     let mut text = String::from("The project's checks failed on your branch:");
     for c in failed {
         let how = if c.timed_out { " (timed out)" } else { "" };
@@ -23,7 +23,7 @@ fn failed_message(failed: &[&CheckRun]) -> String {
 }
 
 /// The line `Checks: a ✓ b ✗` the item's history gets.
-fn marks(result: &StageOneResult) -> String {
+pub(super) fn marks(result: &StageOneResult) -> String {
     let marks: Vec<String> = (result.checks.iter())
         .map(|c| format!("{} {}", c.name, if c.passed() { "✓" } else { "✗" }))
         .collect();

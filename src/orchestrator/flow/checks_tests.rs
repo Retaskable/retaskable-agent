@@ -185,3 +185,44 @@ async fn a_held_item_does_not_run_the_checks_again_until_its_program_is_found() 
         "the checks ran once"
     );
 }
+
+fn run(name: &str, exit_code: i32, timed_out: bool, output_tail: &str) -> crate::checks::CheckRun {
+    crate::checks::CheckRun {
+        name: name.into(),
+        command: String::new(),
+        blocking: true,
+        exit_code,
+        timed_out,
+        output_tail: output_tail.into(),
+        preexisting: false,
+        seconds: 0.0,
+    }
+}
+
+#[test]
+fn the_failed_message_names_each_check_with_its_output_and_a_timeout() {
+    let a = run("unit", 1, false, "boom");
+    let b = run("slow", 0, true, "waiting");
+    assert_eq!(
+        checks::failed_message(&[&a, &b]),
+        "The project's checks failed on your branch:\n\n### unit\n```\nboom\n```\n\n### slow (timed out)\n```\nwaiting\n```\n\n\
+         Fix them, commit, and return the result again."
+    );
+}
+
+#[test]
+fn the_history_line_marks_each_check_and_says_when_none_are_configured() {
+    let result = |checks| crate::checks::StageOneResult {
+        checks,
+        diff_stat: String::new(),
+        changed_files: vec![],
+        backlog_changed: false,
+    };
+    let line = checks::marks(&result(vec![
+        run("a", 0, false, ""),
+        run("b", 1, false, ""),
+        run("c", 0, true, ""),
+    ]));
+    assert_eq!(line, "Checks: a ✓ b ✗ c ✗");
+    assert_eq!(checks::marks(&result(vec![])), "Checks: none configured");
+}

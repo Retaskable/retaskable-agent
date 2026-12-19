@@ -190,3 +190,59 @@ async fn a_diff_that_would_raise_the_tier_holds_nothing_here_the_store_decides_f
         done.notes
     );
 }
+
+fn result(json: &str) -> crate::reviewer::ReviewerResult {
+    serde_json::from_str(json).unwrap()
+}
+
+#[test]
+fn each_comment_is_a_line_with_its_file_and_line_when_it_has_them() {
+    let r = result(
+        r#"{"verdict":"request_changes","summary":"Needs work.","comments":[
+            {"file":"a.rs","line":3,"body":"one"},
+            {"file":"b.rs","body":"two"},
+            {"line":9,"body":"three"},
+            {"body":"four"}]}"#,
+    );
+    assert_eq!(
+        super::review::review_message(&r, 2),
+        "The reviewer requested changes (round 2):\n\nNeeds work.\n\n\
+         - a.rs:3 — one\n- b.rs — two\n- three\n- four\n\n\
+         Fix these, commit, and return the result again."
+    );
+}
+
+#[test]
+fn the_slice_description_is_trimmed_or_says_none_was_given() {
+    use super::answer::Answer;
+    let said = |d: &str| Answer {
+        summary: String::new(),
+        slice_description: d.into(),
+        playtest: None,
+        item_done: None,
+        remaining: None,
+    };
+    assert_eq!(
+        super::review::description(Some(&said("  Does a thing.\n"))),
+        "Does a thing."
+    );
+    assert_eq!(super::review::description(Some(&said("  \n"))), "(none given)");
+    assert_eq!(super::review::description(None), "(none given)");
+}
+
+#[test]
+fn a_try_out_is_planned_only_when_the_reviewer_gave_steps() {
+    let with =
+        result(r#"{"verdict":"approve","summary":"ok","playtest":{"what":"Press Save.","steps":["Open","Press"]}}"#);
+    assert_eq!(
+        super::review::planned_try_out(&with),
+        Some(TryOut {
+            what: "Press Save.".into(),
+            steps: vec!["Open".into(), "Press".into()],
+        })
+    );
+    let empty = result(r#"{"verdict":"approve","summary":"ok","playtest":{"what":"Nothing.","steps":[]}}"#);
+    assert_eq!(super::review::planned_try_out(&empty), None);
+    let none = result(r#"{"verdict":"approve","summary":"ok"}"#);
+    assert_eq!(super::review::planned_try_out(&none), None);
+}

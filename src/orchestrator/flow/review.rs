@@ -18,7 +18,7 @@ use crate::reviewer::ReviewerResult;
 use crate::store::{FlowRecord, TryOut};
 
 /// `reviewMessage`: what the implementer is sent back with.
-fn review_message(result: &ReviewerResult, round: u32) -> String {
+pub(super) fn review_message(result: &ReviewerResult, round: u32) -> String {
     let list: Vec<String> = (result.comments.iter())
         .map(|c| match (&c.file, c.line) {
             (Some(f), Some(l)) => format!("- {f}:{l} — {}", c.body),
@@ -40,7 +40,7 @@ fn head(dir: &Path) -> Option<String> {
 }
 
 /// What the item is told to the reviewer: the slice's description, or that none was given.
-fn description(answer: Option<&answer::Answer>) -> String {
+pub(super) fn description(answer: Option<&answer::Answer>) -> String {
     match answer.map(|a| a.slice_description.trim()).filter(|d| !d.is_empty()) {
         Some(d) => d.to_string(),
         None => "(none given)".into(),
@@ -48,7 +48,7 @@ fn description(answer: Option<&answer::Answer>) -> String {
 }
 
 /// The try-out a person is asked for, from what the reviewer asked for (the project's `playtests` setting decides when).
-fn planned_try_out(result: &ReviewerResult) -> Option<TryOut> {
+pub(super) fn planned_try_out(result: &ReviewerResult) -> Option<TryOut> {
     (result.playtest.as_ref())
         .filter(|p| !p.steps.is_empty())
         .map(|p| TryOut {
