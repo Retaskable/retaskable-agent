@@ -13,7 +13,7 @@ pub const TIMEOUT: Duration = Duration::from_secs(15 * 60);
 /// The numbers on the last non-empty line of `output`, when it is a JSON object: only the resource keys with a
 /// finite number of at least 0 (the code keys are the diff's, never the command's). `None` when the line is not one.
 pub fn parse_line(output: &str) -> Option<BTreeMap<String, f64>> {
-    let line = output.lines().rev().map(str::trim).find(|l| !l.is_empty())?;
+    let line = crate::text::last_line(output)?;
     let object = serde_json::from_str::<serde_json::Value>(line).ok()?;
     let object = object.as_object()?;
     let numbers: BTreeMap<String, f64> = KEYS

@@ -89,6 +89,11 @@ pub fn first_line(s: &str) -> Option<&str> {
     s.lines().map(str::trim).find(|l| !l.is_empty())
 }
 
+/// The last line of `s` with anything in it, trimmed; `None` when `s` is blank.
+pub fn last_line(s: &str) -> Option<&str> {
+    s.lines().rev().map(str::trim).find(|l| !l.is_empty())
+}
+
 /// `s` trimmed, then without any trailing `/`: a URL ready to have a path appended.
 pub fn trim_url(s: &str) -> &str {
     s.trim().trim_end_matches('/')
@@ -173,6 +178,12 @@ mod tests {
     fn first_line_skips_blank_lines_and_trims() {
         assert_eq!(first_line("\n  \n  boom \nmore"), Some("boom"));
         assert_eq!(first_line(" \n\t"), None);
+    }
+
+    #[test]
+    fn last_line_skips_trailing_blank_lines_and_trims() {
+        assert_eq!(last_line("more\n  boom \n\n  \n"), Some("boom"));
+        assert_eq!(last_line(" \n\t"), None);
     }
 
     #[test]

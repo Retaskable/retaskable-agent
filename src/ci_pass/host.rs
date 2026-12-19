@@ -377,7 +377,7 @@ impl CiHost for GhCiHost {
         let path = format!("repos/{}/issues/{pr}/comments?per_page=100", self.repo);
         let jq = ".[] | select(.body | startswith(\"agent-ci \")) | .body | @json";
         let (out, _, ok) = self.gh(&["api", &path, "--paginate", "--jq", jq]).ok()?;
-        let last = out.lines().rev().find(|l| !l.trim().is_empty())?;
+        let last = crate::text::last_line(&out)?;
         serde_json::from_str::<String>(last).ok().filter(|_| ok)
     }
 
