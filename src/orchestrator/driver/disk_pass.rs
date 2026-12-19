@@ -1,6 +1,7 @@
 //! docs/specs/docker.md section 10 (disk hygiene, 2026-11-19): the machine's share of keeping the disk from filling.
 //! Each pass asks the [`Keeper`](crate::disk_keeper::Keeper) whether a look at the free space is due; the cleanup it
-//! plans runs here, in the lanes nobody holds (a held lane is never touched), and over the session transcripts.
+//! plans runs here, in the lanes nobody holds (a held lane is never touched), over the session transcripts and over the
+//! worktrees of finished spec drafts (`draft_sweep.rs`).
 use std::path::PathBuf;
 use std::time::{Instant, SystemTime};
 
@@ -30,9 +31,13 @@ impl Machine {
             .iter()
             .flat_map(|wd| lanes.iter().map(|k| crate::lanes::lane_path(wd, *k)))
             .collect();
+        let drafts = self.draft_sweeps().await;
         let cleaned = tokio::task::spawn_blocking(move || {
             let lane_bytes: u64 = dirs.iter().map(|d| crate::lanes::clear_build_output(d)).sum();
             let transcript_bytes = disk_keeper::prune_transcripts(&data_dir, &plan, SystemTime::now());
+            for s in &drafts {
+                crate::draft_sweep::sweep(&s.repo_path, &s.worktrees_dir, &s.ids, &s.others);
+            }
             (lane_bytes, transcript_bytes)
         })
         .await;
