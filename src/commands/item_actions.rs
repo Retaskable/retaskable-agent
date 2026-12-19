@@ -17,7 +17,7 @@ pub(super) fn answer(cmd: &Command, project: &str, view: &AgentView) -> Value {
         .map(str::trim)
         .unwrap_or("");
     if id.is_empty() {
-        return nack(&cmd.id, "An answer needs the item's id.".into());
+        return nack(&cmd.id, "An answer needs the item's id.");
     }
     let answers: Option<Vec<String>> = cmd
         .args
@@ -26,7 +26,7 @@ pub(super) fn answer(cmd: &Command, project: &str, view: &AgentView) -> Value {
         .map(|a| a.iter().map(|x| x.as_str().map(str::to_string)).collect::<Option<_>>())
         .unwrap_or(None);
     let Some(answers) = answers else {
-        return nack(&cmd.id, "An answer needs its answers, each one a string.".into());
+        return nack(&cmd.id, "An answer needs its answers, each one a string.");
     };
     if let Err(reason) = claim_check(view) {
         return nack(&cmd.id, reason);
@@ -75,7 +75,7 @@ pub(super) fn merge_pr(cmd: &Command, project: &str, view: &AgentView) -> Value 
     };
     let (item, draft, ship) = (named("itemId"), named("draftId"), named("ship"));
     if [item, draft, ship].iter().filter(|n| **n).count() != 1 {
-        return nack(&cmd.id, NAME_ONE.into());
+        return nack(&cmd.id, NAME_ONE);
     }
     if draft {
         return super::drafts::press(cmd, project, view);
@@ -95,7 +95,7 @@ pub(super) fn merge_pr(cmd: &Command, project: &str, view: &AgentView) -> Value 
             .unwrap_or_default()
             .trim();
         if item.is_empty() {
-            return nack(&cmd.id, NAME_ONE.into());
+            return nack(&cmd.id, NAME_ONE);
         }
         ProjectCommand::Merge {
             project,
@@ -138,15 +138,15 @@ pub(super) fn play_item(cmd: &Command, project: &str, view: &AgentView) -> Value
     let play = cmd.name != "stop_play";
     if play {
         let Some(p) = super::allowed_project(view, project) else {
-            return nack(&cmd.id, "Finish setup first.".into());
+            return nack(&cmd.id, "Finish setup first.");
         };
         if crate::play::self_hosted(&p.repo_path.to_string_lossy()) {
-            return nack(&cmd.id, crate::play::SELF_HOSTED.into());
+            return nack(&cmd.id, crate::play::SELF_HOSTED);
         }
         if crate::text::is_blank(&p.play_command) {
             return nack(
                 &cmd.id,
-                "No play command set. Add one in Settings → Project settings, under How to try it.".into(),
+                "No play command set. Add one in Settings → Project settings, under How to try it.",
             );
         }
     }

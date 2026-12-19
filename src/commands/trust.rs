@@ -14,16 +14,16 @@ pub const PINNED: &str = "This computer's trust level is set on the computer (RE
 
 pub(super) fn set_trust(cmd: &Command, view: &AgentView) -> Value {
     let Some(level) = cmd.args.get("trust").and_then(Value::as_str).and_then(Trust::parse) else {
-        return nack(&cmd.id, "set_trust needs trust: full, guarded or ask.".into());
+        return nack(&cmd.id, "set_trust needs trust: full, guarded or ask.");
     };
     if view.owner().as_deref() != Some(cmd.issued_by.as_str()) {
-        return nack(&cmd.id, "Only this computer's owner can set its trust level.".into());
+        return nack(&cmd.id, "Only this computer's owner can set its trust level.");
     }
     let (Some(dir), Some(env)) = (view.settings.dir(), view.settings.env()) else {
-        return nack(&cmd.id, "This computer can't save its settings from here.".into());
+        return nack(&cmd.id, "This computer can't save its settings from here.");
     };
     if env.get("RETASKABLE_TRUST").is_some() {
-        return nack(&cmd.id, PINNED.into());
+        return nack(&cmd.id, PINNED);
     }
     let saved = config::save_machine_settings(dir, |obj| {
         obj.insert("trust".to_string(), json!(level.name()));

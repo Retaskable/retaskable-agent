@@ -20,7 +20,7 @@ fn tool_of<'a>(cmd: &'a Command, allowed: &[&str]) -> Result<&'a str, String> {
 
 pub fn install_tool(cmd: &Command, project: &str, view: &AgentView) -> Value {
     let Some(setup) = view.setup.clone() else {
-        return nack(&cmd.id, "This agent can't install tools from retaskable.com.".into());
+        return nack(&cmd.id, "This agent can't install tools from retaskable.com.");
     };
     let tool = match tool_of(cmd, &crate::setup_tools::TOOLS) {
         Ok(t) => t.to_string(),
@@ -42,7 +42,7 @@ pub fn install_tool(cmd: &Command, project: &str, view: &AgentView) -> Value {
 
 pub fn tool_sign_in(cmd: &Command, view: &AgentView) -> Value {
     let Some(setup) = view.setup.clone() else {
-        return nack(&cmd.id, "This agent can't sign in from retaskable.com.".into());
+        return nack(&cmd.id, "This agent can't sign in from retaskable.com.");
     };
     let tool = match tool_of(cmd, &["gh", "claude"]) {
         Ok(t) => t,

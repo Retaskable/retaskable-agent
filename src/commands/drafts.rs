@@ -28,7 +28,7 @@ pub(super) fn edit(cmd: &Command, project: &str, view: &AgentView) -> Value {
         Err(e) => return nack(&cmd.id, format!("{e:#}")),
     };
     let (Some(file), Some(content)) = (arg("path"), arg("content")) else {
-        return nack(&cmd.id, "draft_edit needs the file's path and content.".into());
+        return nack(&cmd.id, "draft_edit needs the file's path and content.");
     };
     match edit_file(&w, id, &branch, file, content) {
         Ok(files) => json!({ "type": "ack", "id": cmd.id, "result": { "files": files } }),

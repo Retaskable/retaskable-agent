@@ -133,7 +133,7 @@ pub(super) fn session_history(cmd: &Command, project: &str, view: &AgentView, da
         .and_then(|i| i.held.clone());
     // The id becomes a folder name, so one that isn't a session's is refused before anything is read.
     if held.is_none() && !is_session_id(&item) {
-        return nack(&cmd.id, history::NOT_A_SESSION.into());
+        return nack(&cmd.id, history::NOT_A_SESSION);
     }
     let runs = crate::paths::run_dir(data_dir, project, &item);
     let claude = crate::expert::claude_sessions::projects_root(&crate::env::Env::from_process());

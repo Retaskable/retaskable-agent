@@ -54,8 +54,8 @@ pub(super) fn settings_request(cmd: &Command) -> Value {
     match cmd.args.as_object() {
         Some(o) if !o.is_empty() => nack(
             &cmd.id,
-            "Only a project on a plain git remote can keep its changes' branches on this computer.".into(),
+            "Only a project on a plain git remote can keep its changes' branches on this computer.",
         ),
-        _ => nack(&cmd.id, "Name a change.".into()),
+        _ => nack(&cmd.id, "Name a change."),
     }
 }
