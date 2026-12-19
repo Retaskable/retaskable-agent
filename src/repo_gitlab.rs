@@ -225,4 +225,66 @@ esac"#;
         let err = clone_repo(&glab, "grp/zzz", &dest).unwrap_err().to_string();
         assert!(err.contains("no repo clone grp/zzz"), "{err}");
     }
+
+    #[test]
+    fn login_is_none_when_signed_out_or_the_name_is_empty() {
+        let dir = tempfile::tempdir().unwrap();
+        assert_eq!(login(&fake(dir.path(), FAKE)).as_deref(), Some("jc"));
+        assert_eq!(login(&fake(dir.path(), "exit 1")), None);
+        assert_eq!(login(&fake(dir.path(), r#"echo '{"username":""}'"#)), None);
+        assert_eq!(login(&fake(dir.path(), "echo 'not json'")), None);
+    }
+
+    #[test]
+    fn authenticated_follows_the_exit_code() {
+        let dir = tempfile::tempdir().unwrap();
+        assert!(authenticated(&fake(dir.path(), "exit 0")));
+        assert!(!authenticated(&fake(dir.path(), "exit 1")));
+        assert!(!authenticated("/no/such/glab"));
+    }
+
+    #[test]
+    fn owners_fail_when_glab_is_signed_out() {
+        let dir = tempfile::tempdir().unwrap();
+        let err = list_owners(&fake(dir.path(), "exit 1")).unwrap_err().to_string();
+        assert!(err.contains("isn't signed in"), "{err}");
+    }
+
+    #[test]
+    fn owners_keep_the_pages_read_before_a_broken_one() {
+        let dir = tempfile::tempdir().unwrap();
+        let glab = fake(
+            dir.path(),
+            r#"case "$*" in
+"api user") echo '{"username":"jc"}';;
+*) echo '[{"full_path":"grp"}]garbage';;
+esac"#,
+        );
+        assert_eq!(list_owners(&glab).unwrap(), ["jc", "grp"]);
+    }
+
+    #[test]
+    fn list_repos_asks_for_the_persons_own_with_mine() {
+        let dir = tempfile::tempdir().unwrap();
+        let glab = fake(
+            dir.path(),
+            r#"case "$*" in
+"api user") echo '{"username":"jc"}';;
+"repo list --per-page 100 --output json --mine") echo '[{"path_with_namespace":"jc/x"},{"description":"no path"}]';;
+*) echo "no $*" >&2; exit 1;;
+esac"#,
+        );
+        let repos = list_repos(&glab, "jc").unwrap();
+        assert_eq!(repos.len(), 1, "a project without a path is dropped");
+        assert_eq!(repos[0].name_with_owner, "jc/x");
+        assert_eq!(repos[0].visibility, "");
+    }
+
+    #[test]
+    fn list_repos_reports_stderr_when_glab_fails() {
+        let dir = tempfile::tempdir().unwrap();
+        let glab = fake(dir.path(), "echo 'boom' >&2; exit 1");
+        let err = list_repos(&glab, "grp").unwrap_err().to_string();
+        assert!(err.contains("Couldn't list grp's repos: boom"), "{err}");
+    }
 }
