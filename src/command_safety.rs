@@ -1,7 +1,6 @@
 //! Guarded auto's one cheap Claude call (auto-projects.md section 5.2): are the new or changed commands of a project
 //! safe to run unattended in its checkout? The model decides nothing but `{ safe, why }`; whether a version is approved
 //! is [`crate::command_gate`]'s code. The prompt is `prompts/command-safety.md`, and the command text goes in as data.
-use std::path::PathBuf;
 use std::sync::Arc;
 
 use futures_util::future::BoxFuture;
@@ -10,7 +9,6 @@ use serde_json::{Value, json};
 
 use crate::allowed_commands::CommandLine;
 use crate::config::CursorModels;
-use crate::engines::engine::{EngineId, LocalTarget, SessionSpec, ephemeral_readonly_spec};
 use crate::env::Env;
 use crate::prompt::render_prompt;
 use crate::text::truncate;
@@ -68,22 +66,6 @@ pub fn prompt(lines: &[CommandLine]) -> Option<anyhow::Result<String>> {
     (!commands.is_empty()).then(|| render_prompt(TEMPLATE, &[("commands", commands)]))
 }
 
-/// The session's `SessionSpec`: a read-only, fresh session with no shell in a scratch directory, answering [`schema`].
-pub fn spec(prompt: String, model: &str, budget_usd: f64, cwd: PathBuf, local: Option<LocalTarget>) -> SessionSpec {
-    ephemeral_readonly_spec(
-        Some(EngineId::Claude),
-        model.to_string(),
-        prompt,
-        schema(),
-        cwd,
-        budget_usd,
-        None,
-        local,
-        false,
-        false,
-    )
-}
-
 /// Reads the judge's structured answer.
 pub fn parse(answer: Value) -> Result<Verdict, String> {
     serde_json::from_value(answer).map_err(|e| format!("Claude's answer wasn't `{{safe, why}}`: {e}"))
@@ -95,7 +77,7 @@ pub fn claude_judge(env: Env, models: CursorModels) -> Judge {
     Arc::new(move |prompt| {
         let (env, models) = (env.clone(), models.clone());
         Box::pin(async move {
-            crate::orchestrator::draft_host::ask_session(env, models, BUDGET_USD, prompt, spec, "a verdict")
+            crate::orchestrator::draft_host::ask_session(env, models, BUDGET_USD, prompt, schema(), "a verdict")
                 .await
                 .map_err(|e| e.to_string())
         })

@@ -4,14 +4,13 @@
 //! counted ones, and its words are cut to the store's UTF-16 limits.
 use std::collections::{BTreeMap, HashMap};
 use std::future::Future;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
 use super::{Part, Proposed, Snapshot};
-use crate::engines::engine::{EngineId, LocalTarget, SessionSpec, ephemeral_readonly_spec};
 use crate::prompt::render_prompt;
 use crate::text::truncate_utf16;
 
@@ -179,22 +178,6 @@ pub fn prompt(parts: &[&Part], samples: &BTreeMap<String, Vec<String>>) -> anyho
         })
         .collect();
     render_prompt(TEMPLATE, &[("parts", serde_json::to_string_pretty(&shown)?)])
-}
-
-/// The session's `SessionSpec`: read-only, fresh, no shell, a scratch directory, answering [`schema`].
-pub fn spec(prompt: String, model: &str, budget_usd: f64, cwd: PathBuf, local: Option<LocalTarget>) -> SessionSpec {
-    ephemeral_readonly_spec(
-        Some(EngineId::Claude),
-        model.to_string(),
-        prompt,
-        schema(),
-        cwd,
-        budget_usd,
-        None,
-        local,
-        false,
-        false,
-    )
 }
 
 /// Puts words on the snapshot's parts: from the cache where the part's paths are unchanged, else from `ask` (its prompt in, its
