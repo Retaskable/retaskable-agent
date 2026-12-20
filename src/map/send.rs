@@ -46,7 +46,7 @@ pub async fn put(
 
 /// What the builder works out, as a number: a snapshot sent by an older builder is sent again for the same commit (2 added
 /// `runsOn`), so a new field shows without waiting for the next merge.
-pub const BUILDER: u64 = 2;
+pub const BUILDER: u64 = 3;
 
 /// The commit whose snapshot was sent last, by this builder.
 pub fn last_sent(dir: &Path) -> Option<String> {
