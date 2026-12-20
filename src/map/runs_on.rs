@@ -11,7 +11,9 @@ fn by_file(name: &str) -> Option<Machine> {
         "wrangler.toml" | "wrangler.json" | "wrangler.jsonc" | "dockerfile" | "serverless.yml" | "vercel.json"
         | "fly.toml" | "procfile" => Some(Machine::Cloud),
         "tauri.conf.json" | "electron-builder.yml" | "forge.config.js" | "cargo.toml" => Some(Machine::Computer),
-        "info.plist" | "androidmanifest.xml" | "app.json" | "eas.json" => Some(Machine::Phone),
+        "info.plist" | "androidmanifest.xml" | "app.json" | "app.config.js" | "app.config.ts" | "eas.json" => {
+            Some(Machine::Phone)
+        }
         _ => None,
     }
 }
@@ -34,11 +36,16 @@ pub fn guess(name: &str, kind: Kind, files: &[&str]) -> Option<Machine> {
     if kind == Kind::Outside {
         return None;
     }
-    for f in files {
-        let leaf = f.rsplit('/').next().unwrap_or(f).to_lowercase();
-        if let Some(m) = by_file(&leaf) {
-            return Some(m);
-        }
+    // A phone app's own files win over a deploy file beside them: an Expo app is deployed with a Worker config too, and is still a client.
+    let signs: Vec<Machine> = files
+        .iter()
+        .filter_map(|f| by_file(&f.rsplit('/').next().unwrap_or(f).to_lowercase()))
+        .collect();
+    if signs.contains(&Machine::Phone) {
+        return Some(Machine::Phone);
+    }
+    if let Some(m) = signs.first() {
+        return Some(*m);
     }
     by_name(&name.to_lowercase()).or(if kind == Kind::Data { Some(Machine::Cloud) } else { None })
 }
@@ -48,6 +55,32 @@ pub fn guess(name: &str, kind: Kind, files: &[&str]) -> Option<Machine> {
 pub fn assign(parts: &mut [Part], arrows: &[Arrow], files: &[Vec<&str>]) {
     for (p, f) in parts.iter_mut().zip(files) {
         p.runs_on = guess(&p.name, p.kind, f);
+    }
+    // A part inside another part's folder, with no sign of its own, runs where that one does (the screens and look-and-feel folders of a
+    // phone app are the phone app); the nearest enclosing part with a place wins. Folders are walked shallowest first so it settles in one pass.
+    let mut order: Vec<usize> = (0..parts.len()).collect();
+    order.sort_by_key(|i| parts[*i].paths.first().map_or(0, |p| p.matches('/').count()));
+    for i in order {
+        if parts[i].runs_on.is_some() || parts[i].kind == Kind::Outside {
+            continue;
+        }
+        let Some(mine) = parts[i].paths.first().cloned() else {
+            continue;
+        };
+        let home = (0..parts.len())
+            .filter(|j| *j != i && parts[*j].runs_on.is_some())
+            .filter_map(|j| {
+                let theirs = parts[j].paths.first()?;
+                let inside = theirs != "."
+                    && mine.len() > theirs.len()
+                    && mine.starts_with(theirs.as_str())
+                    && mine.as_bytes()[theirs.len()] == b'/';
+                inside.then_some((theirs.len(), parts[j].runs_on?))
+            })
+            .max_by_key(|(len, _)| *len);
+        if let Some((_, m)) = home {
+            parts[i].runs_on = Some(m);
+        }
     }
     for _ in 0..2 {
         let at: BTreeMap<String, Option<Machine>> = parts.iter().map(|p| (p.id.clone(), p.runs_on)).collect();
@@ -126,6 +159,30 @@ mod tests {
         assert_eq!(guess("schema", Kind::Data, &[]), Some(Machine::Cloud));
         assert_eq!(guess("core", Kind::Library, &[]), None);
         assert_eq!(guess("github", Kind::Outside, &[]), None);
+    }
+
+    #[test]
+    fn a_phone_apps_own_files_beat_a_deploy_file_and_its_folders_follow_it() {
+        assert_eq!(
+            guess("app", Kind::App, &["app/wrangler.jsonc", "app/eas.json"]),
+            Some(Machine::Phone)
+        );
+        assert_eq!(guess("app", Kind::App, &["app/app.config.js"]), Some(Machine::Phone));
+        let mut parts = vec![
+            part("app", Kind::App),
+            part("app-src-ui", Kind::Library),
+            part("app-src-cloud", Kind::Library),
+            part("shared", Kind::Library),
+        ];
+        parts[0].paths = vec!["app".into()];
+        parts[1].paths = vec!["app/src/ui".into()];
+        parts[2].paths = vec!["app/src/cloud".into()];
+        parts[2].name = "cloud".into();
+        parts[3].paths = vec!["shared".into()];
+        assign(&mut parts, &[], &[vec!["app/eas.json"], vec![], vec![], vec![]]);
+        assert_eq!(parts[1].runs_on, Some(Machine::Phone), "inside the app's folder");
+        assert_eq!(parts[2].runs_on, Some(Machine::Cloud), "its own folder name says cloud");
+        assert_eq!(parts[3].runs_on, None, "outside every part's folder, with no arrows");
     }
 
     #[test]
