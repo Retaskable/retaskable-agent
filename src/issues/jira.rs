@@ -217,3 +217,64 @@ fn site_of(issue: &IssueRef) -> Result<String, String> {
         None => host.to_string(),
     })
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn jira_ref(provider: Provider, url: &str) -> IssueRef {
+        IssueRef {
+            provider,
+            key: "ENG-7".into(),
+            url: url.into(),
+        }
+    }
+
+    #[test]
+    fn a_stored_key_gives_its_site_in_lowercase_and_keeps_the_auth_whole() {
+        let key = jira_key("Acme.Atlassian.net", "ana@x.com:tok en:2");
+        assert_eq!(
+            parse_key(&key),
+            Some(("acme.atlassian.net".to_string(), "ana@x.com:tok en:2"))
+        );
+        assert_eq!(parse_key("acme.atlassian.net"), None);
+        assert_eq!(parse_key(" ana@x.com:tok"), None);
+        assert_eq!(parse_key(""), None);
+    }
+
+    #[test]
+    fn a_jql_string_is_quoted_with_its_quotes_and_backslashes_escaped() {
+        assert_eq!(jql("ENG"), "\"ENG\"");
+        assert_eq!(jql(r#"a"b"#), r#""a\"b""#);
+        assert_eq!(jql(r"a\b"), r#""a\\b""#);
+        // The backslash is escaped first, so an escaped quote isn't escaped twice.
+        assert_eq!(jql(r#"\""#), r#""\\\"""#);
+    }
+
+    #[test]
+    fn encode_leaves_what_encode_uri_component_leaves_and_percent_codes_the_rest() {
+        assert_eq!(encode("ENG-7_a.b!~*'()"), "ENG-7_a.b!~*'()");
+        assert_eq!(encode("a b/c?d#e"), "a%20b%2Fc%3Fd%23e");
+        assert_eq!(encode("é"), "%C3%A9");
+    }
+
+    #[test]
+    fn an_issues_site_is_its_hosts_with_the_port_when_it_has_one() {
+        let url = |u: &str| site_of(&jira_ref(Provider::Jira, u));
+        assert_eq!(
+            url("https://acme.atlassian.net/browse/ENG-7"),
+            Ok("acme.atlassian.net".to_string())
+        );
+        assert_eq!(
+            url("http://127.0.0.1:8080/browse/ENG-7"),
+            Ok("127.0.0.1:8080".to_string())
+        );
+        assert!(url("not a url").unwrap_err().starts_with("Jira: "));
+    }
+
+    #[test]
+    fn another_trackers_issue_is_not_taken_for_a_jira_one() {
+        let e = site_of(&jira_ref(Provider::Linear, "https://acme.atlassian.net/browse/ENG-7")).unwrap_err();
+        assert_eq!(e, "ENG-7 isn't a Jira issue");
+    }
+}
