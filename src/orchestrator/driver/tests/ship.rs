@@ -2,6 +2,7 @@
 //! loop, which refuses a project with no team branch and hands the rest to the host. A fake host stands in for git and
 //! `gh` here; `team_branch/ship/tests.rs` runs the real git and a fake `gh`.
 use super::asks::{Listed, finishes, ops_named, push, quiet_passes, store_failing, until};
+use super::merge_draft::row;
 use super::*;
 use crate::backlog::Item;
 use crate::config::ProjectConfig;
@@ -71,10 +72,6 @@ fn shipped(warning: Option<&str>) -> Result<Shipped, Stop> {
         merge_commit: Some(COMMIT.into()),
         warning: warning.map(str::to_string),
     })
-}
-
-fn row(args: Value) -> Value {
-    json!({ "id": "in-1", "kind": "merge_requested", "status": "requested", "issuedBy": "ana", "args": args })
 }
 
 async fn rig_shipping(answer: Result<Shipped, Stop>, default: Option<&str>) -> (Rig, Asked, Listed, Arc<Host>) {
