@@ -2,6 +2,7 @@
 //! squash-merges its pull request and completes it. A fake store lists the rows and answers the claim; a fake host
 //! stands in for `gh` and records what the store had been told when each call came.
 use super::asks::{Listed, finishes, ops_named, push, quiet_passes, store_failing, until};
+use super::merge_draft::row;
 use super::*;
 use crate::orchestrator::driver::merge_item::MergeHost;
 
@@ -81,10 +82,6 @@ fn parked_for(asked: &Asked, waits_for: &str) {
     let parked = ops_named(asked, "park");
     assert_eq!(parked, [json!({ "id": "4", "token": "lease-1", "for": waits_for })]);
     assert!(ops_named(asked, "release").is_empty());
-}
-
-fn row(args: Value) -> Value {
-    json!({ "id": "in-1", "kind": "merge_requested", "status": "requested", "issuedBy": "ana", "args": args })
 }
 
 fn item_row(item: &str) -> Value {
