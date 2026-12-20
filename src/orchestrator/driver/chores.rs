@@ -107,8 +107,8 @@ impl ProjectLoop {
         .await;
         let (behind, sha) = match looked {
             Ok(Ok(found)) => found,
-            Ok(Err(e)) => return self.sync_failed(&id, format!("{e:#}")),
-            Err(e) => return self.sync_failed(&id, e.to_string()),
+            Ok(Err(e)) => return self.sync_failed(&id, &format!("{e:#}")),
+            Err(e) => return self.sync_failed(&id, &e.to_string()),
         };
         // The store decided it was due; main may have been caught up since.
         if behind == 0 {
@@ -125,8 +125,8 @@ impl ProjectLoop {
         let merged = tokio::task::spawn_blocking(move || sync(&repo_path, &worktree, &gh, &b, &m)).await;
         let done = match merged {
             Ok(Ok(done)) => done,
-            Ok(Err(e)) => return self.sync_failed(&id, format!("{e:#}")),
-            Err(e) => return self.sync_failed(&id, e.to_string()),
+            Ok(Err(e)) => return self.sync_failed(&id, &format!("{e:#}")),
+            Err(e) => return self.sync_failed(&id, &e.to_string()),
         };
         self.pool.runs.start(&id, &id, task.tier);
         match done {
@@ -150,7 +150,7 @@ impl ProjectLoop {
         }
     }
 
-    fn sync_failed(&mut self, id: &str, why: String) -> bool {
+    fn sync_failed(&mut self, id: &str, why: &str) -> bool {
         tracing::warn!("{}: the main sync for task {id} didn't run: {why}", self.id);
         self.live
             .set_sync_main(&self.id, Some(format!("Syncing main didn't run: {why}")));

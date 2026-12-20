@@ -130,18 +130,18 @@ impl CommandGates {
                     "{project}: commands version {version} left waiting under Guarded auto: unsafe, {}",
                     v.why
                 );
-                self.set_why(project, version, v.why);
+                self.set_why(project, version, &v.why);
             }
             Err(reason) => {
                 tracing::warn!("{project}: commands version {version} left waiting: the safety check failed: {reason}");
-                self.set_why(project, version, could_not_judge(&reason));
+                self.set_why(project, version, &could_not_judge(&reason));
             }
         }
     }
 
-    fn set_why(&self, project: &str, version: u64, why: String) {
+    fn set_why(&self, project: &str, version: u64, why: &str) {
         if let Some(g) = self.lock().get_mut(project) {
-            g.why = Some((version, crate::text::truncate(&why, 500)));
+            g.why = Some((version, crate::text::truncate(why, 500)));
         }
         self.1.send_modify(|n| *n += 1);
     }
