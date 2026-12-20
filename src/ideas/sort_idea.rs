@@ -3,13 +3,11 @@
 //! one to six understood ideas, or unsure), and the fallback for a computer that cannot answer ([`later`]). The model decides
 //! nothing but the answer's fields, and `unsure` is never guessed into a side. The person's own words are never changed.
 use std::future::Future;
-use std::path::PathBuf;
 use std::sync::LazyLock;
 
 use regex::Regex;
 use serde_json::{Map, Value, json};
 
-use crate::engines::engine::{EngineId, LocalTarget, SessionSpec, ephemeral_readonly_spec};
 use crate::ideas::ask_error::AskError;
 use crate::prompt::render_prompt;
 use crate::text::truncate_utf16;
@@ -291,22 +289,6 @@ pub fn prompt(text: &str) -> anyhow::Result<String> {
     render_prompt(TEMPLATE, &[("text", crate::text::truncate(text, 4000))])
 }
 
-/// The session's `SessionSpec`: a read-only, fresh session with no shell in a scratch directory, answering [`schema`].
-pub fn spec(prompt: String, model: &str, budget_usd: f64, cwd: PathBuf, local: Option<LocalTarget>) -> SessionSpec {
-    ephemeral_readonly_spec(
-        Some(EngineId::Claude),
-        model.to_string(),
-        prompt,
-        schema(),
-        cwd,
-        budget_usd,
-        None,
-        local,
-        false,
-        false,
-    )
-}
-
 /// Reads `text`: by rule when it is obvious (a one-idea answer), else by the session `ask` (its prompt in, its structured answer
 /// out); [`later`] when no answer could be had.
 pub async fn read_text<F, Fut>(text: &str, ask: F) -> Read
@@ -511,10 +493,8 @@ mod tests {
     }
 
     #[test]
-    fn the_session_is_read_only_with_no_shell_and_asks_for_the_closed_answer() {
-        let s = spec("p".into(), "haiku", 1.0, std::env::temp_dir(), None);
-        assert!(s.readonly && !s.shell);
-        assert_eq!(s.schema["required"], json!(["reason"]));
+    fn the_session_asks_for_the_closed_answer() {
+        assert_eq!(schema()["required"], json!(["reason"]));
         assert!(pictured("A long\nthing").reason.is_some());
     }
 }

@@ -15,11 +15,10 @@ use crate::drafts::land;
 use crate::drafts::session::{Session, Start, drafter_tier, parse_result, session_spec};
 use crate::drafts::{DrafterResult, DrafterStatus, titles_text};
 use crate::engines::cursor::with_project;
-use crate::engines::engine::{LocalTarget, SessionSpec};
+use crate::engines::engine::{EngineId, ephemeral_readonly_spec};
 use crate::engines::{Role, TranscriptSink, describe_failure, engine_for, engine_of, place, run_session, start_engine};
 use crate::env::Env;
 use crate::ideas::ask_error::AskError;
-use crate::ideas::sort_idea::spec as sort_spec;
 use crate::implementer::{Interrupted, publish};
 use crate::tiers::{LOCAL, SONNET, floor};
 use crate::{draft_worktree, paths};
@@ -305,7 +304,14 @@ impl DraftHost for ClaudeDrafts {
         prompt: String,
     ) -> BoxFuture<'static, Result<serde_json::Value, AskError>> {
         let (env, models, budget) = (self.env.clone(), self.cursor_models.clone(), project.budget.ask_usd);
-        Box::pin(ask_session(env, models, budget, prompt, sort_spec, "a sort"))
+        Box::pin(ask_session(
+            env,
+            models,
+            budget,
+            prompt,
+            crate::ideas::sort_idea::schema(),
+            "a sort",
+        ))
     }
 
     /// One read-only session naming the Map's parts (`map::label`).
@@ -320,7 +326,7 @@ impl DraftHost for ClaudeDrafts {
             models,
             budget,
             prompt,
-            crate::map::label::spec,
+            crate::map::label::schema(),
             "the Map's words",
         ))
     }
@@ -558,12 +564,23 @@ pub(crate) async fn ask_session(
     models: CursorModels,
     budget: f64,
     prompt: String,
-    spec: fn(String, &str, f64, std::path::PathBuf, Option<LocalTarget>) -> SessionSpec,
+    schema: serde_json::Value,
     answer: &str,
 ) -> Result<serde_json::Value, AskError> {
     let placed = place(Engine::Claude, Role::Assistant, &env, &models)
         .map_err(|e| AskError::conflict(format!("the session can't be run: {e:#}")))?;
-    let spec = spec(prompt, "haiku", budget, std::env::temp_dir(), None);
+    let spec = ephemeral_readonly_spec(
+        Some(EngineId::Claude),
+        "haiku".into(),
+        prompt,
+        schema,
+        std::env::temp_dir(),
+        budget,
+        None,
+        None,
+        false,
+        false,
+    );
     let engine = engine_of(spec.engine).map_err(|e| AskError::conflict(format!("{e:#}")))?;
     let result = run_session(engine.as_ref(), &placed.bin, &spec, "ask", None, Default::default())
         .await
