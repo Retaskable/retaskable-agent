@@ -218,7 +218,7 @@ impl CodexReader {
         }
     }
 
-    fn failed(&self, known_session_id: &str, error: String) -> SessionResult {
+    fn failed(&self, known_session_id: &str, error: &str) -> SessionResult {
         SessionResult {
             ok: false,
             subtype: "error".to_string(),
@@ -226,7 +226,7 @@ impl CodexReader {
             error: Some(format!("codex: {error}")),
             cost_usd: None,
             session_id: known_session_id.to_string(),
-            limit_hit: LIMIT_TEXT.is_match(&error),
+            limit_hit: LIMIT_TEXT.is_match(error),
             signed_out: false,
             context_tokens: None,
             usage: None,
@@ -315,7 +315,7 @@ impl EngineReader for CodexReader {
                             self.last_error.clone()
                         }
                     });
-                Some(self.failed(known_session_id, error))
+                Some(self.failed(known_session_id, &error))
             }
             "turn.completed" => Some(self.completed(&ev, known_session_id)),
             _ => None,

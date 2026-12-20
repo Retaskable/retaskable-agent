@@ -111,7 +111,7 @@ fn cut(text: &str, limit: usize) -> Vec<String> {
 }
 
 /// A file's pieces as entries: `name`, then `name-2` ... listed as continued.
-fn entries(name: &str, text: &str, title: Option<String>, limit: usize, out: &mut Vec<Entry>) {
+fn entries(name: &str, text: &str, title: Option<&str>, limit: usize, out: &mut Vec<Entry>) {
     for (i, piece) in cut(text, limit).into_iter().enumerate() {
         let file = if i == 0 {
             format!("{name}.md")
@@ -121,7 +121,7 @@ fn entries(name: &str, text: &str, title: Option<String>, limit: usize, out: &mu
         out.push(Entry {
             file,
             text: piece,
-            title: title.clone(),
+            title: title.map(str::to_string),
             continued: i > 0,
         });
     }
@@ -144,13 +144,7 @@ fn plan(text: &str, limit: usize) -> (String, Vec<(String, Vec<Entry>)>) {
             let subtitles: Vec<String> = subs.iter().map(|s| heading_text(s)).collect();
             entries(&base, &first, None, limit, &mut list);
             for ((sub, st), m) in subs.iter().zip(&subtitles).zip(numbers(&subtitles, 1)) {
-                entries(
-                    &format!("{n:02}.{m}-{}", slug(st)),
-                    sub,
-                    Some(st.clone()),
-                    limit,
-                    &mut list,
-                );
+                entries(&format!("{n:02}.{m}-{}", slug(st)), sub, Some(st), limit, &mut list);
             }
         }
         planned.push((title.clone(), list));
