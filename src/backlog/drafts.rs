@@ -138,6 +138,9 @@ pub struct DraftReport {
     /// project's plan that leaves a part out.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub rollout: Option<Value>,
+    /// What the plan does to the System Design, `[{ part, addsLines }]`: the store holds a plan that would push a part past its size limit.
+    #[serde(rename = "systemImpact", skip_serializing_if = "Option::is_none")]
+    pub system_impact: Option<Value>,
     /// The item the plan revises: `Some(None)` sends `null`, which clears it (the plan is new work after all).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub revises: Option<Option<String>>,

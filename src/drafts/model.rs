@@ -86,6 +86,10 @@ pub struct DrafterResult {
     /// idea-plan-done.md section 6). As the drafter wrote it; the store checks it against the project's phase.
     #[serde(default)]
     pub rollout: Option<Value>,
+    /// What the plan does to the System Design: `[{ part, addsLines }]`, one entry per part it changes (Retaskable.com's
+    /// app-map.md section 8). As the drafter wrote it; the store checks it against each part's size limit.
+    #[serde(default, rename = "systemImpact")]
+    pub system_impact: Option<Value>,
     /// The plan's size budget as the drafter wrote it: `{ limits: {...}, run? }`. [`crate::budget::model::propose`]
     /// decides what is kept.
     #[serde(default)]
@@ -167,6 +171,11 @@ pub fn drafter_result_schema() -> Value {
                     "target": { "type": "number" }, "days": { "type": "integer" }
                 },
                 "required": ["feature", "name", "measure", "target", "days"]
+            } },
+            "systemImpact": { "type": "array", "items": {
+                "type": "object",
+                "properties": { "part": { "type": "string" }, "addsLines": { "type": "number" } },
+                "required": ["part", "addsLines"]
             } },
             "rollout": {
                 "type": "object",
@@ -360,6 +369,18 @@ mod tests {
         assert_eq!(r.questions[0].options, ["Fix", "Tweak", "Feature"]);
         assert_eq!(r.fixes[0].spec_refs.len(), 1);
         assert!(r.breakdown.is_some());
+    }
+
+    /// The plan's `systemImpact` is kept as written, and a result without one still parses.
+    #[test]
+    fn system_impact_is_optional_and_kept_as_written() {
+        let with: DrafterResult = serde_json::from_value(
+            json!({ "status": "pr_opened", "summary": "s", "systemImpact": [{ "part": "Screens", "addsLines": 900 }] }),
+        )
+        .unwrap();
+        assert_eq!(with.system_impact.unwrap()[0]["part"], "Screens");
+        let without: DrafterResult = serde_json::from_value(json!({ "status": "pr_opened", "summary": "s" })).unwrap();
+        assert!(without.system_impact.is_none());
     }
 
     /// The plan's `rollout` is kept as the drafter wrote it, and a result without one still parses.

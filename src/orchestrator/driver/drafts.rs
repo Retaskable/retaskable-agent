@@ -854,6 +854,12 @@ async fn open_pr(
                 breakdown,
                 metrics: Some(r.metrics.clone().unwrap_or_else(|| json!([]))),
                 rollout: Some(r.rollout.clone().filter(Value::is_object).unwrap_or_else(|| json!({}))),
+                system_impact: Some(
+                    r.system_impact
+                        .clone()
+                        .filter(Value::is_array)
+                        .unwrap_or_else(|| json!([])),
+                ),
                 plan: facts,
                 budget: budget.as_ref().map(crate::budget::Budget::to_value),
                 // Only on a plan that revises an item: what is left of it, or `null` for new work after all.
