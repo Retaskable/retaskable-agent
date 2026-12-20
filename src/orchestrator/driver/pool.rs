@@ -365,7 +365,7 @@ impl ProjectLoop {
                 .into_iter()
                 .map(
                     |id| match (self.pool.runs.running().get(&id)).and_then(|t| self.parked_chore(&t.item)) {
-                        Some(why) => RunningTask::stopped(id, why),
+                        Some(why) => RunningTask::stopped(id, &why),
                         None => RunningTask::running(id),
                     },
                 )

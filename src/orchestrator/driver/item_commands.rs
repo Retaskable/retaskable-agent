@@ -103,7 +103,7 @@ impl ProjectLoop {
                         continue;
                     };
                     if self.runs.contains_key(&id) {
-                        self.playtest_answer(&id, passed, notes);
+                        self.playtest_answer(&id, passed, notes.as_deref());
                     } else {
                         self.owe_answer(&id, passed, notes, shared.links).await;
                     }
@@ -242,7 +242,7 @@ impl ProjectLoop {
     /// Takes in a person's answer to the playtest of `item_id`. Only an `awaiting_playtest` item takes it; any
     /// other, or an unknown one, has the command dropped and logged. A pass moves the item on at once; a fail past
     /// `max_review_rounds` stops it (`needs_human`); any other fail waits for a lane to resume the implementer.
-    pub(super) fn playtest_answer(&mut self, item_id: &str, passed: bool, notes: Option<String>) {
+    pub(super) fn playtest_answer(&mut self, item_id: &str, passed: bool, notes: Option<&str>) {
         let Some(run) = self
             .runs
             .get_mut(item_id)
@@ -268,7 +268,7 @@ impl ProjectLoop {
             (PlaytestOutcome::Failed, "found a problem")
         };
         if !passed && run.review_rounds < self.project.max_review_rounds {
-            let notes = notes.as_deref().and_then(crate::text::non_blank);
+            let notes = notes.and_then(crate::text::non_blank);
             let mut message = match notes {
                 Some(n) => format!("A person played this build and found a problem. Their notes:\n\n{n}"),
                 None => "A person played this build and found a problem, but left no notes.".to_string(),

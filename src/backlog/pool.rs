@@ -164,7 +164,7 @@ impl RunningTask {
 
     /// A chore that stopped, parked until the store answers `stop` for it (or lets it be). `why` is cut to the store's
     /// 1000 UTF-16 units: a longer one gets the whole `health` refused (shared/backlogPoolOps.ts).
-    pub fn stopped(id: String, why: String) -> Self {
+    pub fn stopped(id: String, why: &str) -> Self {
         Self {
             state: Some("needs_human"),
             why: Some(truncate_utf16(why.trim(), STOPPED_WHY_MAX)),
