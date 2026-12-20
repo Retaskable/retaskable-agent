@@ -630,6 +630,11 @@ fn ops(asked: &Asked) -> Vec<String> {
     flow::calls(asked)
 }
 
+/// How many times the machine claimed an item.
+fn claims(asked: &Asked) -> usize {
+    ops(asked).iter().filter(|o| *o == "claim").count()
+}
+
 fn kinds(rig: &mut Rig) -> Vec<String> {
     rig.lp(0).events().recent().iter().map(Entry::kind).collect()
 }

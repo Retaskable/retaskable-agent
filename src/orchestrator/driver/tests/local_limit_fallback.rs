@@ -34,10 +34,6 @@ fn blocked(rig: &mut Rig) -> Option<&'static str> {
     m.projects[0].start_blocked(&shared, &m.pool)
 }
 
-fn claims(asked: &Asked) -> usize {
-    ops(asked).iter().filter(|o| *o == "claim").count()
-}
-
 fn resets(rig: &mut Rig) -> Option<String> {
     let blocked = blocked(rig);
     let m = &rig.machine;
