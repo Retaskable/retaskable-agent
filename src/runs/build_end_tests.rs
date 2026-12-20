@@ -217,3 +217,9 @@ fn person_steps_end_failed_with_the_steps_as_the_why_as_the_typescript_agent_doe
         (RunOutcome::NothingLeft, json!({}))
     );
 }
+
+#[test]
+fn the_what_of_a_questions_end_is_cut_to_the_stores_limit_in_utf16_units() {
+    let end = questions_end(None, &[q(&"😀".repeat(3000))]);
+    assert_eq!(end["what"].as_str().unwrap().encode_utf16().count(), 4000);
+}

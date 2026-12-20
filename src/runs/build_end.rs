@@ -42,8 +42,8 @@ fn what_asked(questions: &[Question]) -> String {
         .map(|q| q.question.as_str())
         .collect::<Vec<_>>()
         .join("\n");
-    // The store takes at most 4000 characters (`str(result, "what", 4000)`).
-    let what: String = what.chars().take(4000).collect();
+    // The store takes at most 4000 characters (`str(result, "what", 4000)`), counted in UTF-16 units like JavaScript.
+    let what = crate::text::truncate_utf16(&what, 4000);
     if what.trim().is_empty() {
         "It has questions".to_string()
     } else {
