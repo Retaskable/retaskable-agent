@@ -253,8 +253,8 @@ impl<D: Deps> Rollout<D> {
         let kept = self.kept.as_ref().map(|(_, r)| r.clone());
         let answer = match self.deps.poll(kept).await.map(serde_json::from_value::<Answer>) {
             Ok(Ok(a)) => a,
-            Ok(Err(e)) => return self.poll_error(format!("couldn't read the answer: {e}")),
-            Err(e) => return self.poll_error(e),
+            Ok(Err(e)) => return self.poll_error(&format!("couldn't read the answer: {e}")),
+            Err(e) => return self.poll_error(&e),
         };
         self.failures = 0;
         if answer.epoch.is_some() {
@@ -296,7 +296,7 @@ impl<D: Deps> Rollout<D> {
 
     /// A poll that failed: tried again after 5 seconds, then 10, 20 and so on up to 5 minutes, back to 5 once the store answers
     /// (rollout-on-server.md). Said on the first failure, the third and every 20th, with the count and the wait, not every time.
-    fn poll_error(&mut self, e: String) -> Duration {
+    fn poll_error(&mut self, e: &str) -> Duration {
         self.failures += 1;
         let wait = WAIT
             .saturating_mul(1u32.checked_shl(self.failures - 1).unwrap_or(u32::MAX))
