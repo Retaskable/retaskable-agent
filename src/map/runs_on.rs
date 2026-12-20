@@ -10,7 +10,7 @@ fn by_file(name: &str) -> Option<Machine> {
     match name {
         "wrangler.toml" | "wrangler.json" | "wrangler.jsonc" | "dockerfile" | "serverless.yml" | "vercel.json"
         | "fly.toml" | "procfile" => Some(Machine::Cloud),
-        "tauri.conf.json" | "electron-builder.yml" | "forge.config.js" => Some(Machine::Computer),
+        "tauri.conf.json" | "electron-builder.yml" | "forge.config.js" | "cargo.toml" => Some(Machine::Computer),
         "info.plist" | "androidmanifest.xml" | "app.json" | "eas.json" => Some(Machine::Phone),
         _ => None,
     }
@@ -122,6 +122,7 @@ mod tests {
             guess("core", Kind::App, &["core/tauri.conf.json"]),
             Some(Machine::Computer)
         );
+        assert_eq!(guess("src", Kind::App, &["src/Cargo.toml"]), Some(Machine::Computer));
         assert_eq!(guess("schema", Kind::Data, &[]), Some(Machine::Cloud));
         assert_eq!(guess("core", Kind::Library, &[]), None);
         assert_eq!(guess("github", Kind::Outside, &[]), None);
