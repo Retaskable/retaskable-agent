@@ -2,10 +2,6 @@
 use super::answers::{asked_with, decided, follow_up, site_answer};
 use super::*;
 
-fn claims(asked: &Asked) -> usize {
-    ops(asked).iter().filter(|o| *o == "claim").count()
-}
-
 fn tryout(result: &str, notes: &str) -> Value {
     json!({ "kind": "tryout", "result": result, "notes": notes, "by": "ana", "at": 1 })
 }

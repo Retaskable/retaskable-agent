@@ -43,10 +43,6 @@ async fn ended(lanes: Option<[&str; 2]>, result: SessionResult, usage: Value) ->
     (rig, asked, fake)
 }
 
-fn claims(asked: &Asked) -> usize {
-    ops(asked).iter().filter(|o| *o == "claim").count()
-}
-
 fn limited(rig: &Rig, after: u64) -> bool {
     let t = std::time::Instant::now() + Duration::from_secs(after);
     rig.machine.engine_limits.claude_at_limit(t)
