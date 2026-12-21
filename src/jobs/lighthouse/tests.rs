@@ -330,3 +330,30 @@ fn findings_are_deduplicated_capped_and_cut() {
     assert_eq!((out[0].items.len(), out[0].items[0].len()), (3, 200));
     assert_eq!(out[1].key, "k0");
 }
+
+#[test]
+fn findings_are_cut_and_limited_in_utf16_units_as_the_store_counts() {
+    let f = |key: String, title: String| crate::jobs::lighthouse_summary::Finding {
+        key,
+        page: "/".into(),
+        preset: Preset::Mobile,
+        title,
+        display_value: None,
+        items: vec![],
+    };
+    let page = PageSummary {
+        page: "/".into(),
+        preset: Preset::Mobile,
+        scores: Default::default(),
+        lcp_ms: None,
+        fcp_ms: None,
+        tbt_ms: None,
+        cls: None,
+        a11y: None,
+        security: BTreeMap::new(),
+        findings: vec![f("😀".repeat(201), "ok".into()), f("fine".into(), "😀".repeat(150))],
+    };
+    let out = result_findings(&[page]);
+    assert_eq!(out.len(), 1, "a key of 402 units is over 400");
+    assert_eq!(out[0].title.encode_utf16().count(), 200);
+}
