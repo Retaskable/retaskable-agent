@@ -23,8 +23,7 @@ pub struct Spent {
 impl Spent {
     pub fn add(&mut self, info: &SessionInfo, engine: EngineId, result: &SessionResult, ms: i64) {
         self.cost = match (self.cost, result.cost_usd) {
-            (None, c) => c,
-            (c, None) => c,
+            (None, c) | (c, None) => c,
             (Some(a), Some(b)) => Some(a + b),
         };
         if let Some(t) = result.tokens {

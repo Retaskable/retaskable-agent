@@ -85,7 +85,7 @@ async fn patch(ctx: &Details<'_>, live: Option<&Live>) {
             .draft_details_report(ctx.repo, Some(ctx.token), (id, ctx.lease), record.version, &map)
             .await;
         match sent {
-            Err(e) if e.code() == Some("conflict") => continue,
+            Err(e) if e.code() == Some("conflict") => {} // stale: read again
             Err(e) => return tracing::debug!("{id}: writing the plan's progress: {e}"),
             Ok(_) => return,
         }

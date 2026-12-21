@@ -374,12 +374,11 @@ async fn open_branch(job: &Job) -> Option<String> {
             );
             Some(name)
         }
-        Ok(Ok(None)) => None,
+        Ok(Ok(None)) | Err(_) => None,
         Ok(Err(e)) => {
             tracing::warn!("{}: looking for an open change on {name}: {e:#}", job.token);
             None
         }
-        Err(_) => None,
     }
 }
 

@@ -156,8 +156,7 @@ async fn admin_check(cx: &Reading) -> Option<String> {
     let said = gh(cx, &["api", &endpoint, "--jq", ".permissions"]).await;
     let permissions: Value = match said.as_ref().map(|t| serde_json::from_str(t)) {
         Ok(Ok(p)) => p,
-        Ok(Err(_)) => Value::Null,
-        Err(_) => Value::Null,
+        Ok(Err(_)) | Err(_) => Value::Null,
     };
     if !permissions.is_object() {
         let why = said.err().unwrap_or_else(|| "gh didn't say".into());
