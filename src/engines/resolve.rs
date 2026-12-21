@@ -146,6 +146,31 @@ pub fn resolve_cursor_on_path(env: &Env) -> PathBuf {
     resolve_cursor(env, cfg!(windows), &dirs, home)
 }
 
+/// `resolveSmartCoder()`: the user's own local-model coding tool (docs/specs/engines/
+/// 15-the-smart-coder-engine.md). `RETASKABLE_SMART_CODER` always wins; otherwise the first
+/// `smart-coder[.exe]` on `PATH`. Never errors (unlike `resolve_claude`): smart-coder is expert-only, never a
+/// machine-wide default, so a computer without it just doesn't offer it (`expert::engines::installed`) and a
+/// pick made anyway is reported by the spawn itself.
+pub fn resolve_smart_coder(env: &Env, windows: bool, path_dirs: &[PathBuf]) -> PathBuf {
+    if let Some(over) = env.get("RETASKABLE_SMART_CODER") {
+        return PathBuf::from(over);
+    }
+    let name = if windows { "smart-coder.exe" } else { "smart-coder" };
+    for dir in path_dirs {
+        let exe = dir.join(name);
+        if exe.is_file() {
+            return exe;
+        }
+    }
+    PathBuf::from(name)
+}
+
+/// `resolve_smart_coder`, reading `PATH` itself the way the real agent does.
+pub fn resolve_smart_coder_on_path(env: &Env) -> PathBuf {
+    let dirs = crate::env_path::path_dirs(env);
+    resolve_smart_coder(env, cfg!(windows), &dirs)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -351,5 +376,48 @@ mod tests {
         let path_value = dir.path().to_string_lossy().into_owned();
         let env = Env::from_pairs([("PATH", path_value)]);
         assert_eq!(resolve_cursor_on_path(&env), dir.path().join(name));
+    }
+
+    #[test]
+    fn resolve_smart_coder_prefers_the_env_override_on_any_platform() {
+        let env = Env::from_pairs([("RETASKABLE_SMART_CODER", "C:/custom/smart-coder.exe")]);
+        assert_eq!(
+            resolve_smart_coder(&env, true, &[]),
+            PathBuf::from("C:/custom/smart-coder.exe")
+        );
+        assert_eq!(
+            resolve_smart_coder(&env, false, &[]),
+            PathBuf::from("C:/custom/smart-coder.exe")
+        );
+    }
+
+    #[test]
+    fn resolve_smart_coder_finds_it_on_the_path_or_falls_back_to_the_bare_name() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("smart-coder"), "").unwrap();
+        let no_env = Env::empty();
+        assert_eq!(
+            resolve_smart_coder(&no_env, false, &[dir.path().to_path_buf()]),
+            dir.path().join("smart-coder")
+        );
+        assert_eq!(resolve_smart_coder(&no_env, false, &[]), PathBuf::from("smart-coder"));
+        assert_eq!(
+            resolve_smart_coder(&no_env, true, &[]),
+            PathBuf::from("smart-coder.exe")
+        );
+    }
+
+    #[test]
+    fn resolve_smart_coder_on_path_reads_dirs_from_the_path_env() {
+        let dir = tempfile::tempdir().unwrap();
+        let name = if cfg!(windows) {
+            "smart-coder.exe"
+        } else {
+            "smart-coder"
+        };
+        std::fs::write(dir.path().join(name), "").unwrap();
+        let path_value = dir.path().to_string_lossy().into_owned();
+        let env = Env::from_pairs([("PATH", path_value)]);
+        assert_eq!(resolve_smart_coder_on_path(&env), dir.path().join(name));
     }
 }

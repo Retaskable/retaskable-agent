@@ -50,6 +50,10 @@ pub fn place(engine: Engine, role: Role, env: &Env, cursor_models: &CursorModels
         EngineId::Cursor => ("cursor-agent", resolve_cursor_on_path(env)),
         EngineId::Pi => ("pi", resolve_pi_on_path(env)),
         EngineId::Codex => ("codex", resolve_codex_on_path(env)),
+        // `program_of` only ever returns the id of a `config::Engine` variant, and smart-coder has
+        // no `config::Engine` of its own (expert-session-only, never a machine-wide default) — so
+        // this can't be reached from `program_of`'s own output.
+        EngineId::SmartCoder => unreachable!("not a config::Engine program"),
     };
     if !exists(&bin, env) {
         return Err(format!("the {name} binary wasn't found ({})", bin.display()));

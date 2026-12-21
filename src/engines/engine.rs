@@ -20,6 +20,10 @@ pub enum EngineId {
     Cursor,
     Pi,
     Codex,
+    /// The user's own local-model coding tool (`smart-coder agent --json`), expert sessions only
+    /// (docs/specs/engines/15-the-smart-coder-engine.md): never a machine-wide default.
+    #[serde(rename = "smart-coder")]
+    SmartCoder,
 }
 
 impl std::fmt::Display for EngineId {
@@ -29,6 +33,7 @@ impl std::fmt::Display for EngineId {
             EngineId::Cursor => "cursor",
             EngineId::Pi => "pi",
             EngineId::Codex => "codex",
+            EngineId::SmartCoder => "smart-coder",
         })
     }
 }
@@ -40,6 +45,7 @@ pub fn engine_id_from_str(id: Option<&str>) -> EngineId {
         Some("cursor") => EngineId::Cursor,
         Some("pi") => EngineId::Pi,
         Some("codex") => EngineId::Codex,
+        Some("smart-coder") => EngineId::SmartCoder,
         _ => EngineId::Claude,
     }
 }
@@ -556,6 +562,7 @@ mod tests {
         assert_eq!(EngineId::Cursor.to_string(), "cursor");
         assert_eq!(EngineId::Pi.to_string(), "pi");
         assert_eq!(EngineId::Codex.to_string(), "codex");
+        assert_eq!(EngineId::SmartCoder.to_string(), "smart-coder");
     }
 
     #[test]
@@ -563,7 +570,17 @@ mod tests {
         assert_eq!(engine_id_from_str(Some("pi")), EngineId::Pi);
         assert_eq!(engine_id_from_str(Some("codex")), EngineId::Codex);
         assert_eq!(engine_id_from_str(Some("cursor")), EngineId::Cursor);
+        assert_eq!(engine_id_from_str(Some("smart-coder")), EngineId::SmartCoder);
         assert_eq!(engine_id_from_str(Some("steam")), EngineId::Claude);
         assert_eq!(engine_id_from_str(None), EngineId::Claude);
+    }
+
+    #[test]
+    fn engine_id_serializes_smart_coder_with_a_hyphen() {
+        assert_eq!(serde_json::to_string(&EngineId::SmartCoder).unwrap(), "\"smart-coder\"");
+        assert_eq!(
+            serde_json::from_str::<EngineId>("\"smart-coder\"").unwrap(),
+            EngineId::SmartCoder
+        );
     }
 }

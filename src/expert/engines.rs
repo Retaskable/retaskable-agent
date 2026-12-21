@@ -12,7 +12,7 @@ use regex::Regex;
 
 use crate::config::{CursorModels, Engine as ChosenEngine, valid_cursor_model_name};
 use crate::engines::place;
-use crate::engines::resolve::resolve_pi_on_path;
+use crate::engines::resolve::{resolve_pi_on_path, resolve_smart_coder_on_path};
 use crate::engines::{EngineId, Role};
 use crate::env::Env;
 use crate::local_model::LocalModel;
@@ -29,6 +29,14 @@ pub const MAX_MODELS: usize = 300;
 /// Well under [`MAX_MODELS`], for the snapshot-diet: pi can offer far more than any session needs, and the list is
 /// sent on every snapshot.
 const PI_MODEL_CAP: usize = 100;
+/// Every engine `expertEngines` can list, [`DEFAULT`] (Claude) first.
+const ALL_ENGINES: [EngineId; 5] = [
+    EngineId::Claude,
+    EngineId::Cursor,
+    EngineId::Pi,
+    EngineId::Codex,
+    EngineId::SmartCoder,
+];
 
 /// Today's expert default when `expert_start` names no engine (`orchestrator::expert_host`): the first entry
 /// `expertEngines` lists, so the picker's own default matches what an unpicked Start still does.
@@ -55,6 +63,7 @@ pub fn parse_id(s: &str) -> Option<EngineId> {
         "cursor" => Some(EngineId::Cursor),
         "pi" => Some(EngineId::Pi),
         "codex" => Some(EngineId::Codex),
+        "smart-coder" => Some(EngineId::SmartCoder),
         _ => None,
     }
 }
@@ -71,6 +80,7 @@ fn id_str(id: EngineId) -> &'static str {
         EngineId::Cursor => "cursor",
         EngineId::Pi => "pi",
         EngineId::Codex => "codex",
+        EngineId::SmartCoder => "smart-coder",
     }
 }
 
@@ -80,12 +90,16 @@ impl ExpertEngine {
     }
 }
 
+/// `id`'s `config::Engine`: only ever called for the four engines that have one (`installed` special-cases
+/// smart-coder before reaching this, since it isn't a machine-wide default — docs/specs/engines/
+/// 15-the-smart-coder-engine.md).
 fn chosen(id: EngineId) -> ChosenEngine {
     match id {
         EngineId::Claude => ChosenEngine::Claude,
         EngineId::Cursor => ChosenEngine::Cursor,
         EngineId::Pi => ChosenEngine::Pi,
         EngineId::Codex => ChosenEngine::Codex,
+        EngineId::SmartCoder => unreachable!("installed() never reaches here for this"),
     }
 }
 
@@ -117,7 +131,57 @@ fn cursor_known_models(models: &CursorModels) -> Vec<String> {
     out
 }
 
-fn models_for(id: EngineId, cursor_models: &CursorModels, local_enabled: bool, pi_models: &[String]) -> Vec<String> {
+/// Where smart-coder keeps its config (its own convention): `%APPDATA%\smart-coder\config.json` on Windows,
+/// `$XDG_CONFIG_HOME/smart-coder/config.json` (or `$HOME/.config/smart-coder/config.json`) elsewhere. `None` with
+/// nowhere to look (no `APPDATA`/`XDG_CONFIG_HOME`/`HOME` at all).
+fn smart_coder_config_path(env: &Env, windows: bool) -> Option<PathBuf> {
+    if windows {
+        return Some(
+            PathBuf::from(env.get("APPDATA")?)
+                .join("smart-coder")
+                .join("config.json"),
+        );
+    }
+    if let Some(dir) = env.get("XDG_CONFIG_HOME") {
+        return Some(PathBuf::from(dir).join("smart-coder").join("config.json"));
+    }
+    let home = env.get("HOME")?;
+    Some(
+        PathBuf::from(home)
+            .join(".config")
+            .join("smart-coder")
+            .join("config.json"),
+    )
+}
+
+/// smart-coder's own chosen model, read from its config's `"model"` field only (never `gemini_key`/`key`/
+/// `local_key` or anything else in it — those never leave this computer). A missing file, unreadable JSON, or no
+/// string `"model"` all read as empty: smart-coder still runs fine on its own built-in default, it's just not named
+/// on the snapshot.
+fn smart_coder_models(env: &Env, windows: bool) -> Vec<String> {
+    let Some(path) = smart_coder_config_path(env, windows) else {
+        return Vec::new();
+    };
+    let Ok(text) = std::fs::read_to_string(&path) else {
+        return Vec::new();
+    };
+    let Ok(config) = serde_json::from_str::<serde_json::Value>(&text) else {
+        return Vec::new();
+    };
+    config
+        .get("model")
+        .and_then(serde_json::Value::as_str)
+        .map(|m| vec![m.to_string()])
+        .unwrap_or_default()
+}
+
+fn models_for(
+    id: EngineId,
+    env: &Env,
+    cursor_models: &CursorModels,
+    local_enabled: bool,
+    pi_models: &[String],
+) -> Vec<String> {
     match id {
         EngineId::Claude => claude_models(local_enabled),
         EngineId::Cursor => cursor_known_models(cursor_models),
@@ -125,6 +189,7 @@ fn models_for(id: EngineId, cursor_models: &CursorModels, local_enabled: bool, p
         // Codex has no configured or known list in this agent yet (docs/specs/engines/14-the-codex-engine.md): an
         // empty list, same as an engine with no models of its own.
         EngineId::Codex => Vec::new(),
+        EngineId::SmartCoder => smart_coder_models(env, cfg!(windows)),
     }
     .into_iter()
     .filter(|m| MODEL_ID.is_match(m))
@@ -132,33 +197,34 @@ fn models_for(id: EngineId, cursor_models: &CursorModels, local_enabled: bool, p
     .collect()
 }
 
-/// Which of the four engines this computer can start an expert session on right now: its program installed
-/// (`place`, same check a session's own placement uses), so a binary removed since the last snapshot drops off
-/// without waiting for a refresh.
+/// Which engines this computer can start an expert session on right now. Claude/Cursor/Pi/Codex go through `place`
+/// (the same check a session's own placement uses, so a binary removed since the last snapshot drops off without
+/// waiting for a refresh); smart-coder has no `config::Engine`/`place` of its own (expert-session-only, never a
+/// machine-wide default — docs/specs/engines/15-the-smart-coder-engine.md), so its own binary resolution is checked
+/// directly instead.
 pub fn installed(id: EngineId, env: &Env, cursor_models: &CursorModels) -> bool {
-    place(chosen(id), Role::Implementer, env, cursor_models).is_ok()
+    match id {
+        EngineId::SmartCoder => exists(&resolve_smart_coder_on_path(env), env),
+        _ => place(chosen(id), Role::Implementer, env, cursor_models).is_ok(),
+    }
 }
 
 /// `expertEngines`: the installed engines, [`DEFAULT`] first, each with its models capped and filtered to what the
 /// Worker's schema allows, the whole list capped too. `pi_models` is this computer's last `pi --list-models` read
-/// (empty when it hasn't run yet or failed).
+/// (empty when one hasn't run yet or failed).
 pub fn expert_engines(
     env: &Env,
     cursor_models: &CursorModels,
     local_enabled: bool,
     pi_models: &[String],
 ) -> Vec<ExpertEngine> {
-    debug_assert!(
-        [EngineId::Claude, EngineId::Cursor, EngineId::Pi, EngineId::Codex]
-            .into_iter()
-            .all(|id| ENGINE_ID.is_match(id_str(id)))
-    );
-    let mut out: Vec<ExpertEngine> = [EngineId::Claude, EngineId::Cursor, EngineId::Pi, EngineId::Codex]
+    debug_assert!(ALL_ENGINES.into_iter().all(|id| ENGINE_ID.is_match(id_str(id))));
+    let mut out: Vec<ExpertEngine> = ALL_ENGINES
         .into_iter()
         .filter(|id| installed(*id, env, cursor_models))
         .map(|id| ExpertEngine {
             engine: id,
-            models: models_for(id, cursor_models, local_enabled, pi_models),
+            models: models_for(id, env, cursor_models, local_enabled, pi_models),
         })
         .collect();
     out.sort_by_key(|e| e.engine != DEFAULT);
@@ -301,6 +367,27 @@ mod tests {
     }
 
     #[test]
+    fn smart_coder_is_only_listed_once_its_own_binary_is_found() {
+        let (_dir, env) = stubbed(&[]);
+        assert!(!installed(EngineId::SmartCoder, &env, &CursorModels::default()));
+
+        let (_dir2, env2) = stubbed(&["smart-coder"]);
+        assert!(installed(EngineId::SmartCoder, &env2, &CursorModels::default()));
+
+        let got = expert_engines(&env2, &CursorModels::default(), false, &[]);
+        let ids: Vec<_> = got.iter().map(|e| e.engine).collect();
+        assert_eq!(ids, [EngineId::SmartCoder]);
+    }
+
+    #[test]
+    fn parse_id_and_id_str_round_trip_every_engine() {
+        for id in ALL_ENGINES {
+            assert_eq!(parse_id(id_str(id)), Some(id), "{id:?}");
+        }
+        assert_eq!(parse_id("not-an-engine"), None);
+    }
+
+    #[test]
     fn claude_lists_its_own_unpicked_default_first_and_local_only_when_enabled() {
         assert_eq!(claude_models(false), ["sonnet", "opus", "haiku"]);
         assert_eq!(claude_models(true), ["sonnet", "opus", "haiku", "local"]);
@@ -319,14 +406,16 @@ mod tests {
 
     #[test]
     fn codex_has_no_list_yet() {
+        let env = Env::empty();
         assert_eq!(
-            models_for(EngineId::Codex, &CursorModels::default(), false, &[]),
+            models_for(EngineId::Codex, &env, &CursorModels::default(), false, &[]),
             Vec::<String>::new()
         );
     }
 
     #[test]
     fn an_invalid_model_name_is_filtered_out() {
+        let env = Env::empty();
         let models = CursorModels {
             implementer: None,
             top: None,
@@ -337,18 +426,50 @@ mod tests {
             "bad model with spaces".to_string(),
         ];
         assert_eq!(
-            models_for(EngineId::Pi, &models, false, &pi),
+            models_for(EngineId::Pi, &env, &models, false, &pi),
             ["anthropic/claude-opus-4-6"]
         );
     }
 
     #[test]
     fn the_workers_300_model_cap_is_never_crossed() {
+        let env = Env::empty();
         let pi: Vec<String> = (0..350).map(|n| format!("anthropic/m{n}")).collect();
         assert_eq!(
-            models_for(EngineId::Pi, &CursorModels::default(), false, &pi).len(),
+            models_for(EngineId::Pi, &env, &CursorModels::default(), false, &pi).len(),
             MAX_MODELS
         );
+    }
+
+    #[test]
+    fn smart_coder_reads_only_the_configs_model_field_never_a_key() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::create_dir(dir.path().join("smart-coder")).unwrap();
+        std::fs::write(
+            dir.path().join("smart-coder").join("config.json"),
+            r#"{"model": "local-coder-7b", "local_key": "not-a-real-key-just-a-test-fixture"}"#,
+        )
+        .unwrap();
+        let env = Env::from_pairs([("APPDATA", dir.path().to_string_lossy().into_owned())]);
+        let models = smart_coder_models(&env, true);
+        assert_eq!(models, ["local-coder-7b"]);
+        assert!(
+            !models.iter().any(|m| m.contains("key")),
+            "only the model field is ever read back"
+        );
+    }
+
+    #[test]
+    fn smart_coder_models_is_empty_with_no_config_or_bad_json() {
+        let dir = tempfile::tempdir().unwrap();
+        let env = Env::from_pairs([("APPDATA", dir.path().to_string_lossy().into_owned())]);
+        assert_eq!(smart_coder_models(&env, true), Vec::<String>::new());
+
+        std::fs::create_dir(dir.path().join("smart-coder")).unwrap();
+        std::fs::write(dir.path().join("smart-coder").join("config.json"), "not json").unwrap();
+        assert_eq!(smart_coder_models(&env, true), Vec::<String>::new());
+
+        assert_eq!(smart_coder_models(&Env::empty(), true), Vec::<String>::new());
     }
 
     #[test]
