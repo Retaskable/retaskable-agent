@@ -370,3 +370,18 @@ fn a_list_that_could_not_be_read_fails_with_the_first_line_of_why() {
         other => panic!("{other:?}"),
     }
 }
+
+#[test]
+fn an_issues_text_is_cut_in_utf16_units_as_the_store_counts_it() {
+    let mut issue = found("#1", &"😀".repeat(400));
+    issue.body = "😀".repeat(5000);
+    issue.author = "😀".repeat(80);
+    let r = result(list_answer(Ok(IssueList {
+        issues: vec![issue],
+        milestone_missing: false,
+    })));
+    let units = |k: &str| r["issues"][0][k].as_str().unwrap().encode_utf16().count();
+    assert_eq!(units("title"), 300);
+    assert_eq!(units("body"), 8000);
+    assert_eq!(units("author"), 100);
+}

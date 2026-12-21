@@ -512,7 +512,13 @@ fn opening_a_window_that_is_already_open_asks_it_to_come_to_the_front_and_never_
         "pc".into(),
     );
     let focus = dir.path().join("focus-window");
-    w.open("http://127.0.0.1:4700/settings#abc").unwrap();
+    // Another test's fork can hold the script's write handle for a moment ("Text file busy"): try again.
+    let mut tries = 0;
+    while let Err(e) = w.open("http://127.0.0.1:4700/settings#abc") {
+        tries += 1;
+        assert!(tries < 50 && format!("{e:?}").contains("busy"), "{e:?}");
+        std::thread::sleep(std::time::Duration::from_millis(100));
+    }
     assert!(!focus.exists(), "a window that was just started is already in front");
     // The second press: no second window, and a request to the first.
     w.open("http://127.0.0.1:4700/settings#abc").unwrap();
