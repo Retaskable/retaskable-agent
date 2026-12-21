@@ -13,7 +13,7 @@ use regex::{Match, Regex, RegexBuilder};
 
 use crate::config::ProjectConfig;
 use crate::link::machine_name;
-use crate::text::{collapse_whitespace, is_blank, truncate};
+use crate::text::{collapse_whitespace, is_blank, truncate_utf16};
 
 use super::{KnownBug, RetaskableBug};
 
@@ -163,7 +163,7 @@ pub fn scrub_words(
 
 /// The bug's one-line signature, the same on every computer for the same bug: paths, numbers,
 /// hex ids and quoted strings (other than ones holding a `{{name}}`) replaced, at most
-/// `BUG_SIGNATURE_MAX` characters. Pure (`bugSignature`).
+/// `BUG_SIGNATURE_MAX` UTF-16 units. Pure (`bugSignature`).
 pub fn bug_signature(text: &str) -> String {
     let line = collapse_whitespace(text);
     let line = line.trim();
@@ -176,7 +176,7 @@ pub fn bug_signature(text: &str) -> String {
         last = m.end();
     }
     out.push_str(&transform_outside_placeholder(&line[last..]));
-    truncate(&out, BUG_SIGNATURE_MAX).trim().to_string()
+    truncate_utf16(&out, BUG_SIGNATURE_MAX).trim().to_string()
 }
 
 fn transform_outside_placeholder(s: &str) -> String {
@@ -188,7 +188,7 @@ fn transform_outside_placeholder(s: &str) -> String {
 
 /// `text` with `words` replaced, longest first and in any case: the ones with a slash first
 /// (folders, the repo slug, branches; either slash), then any other absolute path, then the rest
-/// as whole words. Cut to `max` characters, if given. Pure (`scrub`).
+/// as whole words. Cut to `max` UTF-16 units (as the store counts), if given. Pure (`scrub`).
 pub fn scrub(text: &str, words: &[ScrubWord], max: Option<usize>) -> String {
     let mut known: Vec<(&str, &str)> = words
         .iter()
@@ -206,7 +206,7 @@ pub fn scrub(text: &str, words: &[ScrubWord], max: Option<usize>) -> String {
         out = replace_bounded_word(&out, find, as_);
     }
     let out = match max {
-        Some(max) => truncate(&out, max),
+        Some(max) => truncate_utf16(&out, max),
         None => out,
     };
     out.trim().to_string()
@@ -442,6 +442,13 @@ mod tests {
             (Some("ab".to_string()), "<project>"),
             (None, "<project>"),
         ]
+    }
+
+    #[test]
+    fn a_cut_counts_utf16_units_as_the_store_does() {
+        let emoji = "😀".repeat(100);
+        assert_eq!(scrub(&emoji, &[], Some(BUG_TITLE_MAX)).chars().count(), 60);
+        assert_eq!(bug_signature(&emoji).chars().count(), 100);
     }
 
     #[test]
