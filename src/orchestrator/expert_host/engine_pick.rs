@@ -5,7 +5,7 @@ use std::path::PathBuf;
 
 use crate::config::{CursorModels, Engine};
 use crate::engines::place::{Placement, place};
-use crate::engines::resolve::resolve_smart_coder_on_path;
+use crate::engines::resolve::{resolve_opencode_on_path, resolve_smart_coder_on_path};
 use crate::engines::{EngineId, Role};
 use crate::env::Env;
 use crate::expert::engines::{DEFAULT_CLAUDE_MODEL, ExpertEngines};
@@ -28,17 +28,16 @@ fn engine_choice(job: &ExpertJob) -> (Engine, bool) {
             EngineId::Cursor => Engine::Cursor,
             EngineId::Pi => Engine::Pi,
             EngineId::Codex => Engine::Codex,
-            EngineId::SmartCoder => {
-                unreachable!("placement() special-cases this before engine_choice is ever called")
+            EngineId::SmartCoder | EngineId::OpenCode => {
+                unreachable!("placement() special-cases these before engine_choice is ever called")
             }
         }
     };
     (chosen, local_pick)
 }
 
-/// A session's own binary found directly (no `config::Engine`/`place()` for it —
-/// docs/specs/engines/15-the-smart-coder-engine.md), the same "name the binary, say where it looked" shape
-/// `place()`'s own error takes.
+/// A session's own binary found directly (no `config::Engine`/`place()` for it — docs/specs/engines/15-/16-),
+/// the same "name the binary, say where it looked" shape `place()`'s own error takes.
 fn place_directly(engine: EngineId, bin: PathBuf, env: &Env) -> Result<Placement, String> {
     if !exists(&bin, env) {
         return Err(format!("the {engine} binary wasn't found ({})", bin.display()));
@@ -52,14 +51,18 @@ fn place_directly(engine: EngineId, bin: PathBuf, env: &Env) -> Result<Placement
 }
 
 /// What a session's engine pick (`job.engine`, [`crate::expert::engines::DEFAULT`] when unset) resolves to for
-/// `run_turn`: smart-coder is placed directly, since it has no `config::Engine` of its own (expert-session-only,
-/// never a machine-wide default); every other pick goes through the usual `config::Engine` + `place()` path,
-/// unchanged, including the special local pick.
+/// `run_turn`: smart-coder and OpenCode are placed directly, since neither has a `config::Engine` of its own
+/// (expert-session-only, never a machine-wide default); every other pick goes through the usual
+/// `config::Engine` + `place()` path, unchanged, including the special local pick.
 pub(super) fn placement(job: &ExpertJob, env: &Env, cursor_models: &CursorModels) -> Result<(Placement, bool), String> {
     match job.engine.unwrap_or(crate::expert::engines::DEFAULT) {
         EngineId::SmartCoder => {
             let bin = resolve_smart_coder_on_path(env);
             Ok((place_directly(EngineId::SmartCoder, bin, env)?, false))
+        }
+        EngineId::OpenCode => {
+            let bin = resolve_opencode_on_path(env).map_err(|e| format!("{e:#}"))?;
+            Ok((place_directly(EngineId::OpenCode, bin, env)?, false))
         }
         _ => {
             let (chosen, local_pick) = engine_choice(job);

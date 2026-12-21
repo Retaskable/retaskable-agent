@@ -67,3 +67,7 @@ This spec is split: each section below is its own file in [engines/](engines/). 
 ## 15. The smart-coder engine
 
 - [engines/15-the-smart-coder-engine.md](engines/15-the-smart-coder-engine.md)
+
+## 16. The OpenCode engine
+
+- [engines/16-the-opencode-engine.md](engines/16-the-opencode-engine.md)

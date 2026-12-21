@@ -18,6 +18,7 @@ use super::claude::ClaudeEngine;
 use super::codex::CodexEngine;
 use super::cursor::CursorEngine;
 use super::engine::{Engine, EngineId, SessionResult, SessionSpec};
+use super::opencode::OpenCodeEngine;
 use super::pi::PiEngine;
 use super::smart_coder::SmartCoderEngine;
 use crate::process_tree::{KILL_LIMIT, ProcessTree};
@@ -34,6 +35,7 @@ pub fn engine_of(id: Option<EngineId>) -> Result<Box<dyn Engine>> {
         EngineId::Pi => Ok(Box::new(PiEngine)),
         EngineId::Codex => Ok(Box::new(CodexEngine)),
         EngineId::SmartCoder => Ok(Box::new(SmartCoderEngine)),
+        EngineId::OpenCode => Ok(Box::new(OpenCodeEngine)),
     }
 }
 

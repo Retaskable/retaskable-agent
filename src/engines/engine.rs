@@ -24,6 +24,9 @@ pub enum EngineId {
     /// (docs/specs/engines/15-the-smart-coder-engine.md): never a machine-wide default.
     #[serde(rename = "smart-coder")]
     SmartCoder,
+    /// OpenCode (`opencode run --format json`), expert sessions only
+    /// (docs/specs/engines/16-the-opencode-engine.md): never a machine-wide default.
+    OpenCode,
 }
 
 impl std::fmt::Display for EngineId {
@@ -34,6 +37,7 @@ impl std::fmt::Display for EngineId {
             EngineId::Pi => "pi",
             EngineId::Codex => "codex",
             EngineId::SmartCoder => "smart-coder",
+            EngineId::OpenCode => "opencode",
         })
     }
 }
@@ -46,6 +50,7 @@ pub fn engine_id_from_str(id: Option<&str>) -> EngineId {
         Some("pi") => EngineId::Pi,
         Some("codex") => EngineId::Codex,
         Some("smart-coder") => EngineId::SmartCoder,
+        Some("opencode") => EngineId::OpenCode,
         _ => EngineId::Claude,
     }
 }
@@ -563,6 +568,7 @@ mod tests {
         assert_eq!(EngineId::Pi.to_string(), "pi");
         assert_eq!(EngineId::Codex.to_string(), "codex");
         assert_eq!(EngineId::SmartCoder.to_string(), "smart-coder");
+        assert_eq!(EngineId::OpenCode.to_string(), "opencode");
     }
 
     #[test]
@@ -571,6 +577,7 @@ mod tests {
         assert_eq!(engine_id_from_str(Some("codex")), EngineId::Codex);
         assert_eq!(engine_id_from_str(Some("cursor")), EngineId::Cursor);
         assert_eq!(engine_id_from_str(Some("smart-coder")), EngineId::SmartCoder);
+        assert_eq!(engine_id_from_str(Some("opencode")), EngineId::OpenCode);
         assert_eq!(engine_id_from_str(Some("steam")), EngineId::Claude);
         assert_eq!(engine_id_from_str(None), EngineId::Claude);
     }
@@ -582,5 +589,6 @@ mod tests {
             serde_json::from_str::<EngineId>("\"smart-coder\"").unwrap(),
             EngineId::SmartCoder
         );
+        assert_eq!(serde_json::to_string(&EngineId::OpenCode).unwrap(), "\"opencode\"");
     }
 }
