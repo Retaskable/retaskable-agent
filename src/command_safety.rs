@@ -114,6 +114,26 @@ mod tests {
     }
 
     #[test]
+    fn a_command_with_no_kind_has_no_brackets_and_crlf_breaks_become_one_escaped_newline() {
+        let text = commands_text(&[line("", "  make all\r\nmake ship\n", "new")]);
+        assert_eq!(text, "- checks: make all\\nmake ship");
+    }
+
+    #[test]
+    fn nothing_new_or_changed_gives_no_text() {
+        assert_eq!(commands_text(&[]), "");
+        assert_eq!(commands_text(&[line("t", "make", "removed")]), "");
+    }
+
+    #[test]
+    fn a_huge_list_is_cut_to_the_limit_in_characters_not_bytes() {
+        let lines = [line("t", &"é".repeat(COMMANDS_MAX * 2), "new")];
+        let text = commands_text(&lines);
+        assert_eq!(text.chars().count(), COMMANDS_MAX);
+        assert!(text.starts_with("- checks (t): é"));
+    }
+
+    #[test]
     fn the_answer_is_safe_and_why_and_nothing_else_parses() {
         assert_eq!(
             parse(json!({ "safe": false, "why": "It pushes." })),
