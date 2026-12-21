@@ -29,6 +29,7 @@
 //! A session's own engine is Claude by default; `expert_start`'s `engine`/`model` (expert-chat.md section 16) can
 //! pick another of this computer's `expertEngines` for the whole session instead (`ExpertHost::turn`, `expert_host.rs`).
 use std::collections::{BTreeMap, BTreeSet};
+use std::path::Path;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -44,8 +45,9 @@ use crate::ask::pictures::{self, Pictures};
 use crate::backlog::budget::for_a_person;
 use crate::backlog::expert::{ExpertItem, ShipOwed};
 use crate::backlog::{ClaimNextAgent, Client};
-use crate::config::ProjectConfig;
+use crate::config::{CursorModels, ProjectConfig};
 use crate::engines::Said;
+use crate::env::Env;
 use crate::expert::claude_sessions::Continued;
 use crate::expert::history;
 use crate::expert::{self, Detail, Question, Reply};
@@ -346,6 +348,13 @@ struct Cx<'a> {
     woke: bool,
     /// This computer takes no expert sessions (agent-settings.md section 3.1): a start is refused.
     no_experts: bool,
+    /// Where session transcripts are, for a picked-up session to read back the engine and model it
+    /// started on (`pick_up.rs`); `None` before the loop has one (`ProjectLoop::with_data_dir`).
+    data_dir: Option<&'a Path>,
+    /// Read for `RETASKABLE_CLAUDE`/`PATH` and the Cursor model names, to check a picked-up session's
+    /// engine is still one this computer can run (`pick_up.rs`).
+    env: &'a Env,
+    cursor_models: &'a CursorModels,
 }
 
 impl Cx<'_> {
@@ -528,6 +537,9 @@ impl ProjectLoop {
             ships: self.takes_tasks,
             woke: shared.links.work.take(&self.id, crate::work_signal::Wake::ExpertQueue),
             no_experts: shared.links.expert_only.no_experts(),
+            data_dir: self.data_dir.as_deref(),
+            env: &shared.links.env,
+            cursor_models: &shared.links.cursor_models,
         };
         let mut saved = ex.owed.clone();
         ship_runs::retry(&cx, &mut ex, pool).await;

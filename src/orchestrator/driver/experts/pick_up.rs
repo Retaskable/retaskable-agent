@@ -4,6 +4,7 @@
 use super::*;
 use crate::backlog::ItemStatus;
 use crate::backlog::expert::SavedExpert;
+use crate::engines::EngineId;
 
 /// Takes session `item` again when this agent doesn't have it and the store does. Nothing happens for an item that is no
 /// open session: the command is then refused as one for a session that isn't here. An `Err` is why it can't be had.
@@ -42,9 +43,10 @@ pub(super) async fn pick_up(
         .map_err(|e| format!("The session couldn't be picked up again: {e}"))?;
     tracing::info!("{}: expert {item}: picked up again", cx.id);
     let request = found.remaining.unwrap_or_else(|| found.title.clone());
-    // An engine or model picked at Start isn't kept in the store, so a session this agent forgot comes back on the
-    // default: a restart losing a pick this way is a known gap, not something a person is likely to hit (expert-chat.md
-    // section 16's picks are new, and "Picked up again" is itself a restart recovering what it still can).
+    // An engine or model picked at Start isn't kept in the store, but its transcript's meta line (`startedOn`) is:
+    // the same recovery a resumed implementer session's own engine reads back (`resume.rs`'s `stays_local`).
+    let (engine, model, why) = last_pick(cx, item);
+    let lease = claim.token.clone();
     let mut s = Session::new(
         started_by,
         item,
@@ -52,13 +54,49 @@ pub(super) async fn pick_up(
         claim.token,
         claim.item,
         request,
-        None,
-        None,
+        engine,
+        model,
     );
     s.from_branch = true;
     s.picked_up = true;
     ex.sessions.insert(item.to_string(), s);
+    if let Some(why) = why {
+        cx.note(item, &lease, &why).await;
+    }
     Ok(false)
+}
+
+/// The engine and model a picked-up session carries forward, read back from its last transcript's `startedOn`
+/// (`transcripts::latest_started_on`): unchanged for a session that never had a pick (its transcript still names
+/// Claude Code's own default, which resolves the same way an absent pick does, `engine_pick.rs`), carried forward
+/// while this computer still has that engine, and dropped back to the default — with a line for the history saying
+/// why — when it doesn't, as a resumed implementer session's own engine-limit fallback explains itself
+/// (Retaskable.com's docs/specs/expert-chat/03-behaviour.md section 3.3).
+fn last_pick(cx: &Cx<'_>, item: &str) -> (Option<EngineId>, Option<String>, Option<String>) {
+    let Some(started) = cx
+        .data_dir
+        .and_then(|dir| crate::engines::transcripts::latest_started_on(dir, cx.id, item))
+    else {
+        return (None, None, None);
+    };
+    if crate::expert::engines::installed(started.engine, cx.env, cx.cursor_models) {
+        return (Some(started.engine), Some(started.model), None);
+    }
+    let why = format!(
+        "Its session was on {}, but this computer doesn't have it any more: it carries on on the default instead.",
+        engine_label(started.engine)
+    );
+    (None, None, Some(why))
+}
+
+/// An engine's name as a person reads it (`settings_server::status`'s own `engine_name`).
+fn engine_label(id: EngineId) -> &'static str {
+    match id {
+        EngineId::Claude => "Claude Code",
+        EngineId::Cursor => "Cursor",
+        EngineId::Pi => "pi",
+        EngineId::Codex => "Codex",
+    }
 }
 
 /// The message the first turn of a picked-up session starts with: its conversation is gone, so what it was asked and
