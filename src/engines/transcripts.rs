@@ -43,7 +43,35 @@ fn engine_for(engine_id: EngineId) -> Box<dyn Engine> {
 /// that's always enough to hold the one meta line at its top.
 pub fn started_on(data_dir: &Path, project: &str, item_id: &str, session_id: &str) -> Option<StartedOn> {
     let file = run_dir(data_dir, project, item_id).join(format!("{session_id}.jsonl"));
-    let mut handle = std::fs::File::open(file).ok()?;
+    read_meta(&file).map(|(_, started)| started)
+}
+
+/// Like [`started_on`], for when the session id that wrote a transcript isn't known any more: an
+/// expert session this agent forgot, picked up again on its item without a session id to read back
+/// (`pick_up.rs`). The newest transcript in the item's run folder wins, by its meta line's own `at`
+/// (not the file's modified time, which a fast test run can tie).
+pub fn latest_started_on(data_dir: &Path, project: &str, item_id: &str) -> Option<StartedOn> {
+    let dir = run_dir(data_dir, project, item_id);
+    let entries = std::fs::read_dir(&dir).ok()?;
+    let mut newest: Option<(i64, StartedOn)> = None;
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if path.extension().and_then(|e| e.to_str()) != Some("jsonl") {
+            continue;
+        }
+        if let Some((at, started)) = read_meta(&path)
+            && newest.as_ref().is_none_or(|(best, _)| at > *best)
+        {
+            newest = Some((at, started));
+        }
+    }
+    newest.map(|(_, started)| started)
+}
+
+/// A transcript's meta line, read back from its first 1024 bytes: when it started (`at`, `0` when the
+/// line never said) and what it started on.
+fn read_meta(path: &Path) -> Option<(i64, StartedOn)> {
+    let mut handle = std::fs::File::open(path).ok()?;
     let mut buf = [0u8; 1024];
     let n = handle.read(&mut buf).ok()?;
     let text = String::from_utf8_lossy(&buf[..n]);
@@ -52,7 +80,8 @@ pub fn started_on(data_dir: &Path, project: &str, item_id: &str, session_id: &st
     let engine = engine_id_from_str(meta.get("engine").and_then(Value::as_str));
     let model = meta.get("model").and_then(Value::as_str)?.to_string();
     let lane = meta.get("lane").and_then(Value::as_u64).map(|v| v as u32);
-    Some(StartedOn { engine, model, lane })
+    let at = meta.get("at").and_then(Value::as_i64).unwrap_or(0);
+    Some((at, StartedOn { engine, model, lane }))
 }
 
 /// `readTranscripts(project, itemId)`: every `.jsonl` file in the run's folder, oldest first by
@@ -277,5 +306,51 @@ mod tests {
             None,
             "no such transcript"
         );
+    }
+
+    #[test]
+    fn latest_started_on_picks_the_meta_lines_newest_at_not_the_files_own_order() {
+        let data_dir = tempfile::tempdir().unwrap();
+        write_run(
+            data_dir.path(),
+            "proj",
+            "A1",
+            &[
+                (
+                    "chat-1.jsonl",
+                    vec![
+                        json!({"type": "retaskable_meta", "role": "implementer", "model": "sonnet", "engine": "claude", "at": 1}),
+                    ],
+                ),
+                (
+                    "chat-2.jsonl",
+                    vec![
+                        json!({"type": "retaskable_meta", "role": "implementer", "model": "opus", "engine": "pi", "lane": 3, "at": 2}),
+                    ],
+                ),
+                ("notes.txt", vec![json!("not a transcript")]),
+            ],
+        );
+        assert_eq!(
+            latest_started_on(data_dir.path(), "proj", "A1"),
+            Some(StartedOn {
+                engine: EngineId::Pi,
+                model: "opus".to_string(),
+                lane: Some(3)
+            })
+        );
+    }
+
+    #[test]
+    fn latest_started_on_is_none_with_no_run_folder_or_only_broken_transcripts() {
+        let data_dir = tempfile::tempdir().unwrap();
+        assert_eq!(latest_started_on(data_dir.path(), "proj", "none"), None);
+        write_run(
+            data_dir.path(),
+            "proj",
+            "A1",
+            &[("broken.jsonl", vec![json!("not json")])],
+        );
+        assert_eq!(latest_started_on(data_dir.path(), "proj", "A1"), None);
     }
 }
