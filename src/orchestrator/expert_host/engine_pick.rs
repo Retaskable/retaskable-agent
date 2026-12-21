@@ -3,9 +3,9 @@
 //! `expert_host.rs` to keep that file under its own line budget.
 use crate::config::Engine;
 use crate::engines::EngineId;
-use crate::expert::engines::ExpertEngines;
+use crate::expert::engines::{DEFAULT_CLAUDE_MODEL, ExpertEngines};
 use crate::orchestrator::driver::ExpertJob;
-use crate::tiers::{LOCAL, SONNET};
+use crate::tiers::LOCAL;
 
 /// What a session's engine and model pick resolve to: the `config::Engine` to place, and whether this is the
 /// special local pick (Cursor's own model is carried on `Placement.cursor` instead, so it isn't handled here).
@@ -51,5 +51,60 @@ pub(super) fn model_choice(
             .and_then(|e| e.models.first().cloned())
             .unwrap_or_default();
     }
-    SONNET.to_string()
+    DEFAULT_CLAUDE_MODEL.to_string()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::config::ProjectConfig;
+    use crate::env::Env;
+    use crate::local_model::LocalModel;
+    use std::sync::Arc;
+    use tokio::sync::Notify;
+
+    fn job(engine: Option<EngineId>, model: Option<&str>) -> ExpertJob {
+        ExpertJob {
+            project: ProjectConfig::default(),
+            item: "expert-x".into(),
+            branch: "retaskable/expert-x-x".into(),
+            lane: 1,
+            session_id: None,
+            message: "hi".into(),
+            said: None,
+            pictures: Default::default(),
+            prepare: false,
+            from_branch: false,
+            stop: Arc::new(Notify::new()),
+            sessions: Default::default(),
+            steer: None,
+            engine,
+            model: model.map(str::to_string),
+        }
+    }
+
+    /// retaskable.com always sends `engine` when the Engine row shows, so "Its default" on Claude Code must run the
+    /// same model an unpicked session does: both take `job.engine.is_some()` and no pick at all through the same
+    /// `DEFAULT_CLAUDE_MODEL`, so the two can't drift the way `expertEngines`'s list once did (`opus` first while an
+    /// unpicked session ran `sonnet`).
+    #[test]
+    fn an_engine_only_pick_of_claude_runs_the_same_default_an_unpicked_session_runs() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = if cfg!(windows) { "claude.exe" } else { "claude" };
+        std::fs::write(dir.path().join(file), "").unwrap();
+        let env = Env::from_pairs([("PATH", dir.path().to_string_lossy().into_owned())]);
+        let expert_engines = ExpertEngines::new(env, Default::default(), LocalModel::off());
+
+        let unpicked = job(None, None);
+        assert_eq!(
+            model_choice(&expert_engines, &unpicked, EngineId::Claude, false),
+            DEFAULT_CLAUDE_MODEL
+        );
+
+        let claude_only = job(Some(EngineId::Claude), None);
+        assert_eq!(
+            model_choice(&expert_engines, &claude_only, EngineId::Claude, false),
+            DEFAULT_CLAUDE_MODEL
+        );
+    }
 }

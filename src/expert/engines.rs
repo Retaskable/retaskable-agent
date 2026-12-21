@@ -34,6 +34,11 @@ const PI_MODEL_CAP: usize = 100;
 /// `expertEngines` lists, so the picker's own default matches what an unpicked Start still does.
 pub const DEFAULT: EngineId = EngineId::Claude;
 
+/// Claude's own default model, whether nothing is picked at all or only `engine: "claude"` is: the one place
+/// `claude_models`'s own first and `model_choice`'s no-pick fallback (`expert_host/engine_pick.rs`) both read, so
+/// "Its default" on the engine row and what an unpicked session actually runs can't drift apart.
+pub const DEFAULT_CLAUDE_MODEL: &str = crate::tiers::SONNET;
+
 /// One engine `expertEngines` lists: its models, the engine's own default first.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ExpertEngine {
@@ -84,12 +89,16 @@ fn chosen(id: EngineId) -> ChosenEngine {
     }
 }
 
-/// Claude Code's aliases, the Smart tier's (`opus`) first, `local` last when this computer's local model is enabled
-/// (not only up: a down local model still belongs on the list, for when it comes back).
+/// Claude Code's aliases, the session's own unpicked default first ([`DEFAULT_CLAUDE_MODEL`]), then the rest, `local`
+/// last when this computer's local model is enabled (not only up: a down local model still belongs on the list, for
+/// when it comes back).
 fn claude_models(local_enabled: bool) -> Vec<String> {
-    let mut models: Vec<String> = ["opus", "sonnet", "haiku"].into_iter().map(str::to_string).collect();
+    let mut models: Vec<String> = [DEFAULT_CLAUDE_MODEL, crate::tiers::OPUS, "haiku"]
+        .into_iter()
+        .map(str::to_string)
+        .collect();
     if local_enabled {
-        models.push("local".to_string());
+        models.push(crate::tiers::LOCAL.to_string());
     }
     models
 }
@@ -292,9 +301,9 @@ mod tests {
     }
 
     #[test]
-    fn claude_lists_its_aliases_smart_first_and_local_only_when_enabled() {
-        assert_eq!(claude_models(false), ["opus", "sonnet", "haiku"]);
-        assert_eq!(claude_models(true), ["opus", "sonnet", "haiku", "local"]);
+    fn claude_lists_its_own_unpicked_default_first_and_local_only_when_enabled() {
+        assert_eq!(claude_models(false), ["sonnet", "opus", "haiku"]);
+        assert_eq!(claude_models(true), ["sonnet", "opus", "haiku", "local"]);
     }
 
     #[test]

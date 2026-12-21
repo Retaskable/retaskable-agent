@@ -361,7 +361,7 @@ fn the_snapshots_expert_engines_passes_the_hub_and_a_bad_engine_or_model_or_too_
     assert_eq!(snap["state"]["expertEngines"][0]["engine"], json!("claude"));
     assert_eq!(
         snap["state"]["expertEngines"][0]["models"],
-        json!(["opus", "sonnet", "haiku"])
+        json!(["sonnet", "opus", "haiku"])
     );
 
     let mut bad_engine = snap.clone();
