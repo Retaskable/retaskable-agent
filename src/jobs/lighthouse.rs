@@ -153,15 +153,20 @@ pub fn result_findings(summaries: &[PageSummary]) -> Vec<ResultFinding> {
     summaries
         .iter()
         .flat_map(|s| s.findings.iter())
-        .filter(|f| f.key.chars().count() <= 400 && seen.insert(f.key.clone()))
+        .filter(|f| f.key.encode_utf16().count() <= 400 && seen.insert(f.key.clone()))
         .take(MAX_FINDINGS)
         .map(|f| ResultFinding {
             key: f.key.clone(),
-            page: crate::text::truncate(&f.page, 300),
+            page: crate::text::truncate_utf16(&f.page, 300),
             preset: f.preset,
-            title: crate::text::truncate(&f.title, 200),
-            display_value: f.display_value.as_deref().map(|d| crate::text::truncate(d, 100)),
-            items: f.items.iter().take(3).map(|i| crate::text::truncate(i, 200)).collect(),
+            title: crate::text::truncate_utf16(&f.title, 200),
+            display_value: f.display_value.as_deref().map(|d| crate::text::truncate_utf16(d, 100)),
+            items: f
+                .items
+                .iter()
+                .take(3)
+                .map(|i| crate::text::truncate_utf16(i, 200))
+                .collect(),
         })
         .collect()
 }

@@ -149,19 +149,21 @@ pub async fn a11y_job<S: Sweeper>(input: &A11yInput<'_>, sweeper: &S) -> Outcome
     let failures = result
         .failures
         .iter()
-        .filter(|f| f.key.chars().count() <= 300 && f.route.chars().count() <= 300 && seen.insert(f.key.clone()))
+        .filter(|f| {
+            f.key.encode_utf16().count() <= 300 && f.route.encode_utf16().count() <= 300 && seen.insert(f.key.clone())
+        })
         .take(MAX_FAILURES)
         .map(|f| ResultFailure {
             key: f.key.clone(),
             route: f.route.clone(),
             size: f.size.name().to_string(),
             theme: f.theme.name().to_string(),
-            rule_id: crate::text::truncate(&f.rule_id, 100),
+            rule_id: crate::text::truncate_utf16(&f.rule_id, 100),
             elements: (!f.elements.is_empty()).then(|| {
                 f.elements
                     .iter()
                     .take(5)
-                    .map(|e| crate::text::truncate(e, 120))
+                    .map(|e| crate::text::truncate_utf16(e, 120))
                     .collect()
             }),
         })
