@@ -344,6 +344,45 @@ async fn the_hello_carries_the_organisation_by_slug_and_the_own_cloud_its_id_too
     assert_eq!(v.hello_on("a", "prod").await["project"]["organisationSlug"], "kept");
 }
 
+/// The snapshot's `expertEngines` (expert-chat.md section 16) passes the hub's own `ENGINE_ID`/`MODEL_ID` and caps,
+/// and a value outside them fails the same way any other wrong field does.
+#[test]
+fn the_snapshots_expert_engines_passes_the_hub_and_a_bad_engine_or_model_or_too_many_fails() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = if cfg!(windows) { "claude.exe" } else { "claude" };
+    std::fs::write(dir.path().join(file), "").unwrap();
+    let env = crate::env::Env::from_pairs([("PATH", dir.path().to_string_lossy().into_owned())]);
+    let mut v = view();
+    v.expert_engines =
+        crate::expert::engines::ExpertEngines::new(env, Default::default(), crate::local_model::LocalModel::off());
+    v.live.register("a");
+    let snap = v.snapshot("a", Path::new("."));
+    check(&snap).unwrap_or_else(|e| panic!("{e}: {snap}"));
+    assert_eq!(snap["state"]["expertEngines"][0]["engine"], json!("claude"));
+    assert_eq!(
+        snap["state"]["expertEngines"][0]["models"],
+        json!(["opus", "sonnet", "haiku"])
+    );
+
+    let mut bad_engine = snap.clone();
+    bad_engine["state"]["expertEngines"][0]["engine"] = json!("Claude!");
+    assert!(check(&bad_engine).unwrap_err().contains("engine"));
+
+    let mut bad_model = snap.clone();
+    bad_model["state"]["expertEngines"][0]["models"] = json!(["bad model!"]);
+    assert!(check(&bad_model).unwrap_err().contains("model"));
+
+    let mut too_many_engines = snap.clone();
+    too_many_engines["state"]["expertEngines"] =
+        json!(std::iter::repeat_n(json!({ "engine": "claude", "models": [] }), 13).collect::<Vec<_>>());
+    assert!(check(&too_many_engines).unwrap_err().contains("12"));
+
+    let mut too_many_models = snap;
+    too_many_models["state"]["expertEngines"][0]["models"] =
+        json!(std::iter::repeat_n("m".to_string(), 301).collect::<Vec<_>>());
+    assert!(check(&too_many_models).unwrap_err().contains("300"));
+}
+
 /// The hub takes `organisationSlug` as a string of at most 100 characters, and no longer slug than that is ever sent.
 #[tokio::test]
 async fn the_hub_contract_takes_an_organisation_slug_of_at_most_a_hundred_characters() {

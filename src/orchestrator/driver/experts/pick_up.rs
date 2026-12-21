@@ -42,7 +42,19 @@ pub(super) async fn pick_up(
         .map_err(|e| format!("The session couldn't be picked up again: {e}"))?;
     tracing::info!("{}: expert {item}: picked up again", cx.id);
     let request = found.remaining.unwrap_or_else(|| found.title.clone());
-    let mut s = Session::new(started_by, item, &found.title, claim.token, claim.item, request);
+    // An engine or model picked at Start isn't kept in the store, so a session this agent forgot comes back on the
+    // default: a restart losing a pick this way is a known gap, not something a person is likely to hit (expert-chat.md
+    // section 16's picks are new, and "Picked up again" is itself a restart recovering what it still can).
+    let mut s = Session::new(
+        started_by,
+        item,
+        &found.title,
+        claim.token,
+        claim.item,
+        request,
+        None,
+        None,
+    );
     s.from_branch = true;
     s.picked_up = true;
     ex.sessions.insert(item.to_string(), s);

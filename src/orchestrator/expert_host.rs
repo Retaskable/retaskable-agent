@@ -19,15 +19,17 @@ use crate::engines::{
 };
 use crate::env::Env;
 use crate::expert::claude_sessions::Continued;
+use crate::expert::engines::ExpertEngines;
 use crate::expert::helpers::{self, Ended};
 use crate::expert::work;
 use crate::expert::{self, claude_sessions};
 use crate::git_bin::command;
 use crate::implementer::publish::publish;
 use crate::implementer::session::new_session_id;
+use crate::local_model::LocalModel;
 use crate::merge_update::run as git;
-use crate::tiers::SONNET;
 use crate::{lanes, paths};
+use engine_pick::{engine_choice, model_choice};
 
 /// What a turn is cut at (`maxTurns` of an expert session).
 const MAX_TURNS: u32 = 300;
@@ -36,18 +38,34 @@ const HELPER_MODEL: &str = "haiku";
 /// What work a session left uncommitted is committed as.
 const IN_PROGRESS: &str = "Expert session: work in progress";
 
+mod engine_pick;
+
 pub struct ClaudeExperts {
     data_dir: PathBuf,
     env: Env,
     cursor_models: CursorModels,
+    /// For a session's own `local` pick (expert-chat.md section 16): the same slot and target an implementer
+    /// session's local run takes (`orchestrator::session`'s `attempt`), held for the turn.
+    local: LocalModel,
+    /// This computer's own `expertEngines` (`expert::engines`): where an explicit engine pick with no model pick
+    /// finds that engine's own default, the same list the snapshot reports.
+    expert_engines: ExpertEngines,
 }
 
 impl ClaudeExperts {
-    pub fn new(data_dir: PathBuf, env: Env, cursor_models: CursorModels) -> Arc<Self> {
+    pub fn new(
+        data_dir: PathBuf,
+        env: Env,
+        cursor_models: CursorModels,
+        local: LocalModel,
+        expert_engines: ExpertEngines,
+    ) -> Arc<Self> {
         Arc::new(Self {
             data_dir,
             env,
             cursor_models,
+            local,
+            expert_engines,
         })
     }
 }
@@ -80,8 +98,18 @@ async fn prepare(job: &ExpertJob) -> Result<PathBuf> {
 
 async fn run_turn(host: &ClaudeExperts, mut job: ExpertJob) -> Result<TurnEnd> {
     let project = &job.project;
-    let placed = place(Engine::Claude, Role::Implementer, &host.env, &host.cursor_models)
-        .map_err(|why| anyhow::anyhow!("{why}"))?;
+    let (chosen, local_pick) = engine_choice(&job);
+    let mut placed =
+        place(chosen, Role::Implementer, &host.env, &host.cursor_models).map_err(|why| anyhow::anyhow!("{why}"))?;
+    // Cursor's own model (`Placement.cursor`, not `spec.model`, which `cursor.rs` ignores): an explicit pick
+    // overrides the role's configured one `place` already put there.
+    if let (Some(m), Some(cursor)) = (&job.model, placed.cursor.as_mut()) {
+        cursor.model = Some(m.clone());
+    }
+    // The local run's slot and target, held alive through the whole turn below (`orchestrator::session`'s
+    // `attempt` keeps its own the same way): only a genuine local pick takes it.
+    let local_run = if local_pick { Some(host.local.run().await) } else { None };
+    let model = model_choice(&host.expert_engines, &job, placed.engine, local_pick);
     let cwd = if job.prepare {
         prepare(&job).await?
     } else {
@@ -96,8 +124,8 @@ async fn run_turn(host: &ClaudeExperts, mut job: ExpertJob) -> Result<TurnEnd> {
         }
     };
     let spec = SessionSpec {
-        engine: Some(EngineId::Claude),
-        model: SONNET.to_string(),
+        engine: Some(placed.engine),
+        model,
         prompt,
         schema: expert::schema(),
         cwd: cwd.clone(),
@@ -106,8 +134,8 @@ async fn run_turn(host: &ClaudeExperts, mut job: ExpertJob) -> Result<TurnEnd> {
         start,
         readonly: false,
         shell: true,
-        cursor: None,
-        local: None,
+        cursor: placed.cursor.clone(),
+        local: local_run.as_ref().map(|r| r.target.clone()),
         sandbox: sandbox_enabled(project.sandbox, cfg!(windows)),
     };
     let project_id = project.id_or_derived();
@@ -117,8 +145,8 @@ async fn run_turn(host: &ClaudeExperts, mut job: ExpertJob) -> Result<TurnEnd> {
         append: true,
         said: job.said.clone(),
     };
-    let engine = engine_of(Some(EngineId::Claude))?;
-    let quiet = watch_for(project, EngineId::Claude);
+    let engine = engine_of(Some(placed.engine))?;
+    let quiet = watch_for(project, placed.engine);
     let listed = job
         .sessions
         .register_spec(&project_id, &job.item, None, Role::Implementer, &spec);
@@ -267,6 +295,8 @@ impl ExpertHost for ClaudeExperts {
             data_dir: self.data_dir.clone(),
             env: self.env.clone(),
             cursor_models: self.cursor_models.clone(),
+            local: self.local.clone(),
+            expert_engines: self.expert_engines.clone(),
         };
         Box::pin(async move {
             match run_turn(&host, job).await {
@@ -389,6 +419,8 @@ impl ExpertHost for ClaudeExperts {
             data_dir: self.data_dir.clone(),
             env: self.env.clone(),
             cursor_models: self.cursor_models.clone(),
+            local: self.local.clone(),
+            expert_engines: self.expert_engines.clone(),
         };
         Box::pin(async move {
             match run_helper(&host, job).await {

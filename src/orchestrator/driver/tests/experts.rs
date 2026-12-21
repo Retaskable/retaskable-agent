@@ -20,6 +20,10 @@ struct Ran {
     from_branch: bool,
     /// Whether every picture the message lists was on disk while the turn ran.
     pictures_there: bool,
+    /// The engine and model the job carried (expert-chat.md section 16): `Start`'s own pick on the first turn, kept
+    /// as-is by the driver on every later turn of the same session.
+    engine: Option<crate::engines::EngineId>,
+    model: Option<String>,
 }
 
 #[derive(Default)]
@@ -78,6 +82,8 @@ impl ExpertHost for Host {
             prepare: job.prepare,
             from_branch: job.from_branch,
             pictures_there: job.pictures.paths().iter().all(|p| p.is_file()),
+            engine: job.engine,
+            model: job.model.clone(),
         });
         let (hold, go) = (self.hold.load(Ordering::SeqCst), self.go.clone());
         let ask = self.question.lock().unwrap().take();
@@ -273,6 +279,21 @@ impl Ex {
             ExpertAction::Start {
                 request: request.into(),
                 continue_from: None,
+                engine: None,
+                model: None,
+            },
+        );
+    }
+
+    fn start_with(&self, id: &str, request: &str, engine: crate::engines::EngineId, model: Option<&str>) {
+        self.send(
+            id,
+            "ada",
+            ExpertAction::Start {
+                request: request.into(),
+                continue_from: None,
+                engine: Some(engine),
+                model: model.map(String::from),
             },
         );
     }
@@ -423,6 +444,48 @@ async fn a_start_adds_the_session_runs_its_first_turn_and_answers_with_the_id() 
     );
     assert_eq!(x.st.count("expert_queue_done"), 1);
     assert_eq!(x.st.rows.lock().unwrap().len(), 0);
+}
+
+#[tokio::test]
+async fn a_start_with_no_pick_runs_every_turn_with_no_engine_or_model() {
+    let mut x = ex().await;
+    started(&mut x).await;
+    x.say("m1", ID, "and the tests", false);
+    x.until("the second turn", |x| x.jobs().len() == 2).await;
+    for j in x.jobs() {
+        assert_eq!((j.engine, j.model), (None, None));
+    }
+}
+
+#[tokio::test]
+async fn an_engine_and_model_pick_is_honoured_on_the_first_turn_and_kept_on_the_next() {
+    let mut x = ex().await;
+    x.start_with("s1", "Fix it", crate::engines::EngineId::Pi, Some("openai/gpt-5"));
+    let a = x.answer("s1").await;
+    assert_eq!(a["type"], "ack", "{a}");
+    x.until("the first turn", |x| x.detail(ID).as_deref() == Some("expert_idle"))
+        .await;
+    x.say("m1", ID, "and the tests", false);
+    x.until("the second turn", |x| x.jobs().len() == 2).await;
+    for j in x.jobs() {
+        assert_eq!(
+            (j.engine, j.model.as_deref()),
+            (Some(crate::engines::EngineId::Pi), Some("openai/gpt-5"))
+        );
+    }
+}
+
+#[tokio::test]
+async fn an_engine_picked_with_no_model_is_kept_with_no_model_either() {
+    let mut x = ex().await;
+    x.start_with("s1", "Fix it", crate::engines::EngineId::Cursor, None);
+    x.answer("s1").await;
+    x.until("the first turn", |x| x.detail(ID).as_deref() == Some("expert_idle"))
+        .await;
+    assert_eq!(
+        (x.jobs()[0].engine, x.jobs()[0].model.as_deref()),
+        (Some(crate::engines::EngineId::Cursor), None)
+    );
 }
 
 #[tokio::test]

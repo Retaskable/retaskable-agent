@@ -84,6 +84,21 @@ fn unknown_keys(o: &Map<String, Value>, known: &[&str], scope: &str) -> Check {
     Ok(())
 }
 
+/// `cloudCommands.ts`'s `ENGINE_ID` (`/^[a-z][a-z0-9-]{0,30}$/`): a short lowercase word.
+fn engine_id(s: &str) -> bool {
+    let mut b = s.bytes();
+    (1..=31).contains(&s.len())
+        && matches!(b.next(), Some(b'a'..=b'z'))
+        && b.all(|c| matches!(c, b'a'..=b'z' | b'0'..=b'9' | b'-'))
+}
+
+/// `cloudCommands.ts`'s `MODEL_ID` (`/^[\w.:/@-]{1,200}$/`): what a command-line argument carries safely.
+fn model_id(s: &str) -> bool {
+    (1..=200).contains(&s.len())
+        && s.bytes()
+            .all(|b| matches!(b, b'a'..=b'z' | b'A'..=b'Z' | b'0'..=b'9' | b'_' | b'.' | b':' | b'/' | b'@' | b'-'))
+}
+
 fn tag(s: &str) -> bool {
     (1..=20).contains(&s.len()) && s.bytes().all(|b| matches!(b, b'a'..=b'z' | b'0'..=b'9' | b'-'))
 }
@@ -498,6 +513,7 @@ const STATE_KEYS: &[&str] = &[
     "lighthouse",
     "scan",
     "vet",
+    "expertEngines",
 ];
 
 /// What a patch may also carry (`patchState`): the ids of items, sessions and drafts that are gone.
@@ -639,6 +655,31 @@ fn state(v: &Value, patch: bool) -> Check {
         let r = object(v, "settings")?;
         text(required(r, "projectType")?, "projectType", 0, usize::MAX)?;
         text(required(r, "playtests")?, "playtests", 0, usize::MAX)
+    })?;
+    optional(s, "expertEngines", |v| {
+        let list = v.as_array().ok_or("expertEngines must be a list")?;
+        if list.len() > 12 {
+            return Err("more than 12 expertEngines".into());
+        }
+        for e in list {
+            let e = object(e, "an expertEngine")?;
+            unknown_keys(e, &["engine", "models"], "expertEngines")?;
+            match required(e, "engine")?.as_str() {
+                Some(s) if engine_id(s) => {}
+                _ => return Err("engine isn't ENGINE_ID".into()),
+            }
+            let models = required(e, "models")?.as_array().ok_or("models must be a list")?;
+            if models.len() > 300 {
+                return Err("more than 300 models".into());
+            }
+            for m in models {
+                match m.as_str() {
+                    Some(s) if model_id(s) => {}
+                    _ => return Err("a model isn't MODEL_ID".into()),
+                }
+            }
+        }
+        Ok(())
     })?;
     Ok(())
 }

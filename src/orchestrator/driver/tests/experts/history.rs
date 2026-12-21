@@ -50,6 +50,8 @@ async fn the_snapshot_says_which_claude_code_session_is_continued() {
         ExpertAction::Start {
             request: "carry on".into(),
             continue_from: Some("7f3a-session".into()),
+            engine: None,
+            model: None,
         },
     );
     x.answer("s1").await;

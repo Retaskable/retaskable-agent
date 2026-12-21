@@ -79,6 +79,9 @@ pub struct AgentView {
     pub add_project: AddProjectSlot,
     /// The owner's other projects this computer can reach but has no checkout of (eligible.rs): hello only.
     pub stubs: crate::eligible::Stubs,
+    /// Which engines an expert session can start here, and their models, for the snapshot's `expertEngines`
+    /// (expert-chat.md section 16) and `expert_start`'s own `engine`/`model` check.
+    pub expert_engines: crate::expert::engines::ExpertEngines,
 }
 
 /// The agent's one Add project flow ([`crate::add_project::AddProject`]), filled in once the agent has made it.
@@ -216,6 +219,7 @@ impl AgentView {
             backlog_link: Default::default(),
             add_project: Default::default(),
             stubs: Default::default(),
+            expert_engines: Default::default(),
         }
     }
 
@@ -378,6 +382,18 @@ impl AgentView {
             .and_then(|p| crate::phone_run::view_json(&self.item_commands.allowed_view(p), data_dir))
         {
             state["phone"] = phone;
+        }
+        // expert-chat.md section 16: each engine an expert session can start here, its default first, each with its
+        // models. Left out entirely when none is known yet (an agent whose first refresh hasn't landed) or this
+        // computer can run none, same as an older agent that never sent it.
+        let expert_engines = self.expert_engines.list();
+        if !expert_engines.is_empty() {
+            state["expertEngines"] = Value::Array(
+                expert_engines
+                    .iter()
+                    .map(crate::expert::engines::ExpertEngine::to_json)
+                    .collect(),
+            );
         }
         json!({ "type": "snapshot", "state": state })
     }

@@ -26,7 +26,8 @@
 //! The session's work (what its branch changed, its commits, its pull requests) is read after each turn and carried in
 //! the snapshot as `expert.work` (`work.rs`).
 //!
-//! Not built here: engines other than Claude.
+//! A session's own engine is Claude by default; `expert_start`'s `engine`/`model` (expert-chat.md section 16) can
+//! pick another of this computer's `expertEngines` for the whole session instead (`ExpertHost::turn`, `expert_host.rs`).
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -93,6 +94,11 @@ pub struct ExpertJob {
     pub sessions: Sessions,
     /// The open input the turn takes the person's messages on as it works (Claude only), when the host can.
     pub steer: Option<crate::engines::steer::Steer>,
+    /// The engine picked at Start (expert-chat.md section 16, docs/specs/engines/03-choosing-the-engine.md's
+    /// "[Decided 2026-12-21]"); `None` is this computer's own default, as it always was.
+    pub engine: Option<crate::engines::EngineId>,
+    /// The model picked alongside `engine`; `None` is that engine's own default. Ignored when `engine` is `None`.
+    pub model: Option<String>,
 }
 
 /// A session's change to open (`ship.rs`): its work, saved and pushed as the item's own branch, and its change.
@@ -218,10 +224,15 @@ struct Session {
     tell_now: bool,
     /// While set and in the future, the queue waits for Claude's usage limit to lift (`limit.rs`).
     limit_until: Option<Instant>,
+    /// The engine and model picked at Start, kept for every turn of this session (expert-chat.md section 16): only
+    /// the first turn's pick is taken, and later turns reuse it rather than re-reading the command that started it.
+    engine: Option<crate::engines::EngineId>,
+    model: Option<String>,
 }
 
 impl Session {
     /// A session with nothing running and no lane: parked, until it is given one.
+    #[allow(clippy::too_many_arguments)]
     fn new(
         started_by: String,
         id: &str,
@@ -229,6 +240,8 @@ impl Session {
         lease: String,
         item: crate::backlog::Item,
         request: String,
+        engine: Option<crate::engines::EngineId>,
+        model: Option<String>,
     ) -> Self {
         Self {
             started_by,
@@ -261,6 +274,8 @@ impl Session {
             results: Vec::new(),
             tell_now: false,
             limit_until: None,
+            engine,
+            model,
         }
     }
 }
@@ -554,8 +569,23 @@ impl ProjectLoop {
 
 async fn command(cx: &Cx<'_>, ex: &mut Experts, pool: &mut LanePool, cmd: &ExpertCommand) -> Result<Value, String> {
     match &cmd.action {
-        ExpertAction::Start { request, continue_from } => {
-            start(cx, ex, pool, &cmd.by, request, continue_from.as_deref()).await
+        ExpertAction::Start {
+            request,
+            continue_from,
+            engine,
+            model,
+        } => {
+            start(
+                cx,
+                ex,
+                pool,
+                &cmd.by,
+                request,
+                continue_from.as_deref(),
+                *engine,
+                model.clone(),
+            )
+            .await
         }
         ExpertAction::Say {
             item,
@@ -617,6 +647,7 @@ async fn say(
     Ok(())
 }
 
+#[allow(clippy::too_many_arguments)]
 async fn start(
     cx: &Cx<'_>,
     ex: &mut Experts,
@@ -624,6 +655,8 @@ async fn start(
     by: &str,
     request: &str,
     continue_from: Option<&str>,
+    engine: Option<crate::engines::EngineId>,
+    model: Option<String>,
 ) -> Result<Value, String> {
     if cx.no_experts {
         return Err("This computer takes no expert sessions: start it on your expert computer.".into());
@@ -689,6 +722,8 @@ async fn start(
         added.token,
         added.item,
         request.to_string(),
+        engine,
+        model,
     );
     session.lane = lane;
     session.queue = queue;
@@ -940,6 +975,8 @@ fn begin_turn(
         stop: stop.clone(),
         sessions: cx.sessions.clone(),
         steer: Some(input),
+        engine: s.engine,
+        model: s.model.clone(),
     };
     s.prepared = true;
     s.detail = Detail::Working;

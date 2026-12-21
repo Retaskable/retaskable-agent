@@ -49,6 +49,7 @@ fn view(project: &str, repo: PathBuf, command: &str) -> AgentView {
         backlog_link: Default::default(),
         add_project: Default::default(),
         stubs: Default::default(),
+        expert_engines: Default::default(),
     };
     v.item_commands.gates().open_unrecorded(project);
     v

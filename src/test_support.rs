@@ -415,6 +415,7 @@ pub(crate) fn agent_view(
         backlog_link: Default::default(),
         add_project: Default::default(),
         stubs: Default::default(),
+        expert_engines: Default::default(),
     }
 }
 

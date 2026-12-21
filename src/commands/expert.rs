@@ -47,7 +47,21 @@ pub(super) fn picture_ids(cmd: &Command) -> Result<Vec<String>, String> {
         .collect()
 }
 
-fn action(cmd: &Command) -> Result<ExpertAction, String> {
+/// `expert_start`'s `engine` (expert-chat.md section 16): one of this computer's own `expertEngines`, strictly —
+/// unknown-to-this-agent or not installed here is refused with one line, same as any other bad argument, rather than
+/// silently falling back to the default (`engines::engine_id_from_str`'s behaviour, wrong here).
+fn engine_of(cmd: &Command, view: &AgentView) -> Result<Option<crate::engines::EngineId>, String> {
+    match cmd.args.get("engine") {
+        None | Some(Value::Null) => Ok(None),
+        Some(Value::String(id)) => crate::expert::engines::parse_id(id)
+            .filter(|&e| view.expert_engines.installed(e))
+            .map(Some)
+            .ok_or_else(|| format!("{id} isn't an engine this computer can start an expert session on.")),
+        Some(_) => Err("expert_start's engine must be a string.".into()),
+    }
+}
+
+fn action(cmd: &Command, view: &AgentView) -> Result<ExpertAction, String> {
     match cmd.name.as_str() {
         "expert_start" => {
             let continue_from = match cmd.args.get("continue") {
@@ -56,9 +70,20 @@ fn action(cmd: &Command) -> Result<ExpertAction, String> {
                 Some(_) => return Err("expert_start's continue must be a Claude Code session id.".into()),
             };
             let request = text_of(cmd, "request").ok_or("expert_start needs a request of 1 to 4000 characters.")?;
+            let engine = engine_of(cmd, view)?;
+            let model = match cmd.args.get("model") {
+                None | Some(Value::Null) => None,
+                Some(Value::String(m)) if crate::expert::engines::model_id_ok(m) => Some(m.clone()),
+                Some(_) => return Err("expert_start's model isn't a model id this computer can run.".into()),
+            };
+            if engine.is_none() && model.is_some() {
+                return Err("expert_start's model needs an engine picked too.".into());
+            }
             Ok(ExpertAction::Start {
                 request: request.to_string(),
                 continue_from,
+                engine,
+                model,
             })
         }
         "expert_say" => {
@@ -100,7 +125,7 @@ fn action(cmd: &Command) -> Result<ExpertAction, String> {
 
 /// Queues the command for the loop, which answers it once it has been carried out.
 pub(super) fn expert(cmd: &Command, project: &str, view: &AgentView) -> Value {
-    let action = match action(cmd) {
+    let action = match action(cmd, view) {
         Ok(a) => a,
         Err(reason) => return nack(&cmd.id, reason),
     };

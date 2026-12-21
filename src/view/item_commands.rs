@@ -186,6 +186,13 @@ pub enum ExpertAction {
         request: String,
         /// A Claude Code session of this computer to carry on (`continue`), by its id.
         continue_from: Option<String>,
+        /// The engine picked at Start (expert-chat.md section 16, `docs/specs/engines/03-choosing-the-engine.md`
+        /// section 3.1's "[Decided 2026-12-21]"), from this computer's own `expertEngines`; `None` picks the
+        /// computer's own default the way an absent pick always has.
+        engine: Option<crate::engines::EngineId>,
+        /// The model picked alongside `engine`; `None` is that engine's own default. Ignored when `engine` is
+        /// `None` (the Worker's schema ties them together, and a picked model with no picked engine means nothing).
+        model: Option<String>,
     },
     Say {
         item: String,

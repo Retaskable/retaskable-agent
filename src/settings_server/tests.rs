@@ -628,6 +628,7 @@ async fn the_status_route_answers_the_now_tab_once_the_agent_gave_it_a_source() 
             backlog_link: Default::default(),
             add_project: Default::default(),
             stubs: Default::default(),
+            expert_engines: Default::default(),
         },
         started: std::time::Instant::now(),
         checks: Arc::new(Mutex::new(None)),

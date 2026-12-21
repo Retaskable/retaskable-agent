@@ -17,6 +17,11 @@ pub fn agent_view(
     checks: Arc<retaskable_agent::setup_check::SetupCheckRunner>,
 ) -> view::AgentView {
     let settings = hello_settings::HelloSettings::new(dir.to_path_buf(), env.clone());
+    let expert_engines = retaskable_agent::expert::engines::ExpertEngines::new(
+        env.clone(),
+        config::cursor_models(cfg, env),
+        local.clone(),
+    );
     let item_commands = view::ItemCommands::default();
     // Allowed to release also approves a project's rollout commands.
     let unasked = settings.clone();
@@ -48,5 +53,6 @@ pub fn agent_view(
         backlog_link: Default::default(),
         add_project: Default::default(),
         stubs: retaskable_agent::eligible::Stubs::persisted(&dir.join("stubs.json")),
+        expert_engines,
     }
 }

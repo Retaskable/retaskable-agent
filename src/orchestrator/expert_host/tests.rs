@@ -37,7 +37,13 @@ async fn shipping_commits_the_lanes_work_pushes_it_as_the_items_branch_and_opens
     project.base_branch = "main".into();
     let gh = fake_gh(root.path());
     let env = Env::from_pairs([("RETASKABLE_GH", gh.to_string_lossy().as_ref())]);
-    let host = ClaudeExperts::new(root.path().join("data"), env, Default::default());
+    let host = ClaudeExperts::new(
+        root.path().join("data"),
+        env,
+        Default::default(),
+        Default::default(),
+        Default::default(),
+    );
     let published = host
         .ship(ShipJob {
             project,
@@ -98,6 +104,8 @@ async fn a_change_gh_cant_open_is_an_error_naming_why() {
             "RETASKABLE_GH",
             root.path().join("no-such-gh").to_string_lossy().as_ref(),
         )]),
+        Default::default(),
+        Default::default(),
         Default::default(),
     );
     let why = host
@@ -161,7 +169,13 @@ async fn run_stub_helper(own: bool, structured: &str) -> (Ended, String) {
         r#"{{"type":"result","subtype":"success","is_error":false,"structured_output":{structured},"session_id":"s"}}"#
     );
     let env = crate::test_support::stub_engines(root.path(), &out, "", &[]);
-    let host = ClaudeExperts::new(root.path().join("data"), env, Default::default());
+    let host = ClaudeExperts::new(
+        root.path().join("data"),
+        env,
+        Default::default(),
+        Default::default(),
+        Default::default(),
+    );
     let ended = host
         .helper(HelperJob {
             project,
@@ -210,7 +224,13 @@ async fn run_stub_turn(out: &str) -> TurnEnd {
     let repo = repo_with_origin(root.path());
     let project = project_in(root.path(), &repo);
     let env = crate::test_support::stub_engines(root.path(), out, "", &[]);
-    let host = ClaudeExperts::new(root.path().join("data"), env, Default::default());
+    let host = ClaudeExperts::new(
+        root.path().join("data"),
+        env,
+        Default::default(),
+        Default::default(),
+        Default::default(),
+    );
     host.turn(ExpertJob {
         project,
         item: "expert-x".into(),
@@ -225,6 +245,8 @@ async fn run_stub_turn(out: &str) -> TurnEnd {
         stop: Arc::new(tokio::sync::Notify::new()),
         sessions: Default::default(),
         steer: None,
+        engine: None,
+        model: None,
     })
     .await
 }
@@ -250,7 +272,13 @@ async fn each_resumed_turn_adds_its_meta_line_to_the_sessions_run_file() {
     let project = project_in(root.path(), &repo);
     let out = r#"{"type":"result","subtype":"success","is_error":false,"structured_output":{"summary":"ok"},"session_id":"sess-9"}"#;
     let env = crate::test_support::stub_engines(root.path(), out, "", &[]);
-    let host = ClaudeExperts::new(root.path().join("data"), env, Default::default());
+    let host = ClaudeExperts::new(
+        root.path().join("data"),
+        env,
+        Default::default(),
+        Default::default(),
+        Default::default(),
+    );
     for n in 0..2 {
         let end = host
             .turn(ExpertJob {
@@ -267,6 +295,8 @@ async fn each_resumed_turn_adds_its_meta_line_to_the_sessions_run_file() {
                 stop: Arc::new(tokio::sync::Notify::new()),
                 sessions: Default::default(),
                 steer: None,
+                engine: None,
+                model: None,
             })
             .await;
         assert!(matches!(end, TurnEnd::Done { .. }), "{end:?}");
@@ -301,7 +331,13 @@ async fn a_turn_with_an_open_input_takes_a_message_as_it_works() {
     );
     let path = bin.to_string_lossy().into_owned();
     let env = Env::new(move |k| (k == "RETASKABLE_CLAUDE").then(|| path.clone()));
-    let host = ClaudeExperts::new(root.path().join("data"), env, Default::default());
+    let host = ClaudeExperts::new(
+        root.path().join("data"),
+        env,
+        Default::default(),
+        Default::default(),
+        Default::default(),
+    );
     let (handle, mut heard, steer) = channel();
     assert!(handle.send("one more thing"));
     let end = host
@@ -319,6 +355,8 @@ async fn a_turn_with_an_open_input_takes_a_message_as_it_works() {
             stop: Arc::new(tokio::sync::Notify::new()),
             sessions: Default::default(),
             steer: Some(steer),
+            engine: None,
+            model: None,
         })
         .await;
     let TurnEnd::Done { reply, .. } = end else {

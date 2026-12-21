@@ -394,6 +394,19 @@ async fn serve(args: ServeArgs<'_>, env: &Env) -> Result<()> {
         checks.clone(),
     ));
     runtime::spawn_lane_size_pollers(&cfg.projects, &view.lane_sizes, lane_count);
+    // expert-chat.md section 16: pi's models take a process spawn to read, so they're refreshed off every other
+    // path, once now and then hourly (`ExpertEngines::refresh`); the other engines' lists are cheap and recomputed
+    // on every read instead (`ExpertEngines::list`).
+    {
+        let expert_engines = view.expert_engines.clone();
+        tokio::spawn(async move {
+            let mut tick = tokio::time::interval(std::time::Duration::from_secs(3600));
+            loop {
+                tick.tick().await;
+                expert_engines.refresh().await;
+            }
+        });
+    }
     // The computer's trust level for its projects' commands (auto-projects.md section 5.2): Guarded auto asks Claude on the cheap tier.
     {
         let gates = view.item_commands.gates();
@@ -623,6 +636,8 @@ async fn serve(args: ServeArgs<'_>, env: &Env) -> Result<()> {
                 dir.to_path_buf(),
                 env.clone(),
                 config::cursor_models(cfg, env),
+                local.clone(),
+                view.expert_engines.clone(),
             ) as Arc<dyn orchestrator::driver::ExpertHost>
         }),
         starter: acts.then(|| {

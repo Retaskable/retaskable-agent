@@ -39,6 +39,8 @@ fn the_expert_commands_are_queued_for_the_loop_and_answer_pending() {
             ExpertAction::Start {
                 request: "Fix it".into(),
                 continue_from: None,
+                engine: None,
+                model: None,
             },
             ExpertAction::Say {
                 item: "e".into(),
@@ -66,6 +68,71 @@ fn the_expert_commands_are_queued_for_the_loop_and_answer_pending() {
     assert!(q.iter().all(|c: &ExpertCommand| c.by == "jc" && c.command_id == "c1"));
 }
 
+/// A temp dir with a stub `claude` binary on its `PATH`, and a view whose `expert_engines` sees only it installed.
+fn view_with_claude_installed() -> (tempfile::TempDir, AgentView) {
+    let dir = tempfile::tempdir().unwrap();
+    let file = if cfg!(windows) { "claude.exe" } else { "claude" };
+    std::fs::write(dir.path().join(file), "").unwrap();
+    let env = crate::env::Env::from_pairs([("PATH", dir.path().to_string_lossy().into_owned())]);
+    let v = AgentView {
+        expert_engines: crate::expert::engines::ExpertEngines::new(
+            env,
+            Default::default(),
+            crate::local_model::LocalModel::off(),
+        ),
+        ..view()
+    };
+    (dir, v)
+}
+
+#[test]
+fn a_known_installed_engine_and_model_pick_is_honoured() {
+    let (_dir, v) = view_with_claude_installed();
+    v.item_commands.set_claim(true);
+    let noop = |_: i32| {};
+    let a = run_cmd(
+        &cmd(
+            "expert_start",
+            json!({ "request": "Fix it", "engine": "claude", "model": "opus" }),
+        ),
+        &v,
+        &noop,
+    );
+    assert_eq!(a["type"], "pending", "{a}");
+    let q = v.item_commands.take_experts("one");
+    assert_eq!(
+        q[0].action,
+        ExpertAction::Start {
+            request: "Fix it".into(),
+            continue_from: None,
+            engine: Some(crate::engines::EngineId::Claude),
+            model: Some("opus".into()),
+        }
+    );
+}
+
+#[test]
+fn an_unknown_or_uninstalled_engine_is_refused_with_one_line() {
+    let v = view();
+    v.item_commands.set_claim(true);
+    let noop = |_: i32| {};
+    for id in ["zzz", "claude"] {
+        let a = run_cmd(
+            &cmd("expert_start", json!({ "request": "Fix it", "engine": id })),
+            &v,
+            &noop,
+        );
+        assert_eq!(a["type"], "nack", "{id}");
+        assert!(
+            a["reason"]
+                .as_str()
+                .is_some_and(|r| r.contains("isn't an engine this computer can start")),
+            "{id}: {a}"
+        );
+    }
+    assert!(v.item_commands.take_experts("one").is_empty());
+}
+
 #[test]
 fn bad_expert_commands_are_nacked_and_queue_nothing() {
     let v = view();
@@ -80,6 +147,11 @@ fn bad_expert_commands_are_nacked_and_queue_nothing() {
         ),
         ("expert_start", json!({ "request": "x", "continue": "../../etc" })),
         ("expert_start", json!({ "request": "x", "continue": "" })),
+        ("expert_start", json!({ "request": "x", "engine": "zzz" })),
+        ("expert_start", json!({ "request": "x", "engine": "claude" })),
+        ("expert_start", json!({ "request": "x", "engine": 1 })),
+        ("expert_start", json!({ "request": "x", "model": "sonnet" })),
+        ("expert_start", json!({ "request": "x", "model": "bad model!" })),
         ("expert_say", json!({ "text": "hi" })),
         ("expert_say", json!({ "itemId": "e" })),
         (
