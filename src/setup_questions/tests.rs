@@ -128,3 +128,35 @@ fn none_clears_the_tags() {
     let saved: Value = serde_json::from_str(&machine).unwrap();
     assert_eq!(saved["tags"]["removed"].as_array().unwrap().len(), found.len());
 }
+
+#[test]
+fn on_and_off_are_read_in_every_spelling_and_any_case() {
+    for typed in ["on", "ON", "yes", "Yes", "y", "Y", "true", "TRUE", "1"] {
+        assert_eq!(parse_on_off(typed), Some(true), "{typed}");
+    }
+    for typed in ["off", "Off", "no", "NO", "n", "N", "false", "False", "0"] {
+        assert_eq!(parse_on_off(typed), Some(false), "{typed}");
+    }
+    for typed in ["", "maybe", "onn", "2", "yes please"] {
+        assert_eq!(parse_on_off(typed), None, "{typed:?}");
+    }
+    assert_eq!((on_off(true), on_off(false)), ("on", "off"));
+}
+
+#[test]
+fn an_answer_that_is_not_on_or_off_is_refused_and_asked_again() {
+    // Seven Enters skip port, local model, poll, tags and the three Cursor tiers; then network access.
+    let run = fresh(&Env::empty(), "\n\n\n\n\n\n\nmaybe\nYES\nlong-enough-1\n");
+    assert_eq!(run.out.matches("Answer on or off.").count(), 1, "{}", run.out);
+    assert!(run.out.contains("Network access on or off [off]: "));
+    assert!(files(&run).1.contains("scrypt$"));
+}
+
+#[test]
+fn a_local_model_turned_on_in_words_asks_for_its_name_and_is_saved() {
+    let run = fresh(&Env::empty(), "\nTrue\nllama3\n\n\n\n\n\n\n\n\n");
+    assert!(run.out.contains("Local model's name []: "), "{}", run.out);
+    let config = files(&run).0;
+    assert!(config.contains("llama3"), "{config}");
+    assert!(run.out.contains("Saved."));
+}
