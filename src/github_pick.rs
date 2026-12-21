@@ -53,7 +53,7 @@ fn first_line(out: &Out) -> String {
 }
 
 /// The first line of `gh`'s stderr, or of its stdout when stderr is empty.
-fn said_line(out: &Out) -> Option<&str> {
+pub fn said_line(out: &Out) -> Option<&str> {
     let text = if out.stderr.is_empty() {
         &out.stdout
     } else {

@@ -71,13 +71,7 @@ fn reach(gh: &Runner, repo: &str) -> Reach {
         let reset = crate::gh_limit::reset_in(&said, crate::gh_limit::now());
         return Reach::Unknown(crate::gh_limit::message(reset));
     }
-    let first = crate::text::first_line(if out.stderr.is_empty() {
-        &out.stdout
-    } else {
-        &out.stderr
-    })
-    .unwrap_or("gh failed")
-    .to_string();
+    let first = crate::github_pick::said_line(&out).unwrap_or("gh failed").to_string();
     let lower = said.to_lowercase();
     if lower.contains("404") || lower.contains("not found") || lower.contains("could not resolve") {
         Reach::Gone(format!("This computer's GitHub can't see {repo} ({first})"))
