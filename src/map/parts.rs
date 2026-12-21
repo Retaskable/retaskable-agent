@@ -404,4 +404,25 @@ mod tests {
         let root = l.part_of("tests/it.rs").unwrap();
         assert_eq!(l.parts[root].test_lines, 30);
     }
+
+    #[test]
+    fn a_package_folder_belongs_to_the_part_that_holds_it() {
+        let files = vec![
+            file("a/x.ts", 40),
+            file("a/deep/er/y.ts", 10),
+            file("b/z.ts", 400),
+            file("main.ts", 20),
+        ];
+        let l = discover(&files, &[]);
+        let a = l.part_of("a/x.ts");
+        assert_eq!(l.part_of_dir("a"), a);
+        assert_eq!(l.part_of_dir("a/deep/er"), a, "a folder under a part is that part's");
+        assert_eq!(l.part_of_dir("b"), l.part_of("b/z.ts"));
+        assert_ne!(l.part_of_dir("a"), l.part_of_dir("b"));
+        assert_eq!(
+            l.part_of_dir("nowhere"),
+            l.part_of("main.ts"),
+            "an unknown folder falls to the root part"
+        );
+    }
 }
