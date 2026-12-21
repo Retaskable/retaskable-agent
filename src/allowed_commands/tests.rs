@@ -459,7 +459,7 @@ fn an_empty_string_or_null_is_nothing_in_the_text_and_has_no_lines() {
         after: Some(json!("npm start")),
     };
     assert_eq!(
-        commands_change_text(&[change.clone()]),
+        commands_change_text(std::slice::from_ref(&change)),
         "the play command: nothing → `npm start`"
     );
     let lines = command_lines(&[change]);
