@@ -546,7 +546,7 @@ impl ProjectLoop {
             };
             let (h, project) = (host.clone(), self.project.clone());
             let state = match tokio::task::spawn_blocking(move || h.pr_state(&project, pr)).await {
-                Ok(Ok(PrState::Open)) => continue,
+                Ok(Ok(PrState::Open)) | Err(_) => continue,
                 Ok(Ok(state)) => state,
                 Ok(Err(e)) => {
                     tracing::warn!(
@@ -556,7 +556,6 @@ impl ProjectLoop {
                     );
                     continue;
                 }
-                Err(_) => continue,
             };
             let agent = claim_agent(shared.links, &self.project);
             let taken = match self.client.draft_take(repo, Some(&token), &row.id, &agent).await {
