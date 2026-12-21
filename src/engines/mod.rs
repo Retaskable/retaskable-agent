@@ -17,6 +17,7 @@ pub mod pi;
 pub mod place;
 pub mod resolve;
 pub mod runner;
+pub mod smart_coder;
 pub mod start_rules;
 pub mod steer;
 pub mod summarize;

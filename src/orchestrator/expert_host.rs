@@ -29,7 +29,7 @@ use crate::implementer::session::new_session_id;
 use crate::local_model::LocalModel;
 use crate::merge_update::run as git;
 use crate::{lanes, paths};
-use engine_pick::{engine_choice, model_choice};
+use engine_pick::{model_choice, placement};
 
 /// What a turn is cut at (`maxTurns` of an expert session).
 const MAX_TURNS: u32 = 300;
@@ -98,9 +98,8 @@ async fn prepare(job: &ExpertJob) -> Result<PathBuf> {
 
 async fn run_turn(host: &ClaudeExperts, mut job: ExpertJob) -> Result<TurnEnd> {
     let project = &job.project;
-    let (chosen, local_pick) = engine_choice(&job);
-    let mut placed =
-        place(chosen, Role::Implementer, &host.env, &host.cursor_models).map_err(|why| anyhow::anyhow!("{why}"))?;
+    let (mut placed, local_pick) =
+        placement(&job, &host.env, &host.cursor_models).map_err(|why| anyhow::anyhow!("{why}"))?;
     // Cursor's own model (`Placement.cursor`, not `spec.model`, which `cursor.rs` ignores): an explicit pick
     // overrides the role's configured one `place` already put there.
     if let (Some(m), Some(cursor)) = (&job.model, placed.cursor.as_mut()) {

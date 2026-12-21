@@ -63,3 +63,7 @@ This spec is split: each section below is its own file in [engines/](engines/). 
 ## 14. The Codex engine
 
 - [engines/14-the-codex-engine.md](engines/14-the-codex-engine.md)
+
+## 15. The smart-coder engine
+
+- [engines/15-the-smart-coder-engine.md](engines/15-the-smart-coder-engine.md)

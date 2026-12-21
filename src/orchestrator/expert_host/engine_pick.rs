@@ -1,15 +1,21 @@
 //! What a session's `engine`/`model` pick (`expert_start`, expert-chat.md section 16) resolves to for `run_turn`:
-//! the `config::Engine` to place and, once placed, the model string the session is given. Split out of
+//! the [`Placement`] to start on and, once placed, the model string the session is given. Split out of
 //! `expert_host.rs` to keep that file under its own line budget.
-use crate::config::Engine;
-use crate::engines::EngineId;
+use std::path::PathBuf;
+
+use crate::config::{CursorModels, Engine};
+use crate::engines::place::{Placement, place};
+use crate::engines::resolve::resolve_smart_coder_on_path;
+use crate::engines::{EngineId, Role};
+use crate::env::Env;
 use crate::expert::engines::{DEFAULT_CLAUDE_MODEL, ExpertEngines};
 use crate::orchestrator::driver::ExpertJob;
+use crate::orchestrator::session::exists;
 use crate::tiers::LOCAL;
 
 /// What a session's engine and model pick resolve to: the `config::Engine` to place, and whether this is the
 /// special local pick (Cursor's own model is carried on `Placement.cursor` instead, so it isn't handled here).
-pub(super) fn engine_choice(job: &ExpertJob) -> (Engine, bool) {
+fn engine_choice(job: &ExpertJob) -> (Engine, bool) {
     let picked = job.engine.unwrap_or(crate::expert::engines::DEFAULT);
     // `local` isn't a program of its own: it's Claude Code pinned to this computer's local model, the same rule
     // `claude.rs`'s `local_target` reads back off `spec.model` (`orchestrator::session`'s `attempt`).
@@ -22,9 +28,45 @@ pub(super) fn engine_choice(job: &ExpertJob) -> (Engine, bool) {
             EngineId::Cursor => Engine::Cursor,
             EngineId::Pi => Engine::Pi,
             EngineId::Codex => Engine::Codex,
+            EngineId::SmartCoder => {
+                unreachable!("placement() special-cases this before engine_choice is ever called")
+            }
         }
     };
     (chosen, local_pick)
+}
+
+/// A session's own binary found directly (no `config::Engine`/`place()` for it —
+/// docs/specs/engines/15-the-smart-coder-engine.md), the same "name the binary, say where it looked" shape
+/// `place()`'s own error takes.
+fn place_directly(engine: EngineId, bin: PathBuf, env: &Env) -> Result<Placement, String> {
+    if !exists(&bin, env) {
+        return Err(format!("the {engine} binary wasn't found ({})", bin.display()));
+    }
+    Ok(Placement {
+        engine,
+        bin,
+        cursor: None,
+        local: false,
+    })
+}
+
+/// What a session's engine pick (`job.engine`, [`crate::expert::engines::DEFAULT`] when unset) resolves to for
+/// `run_turn`: smart-coder is placed directly, since it has no `config::Engine` of its own (expert-session-only,
+/// never a machine-wide default); every other pick goes through the usual `config::Engine` + `place()` path,
+/// unchanged, including the special local pick.
+pub(super) fn placement(job: &ExpertJob, env: &Env, cursor_models: &CursorModels) -> Result<(Placement, bool), String> {
+    match job.engine.unwrap_or(crate::expert::engines::DEFAULT) {
+        EngineId::SmartCoder => {
+            let bin = resolve_smart_coder_on_path(env);
+            Ok((place_directly(EngineId::SmartCoder, bin, env)?, false))
+        }
+        _ => {
+            let (chosen, local_pick) = engine_choice(job);
+            let placed = place(chosen, Role::Implementer, env, cursor_models)?;
+            Ok((placed, local_pick))
+        }
+    }
 }
 
 /// The model `run_turn` gives the session: the local pick stays the literal `"local"` (`claude.rs` reads it back
