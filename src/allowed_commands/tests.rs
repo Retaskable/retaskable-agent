@@ -413,3 +413,103 @@ fn null_and_missing_are_the_same_and_fields_come_sorted_once() {
     let fields: Vec<_> = changes.iter().map(|c| c.field.as_str()).collect();
     assert_eq!(fields, ["a"]);
 }
+
+#[test]
+fn a_field_with_no_label_is_called_by_its_own_name() {
+    assert_eq!(command_label("playCommand"), "the play command");
+    assert_eq!(command_label("deploy.staging.smoke"), "the staging smoke test");
+    assert_eq!(command_label("somethingNew"), "somethingNew");
+}
+
+#[test]
+fn the_phone_and_engines_changes_name_the_command_and_what_cursor_may_run() {
+    let change = |field: &str, before: Option<Value>, after: Option<Value>| CommandChange {
+        field: field.into(),
+        before,
+        after,
+    };
+    let text = commands_change_text(&[
+        change("phone", None, Some(json!({"buildCommand": "make ipa"}))),
+        change(
+            "engines",
+            Some(json!({"allow": ["cursor"]})),
+            Some(json!({"allow": ["cursor", "codex"]})),
+        ),
+        change(
+            "engines",
+            Some(json!({"allow": ["cursor"]})),
+            Some(json!({"allow": []})),
+        ),
+        change("checks", Some(json!([{"name": "t", "command": "c"}])), Some(json!([]))),
+    ]);
+    assert_eq!(
+        text,
+        "the phone build: nothing → `make ipa`; \
+         what Cursor may run: allowing cursor → allowing cursor, codex; \
+         what Cursor may run: allowing cursor → nothing; \
+         checks: t: `c` → nothing"
+    );
+}
+
+#[test]
+fn an_empty_string_or_null_is_nothing_in_the_text_and_has_no_lines() {
+    let change = CommandChange {
+        field: "playCommand".into(),
+        before: Some(json!("")),
+        after: Some(json!("npm start")),
+    };
+    assert_eq!(
+        commands_change_text(std::slice::from_ref(&change)),
+        "the play command: nothing → `npm start`"
+    );
+    let lines = command_lines(&[change]);
+    assert_eq!(lines.len(), 1);
+    assert_eq!(lines[0].status, "new");
+    let gone = CommandChange {
+        field: "playCommand".into(),
+        before: Some(json!("npm start")),
+        after: Some(Value::Null),
+    };
+    let lines = command_lines(&[gone]);
+    assert_eq!(
+        (lines[0].command.as_str(), lines[0].status.as_str()),
+        ("npm start", "removed")
+    );
+}
+
+#[test]
+fn the_phone_line_is_the_trimmed_build_command_marked_changed() {
+    let lines = command_lines(&[CommandChange {
+        field: "phone".into(),
+        before: Some(json!({"buildCommand": "make ipa"})),
+        after: Some(json!({"buildCommand": " make aab "})),
+    }]);
+    let got: Vec<(&str, &str)> = lines.iter().map(|l| (l.command.as_str(), l.status.as_str())).collect();
+    assert_eq!(got, [("make aab", "changed")]);
+}
+
+#[test]
+fn who_changed_it_is_the_latest_command_edit_else_whoever_saved_last() {
+    let edit = |by: &str, fields: &[&str]| SettingsChange {
+        by: by.into(),
+        fields: fields.iter().map(|f| f.to_string()).collect(),
+    };
+    let mut r = StoreRecord {
+        updated_by: Some("saver".into()),
+        history: vec![
+            edit("ann", &["playCommand"]),
+            edit("bo", &["deploy"]),
+            edit("cy", &["name"]),
+        ],
+        ..StoreRecord::default()
+    };
+    assert_eq!(
+        changed_by(&r).as_deref(),
+        Some("bo"),
+        "a later edit of something else doesn't count"
+    );
+    r.history = vec![edit("cy", &["name"])];
+    assert_eq!(changed_by(&r).as_deref(), Some("saver"));
+    r.updated_by = None;
+    assert_eq!(changed_by(&r), None);
+}
