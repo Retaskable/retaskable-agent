@@ -171,6 +171,57 @@ pub fn resolve_smart_coder_on_path(env: &Env) -> PathBuf {
     resolve_smart_coder(env, cfg!(windows), &dirs)
 }
 
+/// `resolveOpenCode()` (docs/specs/engines/16-the-opencode-engine.md): on Windows, the npm shim
+/// (`opencode.cmd`/`opencode.ps1`) runs a JS launcher that locates a platform-specific native binary
+/// (`opencode-windows-<arch>` or its `-baseline` build) under `opencode-ai`'s own `node_modules`; this looks
+/// behind the shim for that binary directly, the same reason `resolve_claude` bypasses `claude.cmd` —
+/// spawning a `.cmd`/`.ps1` directly from a piped child process is unreliable. It prefers the `-baseline`
+/// build (no AVX2 required) over the faster one: there's no way to probe the CPU's own features from here,
+/// and picking wrong would crash with an illegal instruction rather than fail cleanly. `RETASKABLE_OPENCODE`
+/// always wins; off Windows the npm-installed `opencode` is itself a directly runnable (`#!/usr/bin/env node`)
+/// script, so the bare name is used as-is, same as `resolve_claude` off Windows.
+pub fn resolve_opencode(env: &Env, windows: bool, path_dirs: &[PathBuf]) -> Result<PathBuf> {
+    if let Some(over) = env.get("RETASKABLE_OPENCODE") {
+        return Ok(PathBuf::from(over));
+    }
+    if !windows {
+        return Ok(PathBuf::from("opencode"));
+    }
+    let arch = if cfg!(target_arch = "aarch64") { "arm64" } else { "x64" };
+    let candidates = [
+        format!("opencode-windows-{arch}-baseline"),
+        format!("opencode-windows-{arch}"),
+    ];
+    for dir in path_dirs {
+        let exe = dir.join("opencode.exe");
+        if exe.is_file() {
+            return Ok(exe);
+        }
+        let shim_present = dir.join("opencode.cmd").is_file() || dir.join("opencode.ps1").is_file();
+        if shim_present {
+            for candidate in &candidates {
+                let behind = dir
+                    .join("node_modules")
+                    .join("opencode-ai")
+                    .join("node_modules")
+                    .join(candidate)
+                    .join("bin")
+                    .join("opencode.exe");
+                if behind.is_file() {
+                    return Ok(behind);
+                }
+            }
+        }
+    }
+    anyhow::bail!("opencode.exe wasn't found on PATH behind the npm shim. Set RETASKABLE_OPENCODE to its full path.")
+}
+
+/// `resolve_opencode`, reading PATH itself the way the real agent does.
+pub fn resolve_opencode_on_path(env: &Env) -> Result<PathBuf> {
+    let dirs = crate::env_path::path_dirs(env);
+    resolve_opencode(env, cfg!(windows), &dirs)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -419,5 +470,94 @@ mod tests {
         let path_value = dir.path().to_string_lossy().into_owned();
         let env = Env::from_pairs([("PATH", path_value)]);
         assert_eq!(resolve_smart_coder_on_path(&env), dir.path().join(name));
+    }
+
+    #[test]
+    fn resolve_opencode_prefers_the_env_override_on_any_platform() {
+        let env = Env::from_pairs([("RETASKABLE_OPENCODE", "C:/custom/opencode.exe")]);
+        assert_eq!(
+            resolve_opencode(&env, true, &[]).unwrap(),
+            PathBuf::from("C:/custom/opencode.exe")
+        );
+        assert_eq!(
+            resolve_opencode(&env, false, &[]).unwrap(),
+            PathBuf::from("C:/custom/opencode.exe")
+        );
+    }
+
+    #[test]
+    fn resolve_opencode_is_plain_opencode_off_windows() {
+        let no_env = Env::empty();
+        assert_eq!(
+            resolve_opencode(&no_env, false, &[]).unwrap(),
+            PathBuf::from("opencode")
+        );
+    }
+
+    #[test]
+    fn resolve_opencode_finds_opencode_exe_directly_on_the_path_on_windows() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("opencode.exe"), "").unwrap();
+        let no_env = Env::empty();
+        let got = resolve_opencode(&no_env, true, &[dir.path().to_path_buf()]).unwrap();
+        assert_eq!(got, dir.path().join("opencode.exe"));
+    }
+
+    #[test]
+    fn resolve_opencode_goes_behind_the_npm_shim_preferring_the_baseline_build_on_windows() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("opencode.cmd"), "").unwrap();
+        let npm_modules = dir.path().join("node_modules").join("opencode-ai").join("node_modules");
+        for candidate in ["opencode-windows-x64", "opencode-windows-x64-baseline"] {
+            let bin = npm_modules.join(candidate).join("bin");
+            std::fs::create_dir_all(&bin).unwrap();
+            std::fs::write(bin.join("opencode.exe"), "").unwrap();
+        }
+        let no_env = Env::empty();
+        let got = resolve_opencode(&no_env, true, &[dir.path().to_path_buf()]).unwrap();
+        assert_eq!(
+            got,
+            npm_modules
+                .join("opencode-windows-x64-baseline")
+                .join("bin")
+                .join("opencode.exe"),
+            "the baseline build is preferred since the CPU's own features can't be probed from here"
+        );
+    }
+
+    #[test]
+    fn resolve_opencode_falls_back_to_the_non_baseline_build_when_thats_all_that_is_there() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("opencode.cmd"), "").unwrap();
+        let bin = dir
+            .path()
+            .join("node_modules")
+            .join("opencode-ai")
+            .join("node_modules")
+            .join("opencode-windows-x64")
+            .join("bin");
+        std::fs::create_dir_all(&bin).unwrap();
+        std::fs::write(bin.join("opencode.exe"), "").unwrap();
+        let no_env = Env::empty();
+        let got = resolve_opencode(&no_env, true, &[dir.path().to_path_buf()]).unwrap();
+        assert_eq!(got, bin.join("opencode.exe"));
+    }
+
+    #[test]
+    fn resolve_opencode_fails_naming_the_fix_when_nothing_matches_on_windows() {
+        let no_env = Env::empty();
+        let err = resolve_opencode(&no_env, true, &[]).unwrap_err();
+        assert!(err.to_string().contains("RETASKABLE_OPENCODE"));
+    }
+
+    #[test]
+    fn resolve_opencode_on_path_reads_dirs_from_the_path_env() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("opencode.exe"), "").unwrap();
+        let path_value = dir.path().to_string_lossy().into_owned();
+        let env = Env::from_pairs([("PATH", path_value)]);
+        if cfg!(windows) {
+            assert_eq!(resolve_opencode_on_path(&env).unwrap(), dir.path().join("opencode.exe"));
+        }
     }
 }

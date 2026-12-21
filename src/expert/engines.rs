@@ -12,7 +12,7 @@ use regex::Regex;
 
 use crate::config::{CursorModels, Engine as ChosenEngine, valid_cursor_model_name};
 use crate::engines::place;
-use crate::engines::resolve::{resolve_pi_on_path, resolve_smart_coder_on_path};
+use crate::engines::resolve::{resolve_opencode_on_path, resolve_pi_on_path, resolve_smart_coder_on_path};
 use crate::engines::{EngineId, Role};
 use crate::env::Env;
 use crate::local_model::LocalModel;
@@ -29,13 +29,16 @@ pub const MAX_MODELS: usize = 300;
 /// Well under [`MAX_MODELS`], for the snapshot-diet: pi can offer far more than any session needs, and the list is
 /// sent on every snapshot.
 const PI_MODEL_CAP: usize = 100;
+/// The same snapshot-diet cap for OpenCode's own model list (docs/specs/engines/16-the-opencode-engine.md).
+const OPENCODE_MODEL_CAP: usize = 100;
 /// Every engine `expertEngines` can list, [`DEFAULT`] (Claude) first.
-const ALL_ENGINES: [EngineId; 5] = [
+const ALL_ENGINES: [EngineId; 6] = [
     EngineId::Claude,
     EngineId::Cursor,
     EngineId::Pi,
     EngineId::Codex,
     EngineId::SmartCoder,
+    EngineId::OpenCode,
 ];
 
 /// Today's expert default when `expert_start` names no engine (`orchestrator::expert_host`): the first entry
@@ -64,6 +67,7 @@ pub fn parse_id(s: &str) -> Option<EngineId> {
         "pi" => Some(EngineId::Pi),
         "codex" => Some(EngineId::Codex),
         "smart-coder" => Some(EngineId::SmartCoder),
+        "opencode" => Some(EngineId::OpenCode),
         _ => None,
     }
 }
@@ -81,6 +85,7 @@ fn id_str(id: EngineId) -> &'static str {
         EngineId::Pi => "pi",
         EngineId::Codex => "codex",
         EngineId::SmartCoder => "smart-coder",
+        EngineId::OpenCode => "opencode",
     }
 }
 
@@ -91,15 +96,15 @@ impl ExpertEngine {
 }
 
 /// `id`'s `config::Engine`: only ever called for the four engines that have one (`installed` special-cases
-/// smart-coder before reaching this, since it isn't a machine-wide default — docs/specs/engines/
-/// 15-the-smart-coder-engine.md).
+/// smart-coder and OpenCode before reaching this, since neither is a machine-wide default — docs/specs/engines/
+/// 15-/16-).
 fn chosen(id: EngineId) -> ChosenEngine {
     match id {
         EngineId::Claude => ChosenEngine::Claude,
         EngineId::Cursor => ChosenEngine::Cursor,
         EngineId::Pi => ChosenEngine::Pi,
         EngineId::Codex => ChosenEngine::Codex,
-        EngineId::SmartCoder => unreachable!("installed() never reaches here for this"),
+        EngineId::SmartCoder | EngineId::OpenCode => unreachable!("installed() never reaches here for these"),
     }
 }
 
@@ -181,6 +186,7 @@ fn models_for(
     cursor_models: &CursorModels,
     local_enabled: bool,
     pi_models: &[String],
+    opencode_models: &[String],
 ) -> Vec<String> {
     match id {
         EngineId::Claude => claude_models(local_enabled),
@@ -190,6 +196,7 @@ fn models_for(
         // empty list, same as an engine with no models of its own.
         EngineId::Codex => Vec::new(),
         EngineId::SmartCoder => smart_coder_models(env, cfg!(windows)),
+        EngineId::OpenCode => opencode_models.to_vec(),
     }
     .into_iter()
     .filter(|m| MODEL_ID.is_match(m))
@@ -199,24 +206,26 @@ fn models_for(
 
 /// Which engines this computer can start an expert session on right now. Claude/Cursor/Pi/Codex go through `place`
 /// (the same check a session's own placement uses, so a binary removed since the last snapshot drops off without
-/// waiting for a refresh); smart-coder has no `config::Engine`/`place` of its own (expert-session-only, never a
-/// machine-wide default — docs/specs/engines/15-the-smart-coder-engine.md), so its own binary resolution is checked
+/// waiting for a refresh); smart-coder and OpenCode have no `config::Engine`/`place` of their own (expert-session-
+/// only, never a machine-wide default — docs/specs/engines/15-/16-), so their own binary resolution is checked
 /// directly instead.
 pub fn installed(id: EngineId, env: &Env, cursor_models: &CursorModels) -> bool {
     match id {
         EngineId::SmartCoder => exists(&resolve_smart_coder_on_path(env), env),
+        EngineId::OpenCode => resolve_opencode_on_path(env).is_ok_and(|bin| exists(&bin, env)),
         _ => place(chosen(id), Role::Implementer, env, cursor_models).is_ok(),
     }
 }
 
 /// `expertEngines`: the installed engines, [`DEFAULT`] first, each with its models capped and filtered to what the
-/// Worker's schema allows, the whole list capped too. `pi_models` is this computer's last `pi --list-models` read
-/// (empty when one hasn't run yet or failed).
+/// Worker's schema allows, the whole list capped too. `pi_models`/`opencode_models` are this computer's last
+/// `pi --list-models`/`opencode models` reads (empty when one hasn't run yet or failed).
 pub fn expert_engines(
     env: &Env,
     cursor_models: &CursorModels,
     local_enabled: bool,
     pi_models: &[String],
+    opencode_models: &[String],
 ) -> Vec<ExpertEngine> {
     debug_assert!(ALL_ENGINES.into_iter().all(|id| ENGINE_ID.is_match(id_str(id))));
     let mut out: Vec<ExpertEngine> = ALL_ENGINES
@@ -224,7 +233,7 @@ pub fn expert_engines(
         .filter(|id| installed(*id, env, cursor_models))
         .map(|id| ExpertEngine {
             engine: id,
-            models: models_for(id, env, cursor_models, local_enabled, pi_models),
+            models: models_for(id, env, cursor_models, local_enabled, pi_models, opencode_models),
         })
         .collect();
     out.sort_by_key(|e| e.engine != DEFAULT);
@@ -268,11 +277,48 @@ async fn read_pi_models(bin: &std::path::Path, env: &Env) -> Vec<String> {
     }
 }
 
+/// `opencode models`' own output (docs/specs/engines/16-the-opencode-engine.md): one `provider/model` per line,
+/// already in the exact form `-m` takes — unlike pi's table, nothing here to reshape.
+pub fn parse_opencode_models(output: &str) -> Vec<String> {
+    output
+        .lines()
+        .map(str::trim)
+        .filter(|l| !l.is_empty() && l.contains('/'))
+        .map(str::to_string)
+        .collect()
+}
+
+/// Runs `opencode models` and parses it, off the hot path: no binary resolved for this computer, a 10-second
+/// timeout, or a failing exit are all just an empty list (the engine still shows, with no models named).
+async fn read_opencode_models(bin: Option<&std::path::Path>, env: &Env) -> Vec<String> {
+    let Some(bin) = bin else {
+        return Vec::new();
+    };
+    if !exists(bin, env) {
+        return Vec::new();
+    }
+    let child = crate::spawn::tokio_command(bin)
+        .arg("models")
+        .stdin(std::process::Stdio::null())
+        .kill_on_drop(true)
+        .output();
+    match tokio::time::timeout(Duration::from_secs(10), child).await {
+        Ok(Ok(out)) if out.status.success() => parse_opencode_models(&String::from_utf8_lossy(&out.stdout))
+            .into_iter()
+            .take(OPENCODE_MODEL_CAP)
+            .collect(),
+        _ => Vec::new(),
+    }
+}
+
 struct Inner {
     env: Env,
     cursor_models: CursorModels,
     local: LocalModel,
     pi_bin: PathBuf,
+    /// `None` when this computer has no OpenCode binary this agent could find at startup (`resolve_opencode`'s own
+    /// error) — re-resolved only on the next restart, the same limitation pi's own fixed `pi_bin` already accepts.
+    opencode_bin: Option<PathBuf>,
     cache: RwLock<Vec<ExpertEngine>>,
 }
 
@@ -303,6 +349,7 @@ impl Default for ExpertEngines {
             cursor_models: CursorModels::default(),
             local: LocalModel::default(),
             pi_bin: PathBuf::from("pi"),
+            opencode_bin: None,
             cache: RwLock::new(Vec::new()),
         }))
     }
@@ -311,12 +358,14 @@ impl Default for ExpertEngines {
 impl ExpertEngines {
     pub fn new(env: Env, cursor_models: CursorModels, local: LocalModel) -> Self {
         let pi_bin = resolve_pi_on_path(&env);
-        let cache = expert_engines(&env, &cursor_models, local.enabled(), &[]);
+        let opencode_bin = resolve_opencode_on_path(&env).ok();
+        let cache = expert_engines(&env, &cursor_models, local.enabled(), &[], &[]);
         Self(Arc::new(Inner {
             env,
             cursor_models,
             local,
             pi_bin,
+            opencode_bin,
             cache: RwLock::new(cache),
         }))
     }
@@ -332,10 +381,17 @@ impl ExpertEngines {
         installed(id, &self.0.env, &self.0.cursor_models)
     }
 
-    /// Re-reads pi's models and recomputes the whole list.
+    /// Re-reads pi's and OpenCode's models and recomputes the whole list.
     pub async fn refresh(&self) {
         let pi_models = read_pi_models(&self.0.pi_bin, &self.0.env).await;
-        let list = expert_engines(&self.0.env, &self.0.cursor_models, self.0.local.enabled(), &pi_models);
+        let opencode_models = read_opencode_models(self.0.opencode_bin.as_deref(), &self.0.env).await;
+        let list = expert_engines(
+            &self.0.env,
+            &self.0.cursor_models,
+            self.0.local.enabled(),
+            &pi_models,
+            &opencode_models,
+        );
         *self.0.cache.write().expect("not poisoned") = list;
     }
 }
@@ -361,22 +417,24 @@ mod tests {
     #[test]
     fn only_installed_engines_are_listed_default_first() {
         let (_dir, env) = stubbed(&["cursor-agent", "codex"]);
-        let got = expert_engines(&env, &CursorModels::default(), false, &[]);
+        let got = expert_engines(&env, &CursorModels::default(), false, &[], &[]);
         let ids: Vec<_> = got.iter().map(|e| e.engine).collect();
         assert_eq!(ids, [EngineId::Cursor, EngineId::Codex]);
     }
 
     #[test]
-    fn smart_coder_is_only_listed_once_its_own_binary_is_found() {
+    fn smart_coder_and_opencode_are_only_listed_once_their_own_binary_is_found() {
         let (_dir, env) = stubbed(&[]);
         assert!(!installed(EngineId::SmartCoder, &env, &CursorModels::default()));
+        assert!(!installed(EngineId::OpenCode, &env, &CursorModels::default()));
 
-        let (_dir2, env2) = stubbed(&["smart-coder"]);
+        let (_dir2, env2) = stubbed(&["smart-coder", "opencode"]);
         assert!(installed(EngineId::SmartCoder, &env2, &CursorModels::default()));
+        assert!(installed(EngineId::OpenCode, &env2, &CursorModels::default()));
 
-        let got = expert_engines(&env2, &CursorModels::default(), false, &[]);
+        let got = expert_engines(&env2, &CursorModels::default(), false, &[], &[]);
         let ids: Vec<_> = got.iter().map(|e| e.engine).collect();
-        assert_eq!(ids, [EngineId::SmartCoder]);
+        assert_eq!(ids, [EngineId::SmartCoder, EngineId::OpenCode]);
     }
 
     #[test]
@@ -408,7 +466,7 @@ mod tests {
     fn codex_has_no_list_yet() {
         let env = Env::empty();
         assert_eq!(
-            models_for(EngineId::Codex, &env, &CursorModels::default(), false, &[]),
+            models_for(EngineId::Codex, &env, &CursorModels::default(), false, &[], &[]),
             Vec::<String>::new()
         );
     }
@@ -426,7 +484,7 @@ mod tests {
             "bad model with spaces".to_string(),
         ];
         assert_eq!(
-            models_for(EngineId::Pi, &env, &models, false, &pi),
+            models_for(EngineId::Pi, &env, &models, false, &pi, &[]),
             ["anthropic/claude-opus-4-6"]
         );
     }
@@ -436,8 +494,25 @@ mod tests {
         let env = Env::empty();
         let pi: Vec<String> = (0..350).map(|n| format!("anthropic/m{n}")).collect();
         assert_eq!(
-            models_for(EngineId::Pi, &env, &CursorModels::default(), false, &pi).len(),
+            models_for(EngineId::Pi, &env, &CursorModels::default(), false, &pi, &[]).len(),
             MAX_MODELS
+        );
+    }
+
+    #[test]
+    fn opencode_models_pass_through_the_same_way_pis_do() {
+        let env = Env::empty();
+        let opencode = vec!["anthropic/claude-opus-4-6".to_string(), "bad model".to_string()];
+        assert_eq!(
+            models_for(
+                EngineId::OpenCode,
+                &env,
+                &CursorModels::default(),
+                false,
+                &[],
+                &opencode
+            ),
+            ["anthropic/claude-opus-4-6"]
         );
     }
 
@@ -470,6 +545,16 @@ mod tests {
         assert_eq!(smart_coder_models(&env, true), Vec::<String>::new());
 
         assert_eq!(smart_coder_models(&Env::empty(), true), Vec::<String>::new());
+    }
+
+    #[test]
+    fn parses_opencodes_one_model_per_line_output() {
+        assert_eq!(
+            parse_opencode_models("anthropic/claude-sonnet\nopenai/gpt-5\n\n"),
+            ["anthropic/claude-sonnet", "openai/gpt-5"]
+        );
+        assert_eq!(parse_opencode_models(""), Vec::<String>::new());
+        assert_eq!(parse_opencode_models("not-a-model-line\n"), Vec::<String>::new());
     }
 
     #[test]

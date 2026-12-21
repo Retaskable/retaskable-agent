@@ -13,6 +13,7 @@ pub mod cursor;
 pub mod engine;
 mod json_result;
 pub mod model_slots;
+pub mod opencode;
 pub mod pi;
 pub mod place;
 pub mod resolve;

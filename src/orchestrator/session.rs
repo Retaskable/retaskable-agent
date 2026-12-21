@@ -295,11 +295,11 @@ fn config_engine(id: EngineId) -> Engine {
         EngineId::Cursor => Engine::Cursor,
         EngineId::Pi => Engine::Pi,
         EngineId::Codex => Engine::Codex,
-        // smart-coder is expert-session-only (docs/specs/engines/15-the-smart-coder-engine.md): a
-        // regular project session's `StartRequest.engine` never names it, so this can't be
+        // smart-coder and OpenCode are expert-session-only (docs/specs/engines/15-/16-): a
+        // regular project session's `StartRequest.engine` never names either, so this can't be
         // reached.
-        EngineId::SmartCoder => {
-            unreachable!("smart-coder is expert-session-only, never a project engine")
+        EngineId::SmartCoder | EngineId::OpenCode => {
+            unreachable!("smart-coder/opencode are expert-session-only, never a project engine")
         }
     }
 }

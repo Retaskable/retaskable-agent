@@ -101,10 +101,10 @@ pub fn start_engine(now: Option<EngineId>, chosen: Engine) -> Engine {
         Some(EngineId::Cursor) => Engine::Cursor,
         Some(EngineId::Pi) => Engine::Pi,
         Some(EngineId::Codex) => Engine::Codex,
-        // smart-coder is expert-session-only (docs/specs/engines/15-the-smart-coder-engine.md): a
-        // project session's "now" engine, from the start rules, never names it.
-        Some(EngineId::SmartCoder) => {
-            unreachable!("smart-coder is expert-session-only, never a project session's engine")
+        // smart-coder and OpenCode are expert-session-only (docs/specs/engines/15-/16-): a
+        // project session's "now" engine, from the start rules, never names either.
+        Some(EngineId::SmartCoder) | Some(EngineId::OpenCode) => {
+            unreachable!("smart-coder/opencode are expert-session-only, never a project session's engine")
         }
         None => chosen,
     }
