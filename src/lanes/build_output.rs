@@ -60,13 +60,7 @@ mod tests {
     use crate::lanes::{ensure, lane_path};
 
     fn git(dir: &Path, args: &[&str]) {
-        let ok = crate::git_bin::command(dir)
-            .args(args)
-            .output()
-            .unwrap()
-            .status
-            .success();
-        assert!(ok, "git {args:?}");
+        crate::test_support::run(crate::test_support::git(dir).args(args));
     }
 
     fn repo_with_lane() -> (tempfile::TempDir, tempfile::TempDir, std::path::PathBuf) {
