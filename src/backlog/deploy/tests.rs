@@ -140,3 +140,14 @@ fn every_kind_has_the_stores_name() {
         assert_eq!(parsed, k);
     }
 }
+
+#[test]
+fn a_finish_reads_back_as_the_name_it_sends() {
+    for f in [Finish::Done, Finish::Refused, Finish::Failed] {
+        assert_eq!(Finish::from_name(f.name()), Some(f));
+    }
+    assert_eq!(Finish::from_name("done"), Some(Finish::Done));
+    assert_eq!(Finish::from_name("Done"), None, "names are the store's, lower case");
+    assert_eq!(Finish::from_name("running"), None);
+    assert_eq!(Finish::from_name(""), None);
+}
