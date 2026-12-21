@@ -14,7 +14,7 @@ use super::keys::Keys;
 use super::{Issue, IssueList, Provider, Source, first_line};
 use crate::backlog::Draft;
 use crate::jobs::{JobOutcome, JobSpec, Outcome};
-use crate::text::truncate;
+use crate::text::truncate_utf16;
 
 /// How much of an issue's text an answer keeps (`ISSUE_BODY_MAX`), and how many issues (`ISSUES_RESULT_MAX`).
 const ISSUE_BODY_MAX: usize = 8000;
@@ -70,9 +70,9 @@ pub fn known(drafts: &[Draft]) -> (HashSet<String>, usize) {
 fn raw(i: &Issue) -> Value {
     json!({
         "ref": { "provider": i.issue.provider.as_str(), "key": i.issue.key, "url": i.issue.url },
-        "title": truncate(&i.title, TITLE_MAX),
-        "body": truncate(&i.body, ISSUE_BODY_MAX),
-        "author": truncate(&i.author, AUTHOR_MAX),
+        "title": truncate_utf16(&i.title, TITLE_MAX),
+        "body": truncate_utf16(&i.body, ISSUE_BODY_MAX),
+        "author": truncate_utf16(&i.author, AUTHOR_MAX),
         "trusted": i.trusted,
     })
 }
