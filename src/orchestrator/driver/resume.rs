@@ -143,7 +143,7 @@ pub(super) fn takeover_in(
     let now = Instant::now();
     let out = engines_out_for_fall_over(shared.engine_limits, *shared.claude_signed_out_until, now);
     let used = engines_used_here(choice, project.engines.as_ref(), pool.rules().lanes);
-    (started_on != EngineId::Pi && out.contains(&started_on))
+    (!started_on.never_falls_over() && out.contains(&started_on))
         .then(|| engine_now(started_on, &used, &out))
         .filter(|to| *to != started_on)
 }

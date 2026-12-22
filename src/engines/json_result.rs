@@ -75,6 +75,48 @@ pub(super) fn fenced_json_instructions(schema: &Value) -> String {
     )
 }
 
+/// Whether `text` holds a fenced ```json block (not just some `{…}`, which a tool call's own JSON can be).
+pub(super) fn has_fenced_json(text: &str) -> bool {
+    FENCE.is_match(text)
+}
+
+/// The result of a session whose structured result is its final message's own fenced block (section 5): `ok`
+/// with the block when it matches `schema`, else `invalid_result` naming the schema miss, or, with no block at
+/// all, `failure` (why the engine stopped) when it has one, else "No structured output returned".
+pub(super) fn final_text_result(
+    schema: &Value,
+    text: &str,
+    failure: Option<String>,
+    session_id: &str,
+) -> super::engine::SessionResult {
+    let structured = extract_json(text);
+    let errors = structured
+        .as_ref()
+        .map(|v| check_schema(schema, v, ""))
+        .unwrap_or_default();
+    let ok = structured.is_some() && errors.is_empty();
+    let error = if !errors.is_empty() {
+        Some(errors.join("; "))
+    } else if structured.is_none() {
+        Some(failure.unwrap_or_else(|| "No structured output returned".to_string()))
+    } else {
+        None
+    };
+    super::engine::SessionResult {
+        ok,
+        subtype: if ok { "ok" } else { "invalid_result" }.to_string(),
+        structured: if ok { structured } else { None },
+        error,
+        cost_usd: None,
+        session_id: session_id.to_string(),
+        limit_hit: false,
+        signed_out: false,
+        context_tokens: None,
+        usage: None,
+        tokens: None,
+    }
+}
+
 /// Short lines, like "`status`: must be one of pr_opened, needs_clarification, failed"
 /// (`checkSchema`): only the keywords a `--json-schema` result schema uses.
 pub(super) fn check_schema(schema: &Value, value: &Value, at: &str) -> Vec<String> {

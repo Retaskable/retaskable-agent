@@ -325,7 +325,7 @@ impl ProjectLoop {
     fn health(&self, paused: bool, refused: Option<String>, jobs: bool, shared: &Shared<'_>) -> Health {
         let now = Instant::now();
         let now_ms = crate::telemetry::now_ms();
-        let limits = [EngineId::Claude, EngineId::Cursor, EngineId::Pi, EngineId::Codex]
+        let limits = EngineId::ALL
             .into_iter()
             .filter_map(|engine| {
                 let left = shared

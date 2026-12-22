@@ -17,7 +17,7 @@ pub fn engines_out(
     claude_signed_out_until: Option<Instant>,
     now: Instant,
 ) -> BTreeSet<EngineId> {
-    let mut out: BTreeSet<EngineId> = [EngineId::Claude, EngineId::Cursor, EngineId::Pi, EngineId::Codex]
+    let mut out: BTreeSet<EngineId> = EngineId::ALL
         .into_iter()
         .filter(|e| limits.is_limited(*e, now))
         .collect();
@@ -42,9 +42,9 @@ pub fn engines_out_for_fall_over(
 }
 
 /// `fallOver` + `engineNow`: `chosen` unless it is out, then the first other engine this computer already
-/// uses (`used_here`) that isn't out. A pi choice never falls over; with nothing to take over it stays `chosen`.
+/// uses (`used_here`) that isn't out. A pi, OpenCode or smart-coder choice never falls over; with nothing to take over it stays `chosen`.
 pub fn engine_now(chosen: EngineId, used_here: &[EngineId], out: &BTreeSet<EngineId>) -> EngineId {
-    if chosen == EngineId::Pi || !out.contains(&chosen) {
+    if chosen.never_falls_over() || !out.contains(&chosen) {
         return chosen;
     }
     used_here

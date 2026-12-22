@@ -6,7 +6,8 @@ use std::path::PathBuf;
 use crate::config::{CursorModels, Engine};
 use crate::engines::engine::CursorOptions;
 use crate::engines::resolve::{
-    resolve_claude_on_path, resolve_codex_on_path, resolve_cursor_on_path, resolve_pi_on_path,
+    resolve_claude_on_path, resolve_codex_on_path, resolve_cursor_on_path, resolve_opencode_on_path,
+    resolve_pi_on_path, resolve_smart_coder_on_path,
 };
 use crate::engines::{EngineId, Role, program_of};
 use crate::env::Env;
@@ -50,6 +51,8 @@ pub fn place(engine: Engine, role: Role, env: &Env, cursor_models: &CursorModels
         EngineId::Cursor => ("cursor-agent", resolve_cursor_on_path(env)),
         EngineId::Pi => ("pi", resolve_pi_on_path(env)),
         EngineId::Codex => ("codex", resolve_codex_on_path(env)),
+        EngineId::OpenCode => ("opencode", resolve_opencode_on_path(env)),
+        EngineId::SmartCoder => ("smart-coder", resolve_smart_coder_on_path(env)),
     };
     if !exists(&bin, env) {
         return Err(format!("the {name} binary wasn't found ({})", bin.display()));
@@ -121,13 +124,15 @@ mod tests {
 
     #[test]
     fn each_engine_resolves_to_its_own_binary() {
-        let (dir, env) = stubbed(&["claude", "cursor-agent", "pi", "codex"]);
+        let (dir, env) = stubbed(&["claude", "cursor-agent", "pi", "codex", "opencode", "smart-coder"]);
         let m = CursorModels::default();
         for (engine, id, stem) in [
             (Engine::Claude, EngineId::Claude, "claude"),
             (Engine::Cursor, EngineId::Cursor, "cursor-agent"),
             (Engine::Pi, EngineId::Pi, "pi"),
             (Engine::Codex, EngineId::Codex, "codex"),
+            (Engine::OpenCode, EngineId::OpenCode, "opencode"),
+            (Engine::SmartCoder, EngineId::SmartCoder, "smart-coder"),
         ] {
             let p = place(engine, Role::Implementer, &env, &m).unwrap();
             assert_eq!(p.engine, id);
@@ -149,6 +154,8 @@ mod tests {
             (Engine::Cursor, "cursor-agent"),
             (Engine::Pi, "pi"),
             (Engine::Codex, "codex"),
+            (Engine::OpenCode, "opencode"),
+            (Engine::SmartCoder, "smart-coder"),
         ] {
             let err = place(engine, Role::Scout, &env, &m).unwrap_err();
             assert!(err.starts_with(&format!("the {name} binary wasn't found (")), "{err}");
@@ -166,8 +173,15 @@ mod tests {
 
     #[test]
     fn only_local_wants_the_local_model() {
-        let (_dir, env) = stubbed(&["claude", "cursor-agent", "pi", "codex"]);
-        for engine in [Engine::Claude, Engine::Cursor, Engine::Pi, Engine::Codex] {
+        let (_dir, env) = stubbed(&["claude", "cursor-agent", "pi", "codex", "opencode", "smart-coder"]);
+        for engine in [
+            Engine::Claude,
+            Engine::Cursor,
+            Engine::Pi,
+            Engine::Codex,
+            Engine::OpenCode,
+            Engine::SmartCoder,
+        ] {
             let p = place(engine, Role::Implementer, &env, &CursorModels::default()).unwrap();
             assert!(!p.local, "{engine:?}");
         }
@@ -175,9 +189,16 @@ mod tests {
 
     #[test]
     fn only_cursor_gets_options_with_the_roles_model() {
-        let (_dir, env) = stubbed(&["claude", "cursor-agent", "pi", "codex"]);
+        let (_dir, env) = stubbed(&["claude", "cursor-agent", "pi", "codex", "opencode", "smart-coder"]);
         let m = models(Some("gpt-5"), None, None);
-        for engine in [Engine::Claude, Engine::Pi, Engine::Codex, Engine::Local] {
+        for engine in [
+            Engine::Claude,
+            Engine::Pi,
+            Engine::Codex,
+            Engine::OpenCode,
+            Engine::SmartCoder,
+            Engine::Local,
+        ] {
             assert!(place(engine, Role::Planner, &env, &m).unwrap().cursor.is_none());
         }
         let p = place(Engine::Cursor, Role::Planner, &env, &m).unwrap();

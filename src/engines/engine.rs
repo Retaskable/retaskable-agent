@@ -20,6 +20,37 @@ pub enum EngineId {
     Cursor,
     Pi,
     Codex,
+    #[serde(rename = "opencode")]
+    OpenCode,
+    #[serde(rename = "smart-coder")]
+    SmartCoder,
+}
+
+impl EngineId {
+    /// Every engine, Claude Code first.
+    pub const ALL: [EngineId; 6] = [
+        EngineId::Claude,
+        EngineId::Cursor,
+        EngineId::Pi,
+        EngineId::Codex,
+        EngineId::OpenCode,
+        EngineId::SmartCoder,
+    ];
+
+    /// An engine that never resumes a session: every follow-up starts fresh (engines/03-choosing-the-engine.md
+    /// section 3.3).
+    pub fn starts_fresh(self) -> bool {
+        matches!(
+            self,
+            EngineId::Pi | EngineId::Codex | EngineId::OpenCode | EngineId::SmartCoder
+        )
+    }
+
+    /// An engine whose work never falls over to another while it is out (section 3.5): pi, OpenCode and
+    /// smart-coder, which run on the person's own providers.
+    pub fn never_falls_over(self) -> bool {
+        matches!(self, EngineId::Pi | EngineId::OpenCode | EngineId::SmartCoder)
+    }
 }
 
 impl std::fmt::Display for EngineId {
@@ -29,6 +60,8 @@ impl std::fmt::Display for EngineId {
             EngineId::Cursor => "cursor",
             EngineId::Pi => "pi",
             EngineId::Codex => "codex",
+            EngineId::OpenCode => "opencode",
+            EngineId::SmartCoder => "smart-coder",
         })
     }
 }
@@ -40,6 +73,8 @@ pub fn engine_id_from_str(id: Option<&str>) -> EngineId {
         Some("cursor") => EngineId::Cursor,
         Some("pi") => EngineId::Pi,
         Some("codex") => EngineId::Codex,
+        Some("opencode") => EngineId::OpenCode,
+        Some("smart-coder") => EngineId::SmartCoder,
         _ => EngineId::Claude,
     }
 }
@@ -556,6 +591,24 @@ mod tests {
         assert_eq!(EngineId::Cursor.to_string(), "cursor");
         assert_eq!(EngineId::Pi.to_string(), "pi");
         assert_eq!(EngineId::Codex.to_string(), "codex");
+        assert_eq!(EngineId::OpenCode.to_string(), "opencode");
+        assert_eq!(EngineId::SmartCoder.to_string(), "smart-coder");
+    }
+
+    #[test]
+    fn every_engine_reads_back_from_its_own_name_and_its_serde_name() {
+        for e in EngineId::ALL {
+            assert_eq!(engine_id_from_str(Some(&e.to_string())), e);
+            assert_eq!(serde_json::to_value(e).unwrap(), serde_json::json!(e.to_string()));
+        }
+    }
+
+    #[test]
+    fn only_claude_and_cursor_resume() {
+        let resume: Vec<_> = EngineId::ALL.into_iter().filter(|e| !e.starts_fresh()).collect();
+        assert_eq!(resume, vec![EngineId::Claude, EngineId::Cursor]);
+        let stay: Vec<_> = EngineId::ALL.into_iter().filter(|e| e.never_falls_over()).collect();
+        assert_eq!(stay, vec![EngineId::Pi, EngineId::OpenCode, EngineId::SmartCoder]);
     }
 
     #[test]

@@ -248,6 +248,8 @@ impl SettingsServer {
                 "codex": tier_models::defaults(config::Engine::Codex),
                 "cursor": tier_models::defaults(config::Engine::Cursor),
                 "pi": tier_models::defaults(config::Engine::Pi),
+                "opencode": tier_models::defaults(config::Engine::OpenCode),
+                "smart-coder": tier_models::defaults(config::Engine::SmartCoder),
                 "local": tier_models::defaults(config::Engine::Local),
             },
             "network": {

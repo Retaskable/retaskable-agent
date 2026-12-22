@@ -229,7 +229,15 @@ fn friendly_time(iso: &str) -> String {
 }
 
 /// Every engine row, in the order the page lists them (`USED_ENGINES`, then the local model).
-const ENGINES: [Engine; 5] = [Engine::Claude, Engine::Cursor, Engine::Pi, Engine::Codex, Engine::Local];
+const ENGINES: [Engine; 7] = [
+    Engine::Claude,
+    Engine::Cursor,
+    Engine::Pi,
+    Engine::Codex,
+    Engine::OpenCode,
+    Engine::SmartCoder,
+    Engine::Local,
+];
 
 fn engine_name(e: Engine) -> &'static str {
     match e {
@@ -237,6 +245,8 @@ fn engine_name(e: Engine) -> &'static str {
         Engine::Cursor => "Cursor",
         Engine::Pi => "pi",
         Engine::Codex => "Codex",
+        Engine::OpenCode => "OpenCode",
+        Engine::SmartCoder => "smart-coder",
         Engine::Local => "Local model",
     }
 }
@@ -427,12 +437,16 @@ fn engine_row(e: Engine, settled: &Settled, checks: Option<&SetupChecks>) -> Eng
         (Engine::Cursor, Some(c)) => Some(&c.cursor),
         (Engine::Pi, Some(c)) => c.pi.as_ref(),
         (Engine::Codex, Some(c)) => c.codex.as_ref(),
+        (Engine::OpenCode, Some(c)) => c.opencode.as_ref(),
+        (Engine::SmartCoder, Some(c)) => c.smart_coder.as_ref(),
         _ => None,
     };
     // Local: this agent has no probe for the server, so enabled reads as "not known".
     let found = match e {
         Engine::Local => (!local.enabled).then_some(false),
-        Engine::Pi | Engine::Codex => checks.map(|_| check.is_some_and(|c| !c.detail.contains("isn't installed"))),
+        Engine::Pi | Engine::Codex | Engine::OpenCode | Engine::SmartCoder => {
+            checks.map(|_| check.is_some_and(|c| !c.detail.contains("isn't installed")))
+        }
         _ => check.map(|c| c.ok == Some(true) || !c.detail.contains("isn't installed")),
     };
     let signed_in = (e == Engine::Claude).then(|| checks.and_then(|c| c.claude_signed_in.ok));

@@ -1,6 +1,6 @@
-# Engines: Claude Code, Cursor, pi and Codex — Spec
+# Engines: Claude Code, Cursor, pi, Codex, OpenCode and smart-coder — Spec
 
-Status: v0.4, draft (2026-11-08: sections 6.5 and 9.1 plan the unported allowlist pieces and the pi and Codex probes, backlog `cursor-allow-derive` and `engine-setup-probes`, new lines marked **[Proposal]**; 2026-10-26, section 12 only; 2026-11-02: section 8 as built plus proposals for the Now tab, new lines marked **[Proposal]**; 2026-10-31: section 6's Rust port fleshed out — new lines there are marked **[Proposal]**). Builds on [agent.md](agent.md) sections 2, 4, 6 and 7 (sessions, the orchestrator and model tiers) and section 9 (the Agents tab and Setup). Also builds on [projects.md](https://github.com/Retaskable/Retaskable.com/blob/main/docs/specs/projects.md) (per-project settings) and [estimates.md](https://github.com/Retaskable/Retaskable.com/blob/main/docs/specs/estimates.md) / [spec-map.md](https://github.com/Retaskable/Retaskable.com/blob/main/docs/specs/spec-map.md) section 4 (the recorded cost).
+Status: v0.5, draft (2026-12-22: sections 15 and 16, the OpenCode and smart-coder engines; 2026-11-08: sections 6.5 and 9.1 plan the unported allowlist pieces and the pi and Codex probes, backlog `cursor-allow-derive` and `engine-setup-probes`, new lines marked **[Proposal]**; 2026-10-26, section 12 only; 2026-11-02: section 8 as built plus proposals for the Now tab, new lines marked **[Proposal]**; 2026-10-31: section 6's Rust port fleshed out — new lines there are marked **[Proposal]**). Builds on [agent.md](agent.md) sections 2, 4, 6 and 7 (sessions, the orchestrator and model tiers) and section 9 (the Agents tab and Setup). Also builds on [projects.md](https://github.com/Retaskable/Retaskable.com/blob/main/docs/specs/projects.md) (per-project settings) and [estimates.md](https://github.com/Retaskable/Retaskable.com/blob/main/docs/specs/estimates.md) / [spec-map.md](https://github.com/Retaskable/Retaskable.com/blob/main/docs/specs/spec-map.md) section 4 (the recorded cost).
 
 Theme: Orchestration
 
@@ -63,3 +63,11 @@ This spec is split: each section below is its own file in [engines/](engines/). 
 ## 14. The Codex engine
 
 - [engines/14-the-codex-engine.md](engines/14-the-codex-engine.md)
+
+## 15. The OpenCode engine
+
+- [engines/15-the-opencode-engine.md](engines/15-the-opencode-engine.md)
+
+## 16. The smart-coder engine
+
+- [engines/16-the-smart-coder-engine.md](engines/16-the-smart-coder-engine.md)

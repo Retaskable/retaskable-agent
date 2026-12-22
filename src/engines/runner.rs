@@ -18,7 +18,9 @@ use super::claude::ClaudeEngine;
 use super::codex::CodexEngine;
 use super::cursor::CursorEngine;
 use super::engine::{Engine, EngineId, SessionResult, SessionSpec};
+use super::opencode::OpenCodeEngine;
 use super::pi::PiEngine;
+use super::smart_coder::SmartCoderEngine;
 use crate::process_tree::{KILL_LIMIT, ProcessTree};
 use crate::telemetry::events::{now_ms, now_secs};
 
@@ -32,6 +34,8 @@ pub fn engine_of(id: Option<EngineId>) -> Result<Box<dyn Engine>> {
         EngineId::Cursor => Ok(Box::new(CursorEngine)),
         EngineId::Pi => Ok(Box::new(PiEngine)),
         EngineId::Codex => Ok(Box::new(CodexEngine)),
+        EngineId::OpenCode => Ok(Box::new(OpenCodeEngine)),
+        EngineId::SmartCoder => Ok(Box::new(SmartCoderEngine)),
     }
 }
 
@@ -210,6 +214,12 @@ async fn spawn_and_read(
     command
         .args(spec.args)
         .current_dir(spec.cwd)
+        // `PWD` names the session's folder too: OpenCode works in `$PWD` over its real working folder, and the agent's
+        // own `PWD` (the folder it was started from) would send it there.
+        .env(
+            "PWD",
+            std::path::absolute(spec.cwd).unwrap_or_else(|_| spec.cwd.to_path_buf()),
+        )
         .envs(spec.envs.iter().map(|(k, v)| (k.as_str(), v.as_str())))
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())

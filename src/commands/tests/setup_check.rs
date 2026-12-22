@@ -19,6 +19,8 @@ fn checks_view(runs: std::sync::Arc<std::sync::atomic::AtomicUsize>) -> AgentVie
                 cursor: c(),
                 pi: None,
                 codex: None,
+                opencode: None,
+                smart_coder: None,
                 docker: None,
             }
         })

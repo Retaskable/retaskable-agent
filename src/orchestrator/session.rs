@@ -295,6 +295,8 @@ fn config_engine(id: EngineId) -> Engine {
         EngineId::Cursor => Engine::Cursor,
         EngineId::Pi => Engine::Pi,
         EngineId::Codex => Engine::Codex,
+        EngineId::OpenCode => Engine::OpenCode,
+        EngineId::SmartCoder => Engine::SmartCoder,
     }
 }
 

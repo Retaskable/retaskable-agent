@@ -85,8 +85,9 @@ pub fn session_spec(s: &Session<'_>, start: Start<'_>) -> Result<SessionSpec> {
     let (engine, model) = match s.engine {
         Engine::Claude => (Some(EngineId::Claude), claude_model(tier)),
         Engine::Cursor => (Some(EngineId::Cursor), tier),
-        Engine::Pi => (Some(EngineId::Pi), tier),
-        Engine::Codex => (Some(EngineId::Codex), tier),
+        Engine::Pi | Engine::Codex | Engine::OpenCode | Engine::SmartCoder => {
+            (Some(crate::engines::program_of(s.engine)), tier)
+        }
         Engine::Local => (None, "local"),
     };
     Ok(SessionSpec {

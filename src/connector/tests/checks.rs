@@ -23,6 +23,8 @@ async fn changed_checks() {
                 cursor: c(),
                 pi: None,
                 codex: None,
+                opencode: None,
+                smart_coder: None,
                 docker: None,
             }
         })

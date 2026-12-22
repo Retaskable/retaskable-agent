@@ -24,6 +24,8 @@ fn checks(claude_signed_in: Option<bool>) -> SetupChecks {
         cursor: check(Some(false), "Cursor's agent isn't installed"),
         pi: None,
         codex: Some(check(Some(true), "codex-cli 0.5.0")),
+        opencode: None,
+        smart_coder: None,
         docker: None,
     }
 }
@@ -90,7 +92,10 @@ fn engine_rows_say_what_each_is_used_for_and_what_was_found() {
     let c = checks(Some(true));
     let s = build(&settled(choice, 3), &source(&["a"]), Some(&c), &LiveState::default());
     let ids: Vec<&str> = s.engines.iter().map(|e| e.id.as_str()).collect();
-    assert_eq!(ids, ["claude", "cursor", "pi", "codex", "local"]);
+    assert_eq!(
+        ids,
+        ["claude", "cursor", "pi", "codex", "opencode", "smart-coder", "local"]
+    );
     let codex = row(&s, "codex");
     assert_eq!(codex.used_for, vec!["Review", "Lane 2"]);
     assert_eq!(
@@ -519,4 +524,43 @@ fn a_signed_out_codex_and_a_missing_pi_read_right() {
         (pi.found, pi.state, pi.state_text),
         (Some(false), "off", "Not installed")
     );
+}
+
+#[test]
+fn opencode_and_smart_coder_rows_follow_their_checks() {
+    let choice = EngineChoiceConfig {
+        roles: RoleEngines {
+            review: Some(Engine::SmartCoder),
+            ..RoleEngines::default()
+        },
+        ..EngineChoiceConfig::default()
+    };
+    let mut c = checks(Some(true));
+    c.opencode = Some(check(Some(true), "OpenCode 1.19.0"));
+    let s = build(&settled(choice, 1), &source(&[]), Some(&c), &LiveState::default());
+    let opencode = row(&s, "opencode");
+    assert_eq!(opencode.name, "OpenCode");
+    assert_eq!(
+        (opencode.in_use, opencode.found, opencode.state, opencode.state_text),
+        (false, Some(true), "ok", "Ready")
+    );
+    assert_eq!(opencode.version.as_deref(), Some("OpenCode 1.19.0"));
+    // smart-coder is set for review but wasn't found: no check at all reads as not installed, a problem.
+    let smart = row(&s, "smart-coder");
+    assert_eq!(smart.name, "smart-coder");
+    assert_eq!(smart.used_for, vec!["Review"]);
+    assert_eq!(
+        (smart.in_use, smart.found, smart.state, smart.state_text),
+        (true, Some(false), "problem", "Not installed")
+    );
+    assert!(smart.today_tokens.is_none() && opencode.today_tokens.is_none());
+
+    let none_yet = build(
+        &settled(EngineChoiceConfig::default(), 1),
+        &source(&[]),
+        None,
+        &LiveState::default(),
+    );
+    assert_eq!(row(&none_yet, "opencode").found, None);
+    assert_eq!(row(&none_yet, "smart-coder").found, None);
 }

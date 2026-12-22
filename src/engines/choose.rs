@@ -91,6 +91,8 @@ pub fn program_of(engine: Engine) -> EngineId {
         Engine::Cursor => EngineId::Cursor,
         Engine::Pi => EngineId::Pi,
         Engine::Codex => EngineId::Codex,
+        Engine::OpenCode => EngineId::OpenCode,
+        Engine::SmartCoder => EngineId::SmartCoder,
     }
 }
 
@@ -101,6 +103,8 @@ pub fn start_engine(now: Option<EngineId>, chosen: Engine) -> Engine {
         Some(EngineId::Cursor) => Engine::Cursor,
         Some(EngineId::Pi) => Engine::Pi,
         Some(EngineId::Codex) => Engine::Codex,
+        Some(EngineId::OpenCode) => Engine::OpenCode,
+        Some(EngineId::SmartCoder) => Engine::SmartCoder,
         None => chosen,
     }
 }

@@ -8,7 +8,7 @@ use std::time::{Duration, Instant};
 use crate::engines::EngineId;
 
 /// Whether a session that started on `started_on` can't resume now (engines/03-choosing-the-engine.md section
-/// 3.3): pi and Codex never resume (engines.md sections 13 and 14), and a lane that now has an engine of its
+/// 3.3): pi, Codex, OpenCode and smart-coder never resume (engines.md sections 13 to 16), and a lane that now has an engine of its
 /// own, which differs, starts fresh on it. `takeover` is the engine that can take the work while `started_on`
 /// is at its usage limit ([`EngineLimits::takeover`], section 3.5): the session starts fresh on it. `None`
 /// resumes.
@@ -18,7 +18,7 @@ pub fn fresh_for_engine(
     takeover: Option<EngineId>,
 ) -> Option<FreshStart> {
     match (started_on, lane_engine, takeover) {
-        (EngineId::Pi | EngineId::Codex, ..) => Some(FreshStart::CantResume(started_on)),
+        (e, ..) if e.starts_fresh() => Some(FreshStart::CantResume(started_on)),
         (from, Some(to), _) if from != to => Some(FreshStart::LaneEngine { from, to }),
         (from, _, Some(to)) => Some(FreshStart::EngineLimited { from, to }),
         _ => None,

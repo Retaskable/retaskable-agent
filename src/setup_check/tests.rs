@@ -248,6 +248,8 @@ fn checks(claude: SetupCheck, claude_signed_in: SetupCheck, cursor: SetupCheck) 
         cursor,
         pi: None,
         codex: None,
+        opencode: None,
+        smart_coder: None,
         docker: None,
     }
 }
@@ -493,6 +495,87 @@ fn pi_and_codex_lines_follow_the_found_binaries() {
     assert!(setup_check_lines(&c).contains(&"✓ Codex: codex-cli 0.46.0".to_string()));
 }
 
+// opencode_check / smart_coder_check
+
+#[test]
+fn opencode_check_has_pis_three_states() {
+    assert_eq!(
+        opencode_check(None),
+        SetupCheck::fail("OpenCode isn't installed", fixes::OPENCODE)
+    );
+    assert_eq!(
+        opencode_check(Some(&out_err(1, "", "\nboom\nmore"))),
+        SetupCheck::fail("boom", fixes::OPENCODE)
+    );
+    assert_eq!(opencode_check(Some(&out(0, "1.19.0\n"))), SetupCheck::pass("1.19.0"));
+    assert_eq!(opencode_check(Some(&out(0, ""))), SetupCheck::pass("OpenCode"));
+}
+
+#[test]
+fn smart_coder_check_passes_on_help_as_smart_coder_and_fails_otherwise() {
+    // It has no --version: whatever `help` prints, an exit 0 passes under the engine's own name.
+    let help = out(0, "usage: smart-coder [command]\n  help    show this\n");
+    assert_eq!(smart_coder_check(Some(&help)), SetupCheck::pass("installed"));
+    assert_eq!(smart_coder_check(Some(&out(0, ""))), SetupCheck::pass("installed"));
+    assert_eq!(
+        smart_coder_check(Some(&out_err(2, "", "no model server\n"))),
+        SetupCheck::fail("no model server", fixes::SMART_CODER)
+    );
+    assert_eq!(
+        smart_coder_check(None),
+        SetupCheck::fail("smart-coder isn't installed", fixes::SMART_CODER)
+    );
+}
+
+#[test]
+fn opencode_and_smart_coder_lines_follow_the_found_binaries() {
+    let mut c = checks(
+        SetupCheck::pass("Claude Code 2.1.0"),
+        SetupCheck::pass("Claude Code is signed in"),
+        SetupCheck::fail("Cursor's agent isn't installed", fixes::CURSOR_MISSING),
+    );
+    let without = setup_check_lines(&c);
+    assert!(
+        !without
+            .iter()
+            .any(|l| l.contains("OpenCode") || l.contains("smart-coder"))
+    );
+    c.opencode = Some(opencode_check(Some(&out(0, "1.19.0\n"))));
+    c.smart_coder = Some(smart_coder_check(Some(&out(0, "usage\n"))));
+    let lines = setup_check_lines(&c);
+    assert_eq!(lines.len(), without.len() + 2);
+    assert!(lines.contains(&"✓ OpenCode: 1.19.0".to_string()));
+    assert!(lines.contains(&"✓ smart-coder: installed".to_string()));
+    c.smart_coder = Some(smart_coder_check(Some(&out_err(1, "", "no model server"))));
+    let report = setup_check_report(&c);
+    assert!(report.contains("  ✗ no model server: install smart-coder"), "{report}");
+    // Like pi and Codex, neither engine's line fails the whole check.
+    assert!(setup_checks_pass(&c));
+}
+
+/// A missing OpenCode or smart-coder is no check at all, so no line; one that's there is probed.
+#[cfg(unix)]
+#[tokio::test]
+async fn run_setup_checks_probes_opencode_and_smart_coder_only_when_found() {
+    use std::os::unix::fs::PermissionsExt;
+    let c = run_setup_checks(&Env::empty()).await;
+    assert_eq!((c.opencode, c.smart_coder), (None, None));
+
+    let dir = tempfile::tempdir().unwrap();
+    let stub = |name: &str, body: &str| {
+        let p = dir.path().join(name);
+        std::fs::write(&p, format!("#!/bin/sh\n{body}\n")).unwrap();
+        std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o755)).unwrap();
+        p.to_string_lossy().into_owned()
+    };
+    let opencode = stub("opencode", r#"[ "$1" = "--version" ] && echo 1.19.0"#);
+    let smart = stub("smart-coder", r#"[ "$1" = "help" ] && echo usage || exit 3"#);
+    let env = Env::from_pairs([("RETASKABLE_OPENCODE", opencode), ("RETASKABLE_SMART_CODER", smart)]);
+    let c = run_setup_checks(&env).await;
+    assert_eq!(c.opencode, Some(SetupCheck::pass("1.19.0")));
+    assert_eq!(c.smart_coder, Some(SetupCheck::pass("installed")));
+}
+
 // docker line (agent-ci.md section 3.6)
 
 #[test]
@@ -675,7 +758,7 @@ mod runner_tests {
             v["node"],
             json!({ "ok": true, "detail": "Not needed: this agent is a compiled program" })
         );
-        for k in ["pi", "codex", "docker"] {
+        for k in ["pi", "codex", "opencode", "smartCoder", "docker"] {
             assert!(v.get(k).is_none(), "{k}");
         }
         c.pi = Some(SetupCheck::pass("pi 1"));
@@ -683,5 +766,13 @@ mod runner_tests {
         let v = c.to_json();
         assert_eq!(v["pi"], json!({ "ok": true, "detail": "pi 1" }));
         assert!(v.get("docker").is_some() && v.get("codex").is_none());
+        c.opencode = Some(SetupCheck::pass("1.19.0"));
+        c.smart_coder = Some(SetupCheck::fail("smart-coder isn't installed", "Install it."));
+        let v = c.to_json();
+        assert_eq!(v["opencode"], json!({ "ok": true, "detail": "1.19.0" }));
+        assert_eq!(
+            v["smartCoder"],
+            json!({ "ok": false, "detail": "smart-coder isn't installed", "fix": "Install it." })
+        );
     }
 }
