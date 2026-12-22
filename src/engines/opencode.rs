@@ -10,7 +10,7 @@ use serde_json::Value;
 use super::engine::{
     Engine, EngineId, EngineReader, EventKind, SessionEvent, SessionResult, SessionSpec, exited_without_result,
 };
-use super::json_result::{fenced_json_instructions, final_text_result};
+use super::json_result::{event_type, fenced_json_instructions, final_text_result};
 use super::resolve::{home, resolve_opencode};
 use crate::text::{clip, collapse_and_clip, is_blank};
 
@@ -69,7 +69,7 @@ fn tool_text(event: &Value) -> String {
 
 fn opencode_summarize(event: &Value, at: i64) -> Vec<SessionEvent> {
     let one = |kind, text: String| vec![SessionEvent { at, kind, text }];
-    match event.get("type").and_then(Value::as_str).unwrap_or("") {
+    match event_type(event) {
         "text" => match part(event).get("text").and_then(Value::as_str) {
             Some(text) if !is_blank(text) => one(EventKind::Text, clip(text.trim(), 800)),
             _ => Vec::new(),
@@ -108,7 +108,7 @@ impl OpenCodeReader {
 impl EngineReader for OpenCodeReader {
     fn line(&mut self, line: &str, known_session_id: &str) -> Option<SessionResult> {
         let event: Value = serde_json::from_str(line).ok()?;
-        match event.get("type").and_then(Value::as_str).unwrap_or("") {
+        match event_type(&event) {
             "text" => {
                 if let Some(text) = part(&event)
                     .get("text")

@@ -7,6 +7,11 @@ use std::sync::LazyLock;
 use regex::Regex;
 use serde_json::{Value, json};
 
+/// An event's `type`, or "" when it has none: every engine's stream tags its lines this way.
+pub(super) fn event_type(event: &Value) -> &str {
+    event.get("type").and_then(Value::as_str).unwrap_or("")
+}
+
 static FENCE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?is)```json\s*(.*?)```").unwrap());
 
 /// The last ` ```json ` block, or the last top-level `{…}` that parses. `None` when there's

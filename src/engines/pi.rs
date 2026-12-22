@@ -15,7 +15,7 @@ use serde_json::{Value, json};
 use super::engine::{
     Engine, EngineId, EngineReader, EventKind, SessionEvent, SessionResult, SessionSpec, exited_without_result,
 };
-use super::json_result::{check_schema, extract_json, fenced_json_instructions};
+use super::json_result::{check_schema, event_type, extract_json, fenced_json_instructions};
 use super::resolve::resolve_pi;
 use crate::text::{clip, collapse_and_clip, is_blank};
 
@@ -84,8 +84,8 @@ fn pi_tool_text(ev: &Value) -> String {
 /// `piSummarize(ev, at)`: an assistant `message_end`'s text, a tool call's start/end, a retry, and
 /// the run's own end, for reading a stored transcript back.
 fn pi_summarize(event: &Value, at: i64) -> Vec<SessionEvent> {
-    let event_type = event.get("type").and_then(Value::as_str).unwrap_or("");
-    if event_type == "message_end"
+    let kind = event_type(event);
+    if kind == "message_end"
         && event.get("message").and_then(|m| m.get("role")).and_then(Value::as_str) == Some("assistant")
     {
         let text = event
@@ -103,21 +103,21 @@ fn pi_summarize(event: &Value, at: i64) -> Vec<SessionEvent> {
             }]
         };
     }
-    if event_type == "tool_execution_start" || event_type == "tool_execution_end" {
+    if kind == "tool_execution_start" || kind == "tool_execution_end" {
         return vec![SessionEvent {
             at,
             kind: EventKind::Tool,
             text: pi_tool_text(event),
         }];
     }
-    if event_type == "auto_retry_start" {
+    if kind == "auto_retry_start" {
         return vec![SessionEvent {
             at,
             kind: EventKind::Result,
             text: "Retrying".to_string(),
         }];
     }
-    if event_type == "agent_end" {
+    if kind == "agent_end" {
         let text = if event.get("willRetry").and_then(Value::as_bool) == Some(true) {
             "Retrying"
         } else {
@@ -154,8 +154,8 @@ impl PiReader {
 impl EngineReader for PiReader {
     fn line(&mut self, line: &str, known_session_id: &str) -> Option<SessionResult> {
         let event: Value = serde_json::from_str(line).ok()?;
-        let event_type = event.get("type").and_then(Value::as_str).unwrap_or("");
-        if event_type == "message_end"
+        let kind = event_type(&event);
+        if kind == "message_end"
             && event.get("message").and_then(|m| m.get("role")).and_then(Value::as_str) == Some("assistant")
         {
             let message = event.get("message");
@@ -176,7 +176,7 @@ impl EngineReader for PiReader {
         }
         // `agent_settled` is pi's own end-of-run marker (it has no `result` event). The last
         // assistant message carries the final text; use it even if it was an error response.
-        if event_type != "agent_settled" {
+        if kind != "agent_settled" {
             return None;
         }
 
