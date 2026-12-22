@@ -33,8 +33,9 @@ pub fn session_spec(s: &Session<'_>) -> Result<SessionSpec> {
     let (engine, model) = match s.engine {
         Engine::Claude => (Some(EngineId::Claude), claude_model(s.tier)),
         Engine::Cursor => (Some(EngineId::Cursor), s.tier),
-        Engine::Pi => (Some(EngineId::Pi), s.tier),
-        Engine::Codex => (Some(EngineId::Codex), s.tier),
+        Engine::Pi | Engine::Codex | Engine::OpenCode | Engine::SmartCoder => {
+            (Some(crate::engines::program_of(s.engine)), s.tier)
+        }
         Engine::Local => (None, "local"),
     };
     Ok(ephemeral_readonly_spec(

@@ -1,4 +1,4 @@
-//! Finding the binary for each engine: `claude`, `cursor-agent`, `pi` and `codex`. One leaf module
+//! Finding the binary for each engine: `claude`, `cursor-agent`, `pi`, `codex`, `opencode` and `smart-coder`. One leaf module
 //! (it reads only [`crate::env_path`]), so `setup_check` and the engines both depend on it and it
 //! depends on neither. Each `resolve_*` takes the environment, the platform and the `PATH`
 //! directories as arguments so it can be tested; each `resolve_*_on_path` reads them itself.
@@ -142,13 +142,150 @@ pub fn resolve_cursor(env: &Env, windows: bool, path_dirs: &[PathBuf], home: Opt
 /// `resolve_cursor`, reading PATH and the home directory itself the way the real agent does.
 pub fn resolve_cursor_on_path(env: &Env) -> PathBuf {
     let dirs = crate::env_path::path_dirs(env);
-    let home = env.get("HOME").or_else(|| env.get("USERPROFILE")).map(PathBuf::from);
-    resolve_cursor(env, cfg!(windows), &dirs, home)
+    resolve_cursor(env, cfg!(windows), &dirs, home(env))
+}
+
+/// `RETASKABLE_OPENCODE` always wins; otherwise `opencode[.exe]` (on Windows also npm's `opencode.cmd` shim) on
+/// `PATH`, then OpenCode's own install folder `~/.opencode/bin` (engines/15-the-opencode-engine.md). Never errors:
+/// a missing OpenCode falls back to the bare name.
+pub fn resolve_opencode(env: &Env, windows: bool, path_dirs: &[PathBuf], home: Option<PathBuf>) -> PathBuf {
+    if let Some(over) = env.get("RETASKABLE_OPENCODE") {
+        return PathBuf::from(over);
+    }
+    let names: &[&str] = if windows {
+        &["opencode.exe", "opencode.cmd"]
+    } else {
+        &["opencode"]
+    };
+    let own = home.map(|h| h.join(".opencode").join("bin"));
+    path_dirs
+        .iter()
+        .chain(own.as_ref())
+        .flat_map(|dir| names.iter().map(move |n| dir.join(n)))
+        .find(|exe| exe.is_file())
+        .unwrap_or_else(|| PathBuf::from(names[0]))
+}
+
+/// `resolve_opencode`, reading `PATH` and the home directory itself.
+pub fn resolve_opencode_on_path(env: &Env) -> PathBuf {
+    let dirs = crate::env_path::path_dirs(env);
+    resolve_opencode(env, cfg!(windows), &dirs, home(env))
+}
+
+/// Whether OpenCode is there to probe: `RETASKABLE_OPENCODE` names it, or [`resolve_opencode`] found a file.
+pub fn opencode_found(env: &Env, windows: bool, path_dirs: &[PathBuf], home: Option<PathBuf>) -> bool {
+    env.get("RETASKABLE_OPENCODE").is_some() || resolve_opencode(env, windows, path_dirs, home).is_file()
+}
+
+/// `RETASKABLE_SMART_CODER` always wins (the person's own wrapper that names the model server,
+/// engines/16-the-smart-coder-engine.md); otherwise the first `smart-coder[.exe]` on `PATH`. Never errors.
+pub fn resolve_smart_coder(env: &Env, windows: bool, path_dirs: &[PathBuf]) -> PathBuf {
+    if let Some(over) = env.get("RETASKABLE_SMART_CODER") {
+        return PathBuf::from(over);
+    }
+    let name = if windows { "smart-coder.exe" } else { "smart-coder" };
+    path_dirs
+        .iter()
+        .map(|dir| dir.join(name))
+        .find(|exe| exe.is_file())
+        .unwrap_or_else(|| PathBuf::from(name))
+}
+
+/// `resolve_smart_coder`, reading `PATH` itself.
+pub fn resolve_smart_coder_on_path(env: &Env) -> PathBuf {
+    let dirs = crate::env_path::path_dirs(env);
+    resolve_smart_coder(env, cfg!(windows), &dirs)
+}
+
+/// Whether smart-coder is there to probe: `RETASKABLE_SMART_CODER` names it, or `smart-coder[.exe]` is on `PATH`.
+pub fn smart_coder_found(env: &Env, windows: bool, path_dirs: &[PathBuf]) -> bool {
+    found(
+        env,
+        "RETASKABLE_SMART_CODER",
+        if windows { "smart-coder.exe" } else { "smart-coder" },
+        path_dirs,
+    )
+}
+
+/// The home directory, from `HOME` or, on Windows, `USERPROFILE`.
+pub fn home(env: &Env) -> Option<PathBuf> {
+    env.get("HOME").or_else(|| env.get("USERPROFILE")).map(PathBuf::from)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn opencode_is_the_env_override_then_the_path_then_its_own_install_folder() {
+        let named = Env::from_pairs([("RETASKABLE_OPENCODE", "C:/oc/opencode.exe")]);
+        assert_eq!(
+            resolve_opencode(&named, true, &[], None),
+            PathBuf::from("C:/oc/opencode.exe")
+        );
+        assert!(opencode_found(&named, true, &[], None));
+
+        let none = Env::empty();
+        let (path, home) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        assert_eq!(resolve_opencode(&none, false, &[], None), PathBuf::from("opencode"));
+        assert_eq!(resolve_opencode(&none, true, &[], None), PathBuf::from("opencode.exe"));
+        assert!(!opencode_found(
+            &none,
+            false,
+            &[path.path().to_path_buf()],
+            Some(home.path().to_path_buf())
+        ));
+
+        let own = home.path().join(".opencode").join("bin");
+        std::fs::create_dir_all(&own).unwrap();
+        std::fs::write(own.join("opencode"), "").unwrap();
+        let dirs = [path.path().to_path_buf()];
+        let at_home = Some(home.path().to_path_buf());
+        assert_eq!(
+            resolve_opencode(&none, false, &dirs, at_home.clone()),
+            own.join("opencode")
+        );
+        assert!(opencode_found(&none, false, &dirs, at_home.clone()));
+
+        std::fs::write(path.path().join("opencode"), "").unwrap();
+        assert_eq!(
+            resolve_opencode(&none, false, &dirs, at_home),
+            path.path().join("opencode")
+        );
+    }
+
+    #[test]
+    fn opencode_on_windows_takes_the_npm_shim() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("opencode.cmd"), "").unwrap();
+        let dirs = [dir.path().to_path_buf()];
+        assert_eq!(
+            resolve_opencode(&Env::empty(), true, &dirs, None),
+            dir.path().join("opencode.cmd")
+        );
+    }
+
+    #[test]
+    fn smart_coder_is_the_env_override_else_the_path() {
+        let named = Env::from_pairs([("RETASKABLE_SMART_CODER", "/home/me/bin/sc")]);
+        assert_eq!(
+            resolve_smart_coder(&named, false, &[]),
+            PathBuf::from("/home/me/bin/sc")
+        );
+        assert!(smart_coder_found(&named, false, &[]));
+
+        let dir = tempfile::tempdir().unwrap();
+        let dirs = [dir.path().to_path_buf()];
+        let none = Env::empty();
+        assert!(!smart_coder_found(&none, false, &dirs));
+        assert_eq!(
+            resolve_smart_coder(&none, true, &dirs),
+            PathBuf::from("smart-coder.exe")
+        );
+        std::fs::write(dir.path().join("smart-coder"), "").unwrap();
+        assert!(smart_coder_found(&none, false, &dirs));
+        assert_eq!(resolve_smart_coder(&none, false, &dirs), dir.path().join("smart-coder"));
+    }
 
     #[test]
     fn resolve_claude_prefers_the_env_override_on_any_platform() {

@@ -889,7 +889,7 @@ fn role_of(kind: RunKind) -> Option<Role> {
 }
 
 /// The engines this computer tells the store it has: the latest setup checks' (Claude when installed and signed
-/// in, Cursor, Pi and Codex when present and passing). Empty until the checks have run.
+/// in, Cursor, pi, Codex, OpenCode and smart-coder when present and passing). Empty until the checks have run.
 fn engines_here(links: &Links, start: &StartRules) -> Vec<String> {
     let guard = links.checks.lock().unwrap();
     let Some(c) = guard.as_ref() else { return Vec::new() };
@@ -902,6 +902,8 @@ fn engines_here(links: &Links, start: &StartRules) -> Vec<String> {
         ("cursor", c.cursor.ok == Some(true)),
         ("pi", pass(&c.pi)),
         ("codex", pass(&c.codex)),
+        ("opencode", pass(&c.opencode)),
+        ("smart-coder", pass(&c.smart_coder)),
     ];
     all.into_iter()
         .filter(|(id, ok)| *ok && !start.out.iter().any(|e| e.to_string() == *id))

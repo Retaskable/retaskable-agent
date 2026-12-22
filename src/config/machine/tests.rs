@@ -570,13 +570,28 @@ fn engine_names_parse_trimmed_and_in_any_case_and_an_unknown_one_is_none() {
     assert_eq!(parse_engine("  Cursor\n"), Some(Engine::Cursor));
     assert_eq!(parse_engine("PI"), Some(Engine::Pi));
     assert_eq!(parse_engine("Codex"), Some(Engine::Codex));
+    assert_eq!(parse_engine("OpenCode"), Some(Engine::OpenCode));
+    assert_eq!(parse_engine(" smart-coder "), Some(Engine::SmartCoder));
+    assert_eq!(parse_engine("SmartCoder"), Some(Engine::SmartCoder));
     assert_eq!(parse_engine("local"), Some(Engine::Local));
+    assert_eq!(parse_engine("smart coder"), None);
     assert_eq!(parse_engine(""), None);
     assert_eq!(parse_engine("default"), None);
     assert_eq!(parse_engine("claude code"), None);
     // A name that is shown can be typed back.
-    for e in [Engine::Claude, Engine::Cursor, Engine::Pi, Engine::Codex, Engine::Local] {
+    for e in [
+        Engine::Claude,
+        Engine::Cursor,
+        Engine::Pi,
+        Engine::Codex,
+        Engine::OpenCode,
+        Engine::SmartCoder,
+        Engine::Local,
+    ] {
         assert_eq!(parse_engine(&e.to_string()), Some(e));
+        // And the config file's own spelling is the shown name.
+        let read: Engine = serde_json::from_value(serde_json::json!(e.to_string())).unwrap();
+        assert_eq!(read, e);
     }
 }
 
@@ -588,6 +603,8 @@ fn lane_engine_names_parse_trimmed_and_in_any_case_and_pi_or_local_are_not_lane_
     assert_eq!(parse_lane_engine("codex"), Some(LaneEngine::Codex));
     assert_eq!(parse_lane_engine("pi"), None);
     assert_eq!(parse_lane_engine("local"), None);
+    assert_eq!(parse_lane_engine("opencode"), None);
+    assert_eq!(parse_lane_engine("smart-coder"), None);
     assert_eq!(parse_lane_engine(""), None);
     for l in [
         LaneEngine::Claude,

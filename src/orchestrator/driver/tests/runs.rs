@@ -780,6 +780,8 @@ fn checks_with(claude_signed_in: Option<bool>, cursor: bool) -> crate::setup_che
         cursor: check(Some(cursor)),
         pi: Some(check(Some(true))),
         codex: Some(check(Some(true))),
+        opencode: None,
+        smart_coder: None,
         docker: None,
     }
 }
@@ -806,6 +808,19 @@ async fn run_take_sends_every_passing_engine_with_placement_on() {
     assert_eq!(some["engines"], json!(["claude", "cursor"]));
     let signed_out = placed_agent_with(Some(checks_with(Some(false), true))).await;
     assert_eq!(signed_out["engines"], json!(["cursor", "pi", "codex"]));
+    let mut more = checks_with(Some(true), true);
+    more.opencode = Some(check(Some(true)));
+    more.smart_coder = Some(check(Some(true)));
+    let more = placed_agent_with(Some(more)).await;
+    assert_eq!(
+        more["engines"],
+        json!(["claude", "cursor", "pi", "codex", "opencode", "smart-coder"])
+    );
+    let mut failing_new = checks_with(Some(true), true);
+    failing_new.opencode = Some(check(Some(false)));
+    failing_new.smart_coder = Some(check(None));
+    let failing_new = placed_agent_with(Some(failing_new)).await;
+    assert_eq!(failing_new["engines"], json!(["claude", "cursor", "pi", "codex"]));
     let none_yet = placed_agent_with(None).await;
     assert_eq!(none_yet["engines"], json!([]));
 }

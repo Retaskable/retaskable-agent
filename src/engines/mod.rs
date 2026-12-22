@@ -2,7 +2,7 @@
 //! following docs/specs/engines/02-the-engine-layer.md and `agent/src/engines/` in Retaskable.com
 //! (the ground truth this is porting). The runner stays one engine-neutral piece (`runner.rs`);
 //! what differs per tool sits behind the `Engine` interface (`engine.rs`), with Claude Code
-//! (`claude.rs`), Cursor (`cursor.rs`), pi (`pi.rs`) and Codex (`codex.rs`) all built, and which one a session uses
+//! (`claude.rs`), Cursor (`cursor.rs`), pi (`pi.rs`), Codex (`codex.rs`), OpenCode (`opencode.rs`) and smart-coder (`smart_coder.rs`) all built, and which one a session uses
 //! looked up by `choose::engine_for` (docs/specs/engines/03-choosing-the-engine.md) — the
 //! orchestrator/pool that actually spawns sessions through this is still a later item.
 pub mod all_local;
@@ -13,10 +13,12 @@ pub mod cursor;
 pub mod engine;
 mod json_result;
 pub mod model_slots;
+pub mod opencode;
 pub mod pi;
 pub mod place;
 pub mod resolve;
 pub mod runner;
+pub mod smart_coder;
 pub mod start_rules;
 pub mod steer;
 pub mod summarize;

@@ -643,7 +643,7 @@ async fn the_status_route_answers_the_now_tab_once_the_agent_gave_it_a_source() 
         2,
         "the config's lane count, re-read now"
     );
-    assert_eq!(body["engines"].as_array().unwrap().len(), 5);
+    assert_eq!(body["engines"].as_array().unwrap().len(), 7);
 }
 
 #[tokio::test]

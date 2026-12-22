@@ -40,13 +40,13 @@ impl Tier {
 }
 
 /// A company's model for each tier when none is set. Claude Code: opus, sonnet, haiku. Cursor: `auto`, its own pick.
-/// Codex and pi (and the local model, which has the one model named under Local model): empty, which means the program's own
+/// Codex, pi, OpenCode and smart-coder (and the local model, which has the one model named under Local model): empty, which means the program's own
 /// default, so no model flag is sent.
 pub fn defaults(engine: Engine) -> [&'static str; 3] {
     match engine {
         Engine::Claude => ["opus", "sonnet", "haiku"],
         Engine::Cursor => ["auto", "auto", "auto"],
-        Engine::Pi | Engine::Codex | Engine::Local => ["", "", ""],
+        Engine::Pi | Engine::Codex | Engine::OpenCode | Engine::SmartCoder | Engine::Local => ["", "", ""],
     }
 }
 

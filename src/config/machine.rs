@@ -236,6 +236,10 @@ pub enum Engine {
     Cursor,
     Pi,
     Codex,
+    #[serde(rename = "opencode")]
+    OpenCode,
+    #[serde(rename = "smart-coder")]
+    SmartCoder,
     Local,
 }
 
@@ -246,6 +250,8 @@ impl fmt::Display for Engine {
             Engine::Cursor => "cursor",
             Engine::Pi => "pi",
             Engine::Codex => "codex",
+            Engine::OpenCode => "opencode",
+            Engine::SmartCoder => "smart-coder",
             Engine::Local => "local",
         })
     }
@@ -257,6 +263,8 @@ pub(crate) fn parse_engine(s: &str) -> Option<Engine> {
         "cursor" => Some(Engine::Cursor),
         "pi" => Some(Engine::Pi),
         "codex" => Some(Engine::Codex),
+        "opencode" => Some(Engine::OpenCode),
+        "smart-coder" | "smartcoder" => Some(Engine::SmartCoder),
         "local" => Some(Engine::Local),
         _ => None,
     }

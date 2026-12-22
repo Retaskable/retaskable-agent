@@ -13,7 +13,8 @@ use serde_json::Value;
 use tokio::time::timeout;
 
 use crate::engines::resolve::{
-    codex_found, pi_found, resolve_claude_on_path, resolve_codex_on_path, resolve_cursor_on_path, resolve_pi_on_path,
+    codex_found, home, opencode_found, pi_found, resolve_claude_on_path, resolve_codex_on_path, resolve_cursor_on_path,
+    resolve_opencode_on_path, resolve_pi_on_path, resolve_smart_coder_on_path, smart_coder_found,
 };
 
 pub mod runner;
@@ -34,6 +35,9 @@ mod fixes {
     pub const PI: &str = "Install pi from pi.dev.";
     pub const CODEX: &str = "Install Codex: `npm install -g @openai/codex`, then run `codex login`.";
     pub const CODEX_SIGNED_IN: &str = "Run `codex login`.";
+    pub const OPENCODE: &str = "Install OpenCode from opencode.ai.";
+    pub const SMART_CODER: &str =
+        "Install smart-coder, and set RETASKABLE_SMART_CODER to a wrapper that names its model server.";
 }
 
 /// One check: `ok: None` means "couldn't tell", matching `SetupCheck` in `shared/types.ts`.
@@ -88,6 +92,10 @@ pub struct SetupChecks {
     pub pi: Option<SetupCheck>,
     /// `codex --version`, same rules as `pi`.
     pub codex: Option<SetupCheck>,
+    /// `opencode --version`, same rules as `pi`.
+    pub opencode: Option<SetupCheck>,
+    /// `smart-coder help` (it has no `--version`), same rules as `pi`.
+    pub smart_coder: Option<SetupCheck>,
     /// Docker for agent CI (agent-ci.md section 3.6); `None` unless the `agent-ci` flag is On.
     pub docker: Option<SetupCheck>,
 }
@@ -115,6 +123,8 @@ impl SetupChecks {
             cursor: unknown(),
             pi: None,
             codex: None,
+            opencode: None,
+            smart_coder: None,
             docker: None,
         }
     }
@@ -130,7 +140,13 @@ impl SetupChecks {
             "claudeSignedIn": self.claude_signed_in.to_json(),
             "cursor": self.cursor.to_json(),
         });
-        for (key, check) in [("pi", &self.pi), ("codex", &self.codex), ("docker", &self.docker)] {
+        for (key, check) in [
+            ("pi", &self.pi),
+            ("codex", &self.codex),
+            ("opencode", &self.opencode),
+            ("smartCoder", &self.smart_coder),
+            ("docker", &self.docker),
+        ] {
             if let Some(c) = check {
                 v[key] = c.to_json();
             }
@@ -302,6 +318,22 @@ fn codex_check(version: Option<&RunOutput>, login: Option<&RunOutput>) -> SetupC
     check
 }
 
+/// OpenCode's probe: pi's three states. Its providers are its own, so there is no sign-in check
+/// (engines/15-the-opencode-engine.md).
+fn opencode_check(version: Option<&RunOutput>) -> SetupCheck {
+    version_check("OpenCode", version, fixes::OPENCODE)
+}
+
+/// smart-coder's probe: it has no `--version`, so `help` answering passes, as "installed"
+/// (engines/16-the-smart-coder-engine.md).
+fn smart_coder_check(help: Option<&RunOutput>) -> SetupCheck {
+    let check = version_check("smart-coder", help, fixes::SMART_CODER);
+    if check.ok == Some(true) {
+        return SetupCheck::pass("installed");
+    }
+    check
+}
+
 fn version_check(name: &str, r: Option<&RunOutput>, fix: &str) -> SetupCheck {
     let Some(r) = r else {
         return SetupCheck::fail(format!("{name} isn't installed"), fix);
@@ -323,6 +355,8 @@ pub async fn run_setup_checks(env: &Env) -> SetupChecks {
 
     let pi_bin = resolve_pi_on_path(env);
     let codex_bin = resolve_codex_on_path(env);
+    let opencode_bin = resolve_opencode_on_path(env);
+    let smart_coder_bin = resolve_smart_coder_on_path(env);
 
     let (git, gh_version, gh_auth, claude_version, cursor_version, pi_version, codex_version) = tokio::join!(
         run("git", &["--version"]),
@@ -332,6 +366,23 @@ pub async fn run_setup_checks(env: &Env) -> SetupChecks {
         run(&cursor_bin, &["--version"]),
         run(&pi_bin, &["--version"]),
         run(&codex_bin, &["--version"]),
+    );
+    let dirs = crate::env_path::path_dirs(env);
+    let (opencode_version, smart_coder_help) = tokio::join!(
+        async {
+            if opencode_found(env, cfg!(windows), &dirs, home(env)) {
+                Some(run(&opencode_bin, &["--version"]).await)
+            } else {
+                None
+            }
+        },
+        async {
+            if smart_coder_found(env, cfg!(windows), &dirs) {
+                Some(run(&smart_coder_bin, &["help"]).await)
+            } else {
+                None
+            }
+        },
     );
     let gh_reset = match &gh_auth {
         Some(r) if r.code != Some(0) && crate::gh_limit::is_limited(&said(r)) => {
@@ -368,7 +419,6 @@ pub async fn run_setup_checks(env: &Env) -> SetupChecks {
             }
         },
     );
-    let dirs = crate::env_path::path_dirs(env);
     let (pi, codex) = (
         pi_found(env, cfg!(windows), &dirs).then(|| pi_check(pi_version.as_ref())),
         codex_found(env, cfg!(windows), &dirs).then(|| codex_check(codex_version.as_ref(), codex_login.as_ref())),
@@ -383,6 +433,8 @@ pub async fn run_setup_checks(env: &Env) -> SetupChecks {
         cursor: cursor_check(cursor_installed, cursor_status.as_ref()),
         pi,
         codex,
+        opencode: opencode_version.map(|r| opencode_check(r.as_ref())),
+        smart_coder: smart_coder_help.map(|r| smart_coder_check(r.as_ref())),
         docker: None,
     }
 }
@@ -468,8 +520,8 @@ pub fn setup_check_line(check: &SetupCheck) -> String {
     }
 }
 
-/// `setupCheckLines`: git, gh, Claude Code, Claude Code's sign-in, Cursor only when shown, pi and Codex only when
-/// found, and Docker only with the `agent-ci` flag On.
+/// `setupCheckLines`: git, gh, Claude Code, Claude Code's sign-in, Cursor only when shown, pi, Codex, OpenCode and
+/// smart-coder only when found, and Docker only with the `agent-ci` flag On.
 /// `ghInstalled` is a separate check, not one of these lines.
 pub fn setup_check_lines(c: &SetupChecks) -> Vec<String> {
     let mut shown = vec![&c.git, &c.gh, &c.claude, &c.claude_signed_in];
@@ -477,7 +529,12 @@ pub fn setup_check_lines(c: &SetupChecks) -> Vec<String> {
         shown.push(&c.cursor);
     }
     let mut lines: Vec<String> = shown.into_iter().map(setup_check_line).collect();
-    for (name, check) in [("pi", &c.pi), ("Codex", &c.codex)] {
+    for (name, check) in [
+        ("pi", &c.pi),
+        ("Codex", &c.codex),
+        ("OpenCode", &c.opencode),
+        ("smart-coder", &c.smart_coder),
+    ] {
         let Some(check) = check else { continue };
         lines.push(match check.ok {
             // A pass names the engine before its version, as Cursor's does; the check keeps the raw version.
