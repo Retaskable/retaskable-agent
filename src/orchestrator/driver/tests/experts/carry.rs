@@ -25,6 +25,8 @@ fn start_from(x: &Ex, id: &str, request: &str, session: &str) {
         ExpertAction::Start {
             request: request.into(),
             continue_from: Some(session.into()),
+            engine: crate::engines::EngineId::Claude,
+            model: None,
         },
     );
 }

@@ -1,5 +1,5 @@
 //! A session's helpers (docs/specs/expert-chat.md "Helpers"; `agent/src/expert/helpers.ts`): separate scout runs on the
-//! lighter tier, asked for by the person (`expert_helper`) or by a turn's `helpers`. A `read` helper runs read-only in
+//! session's engine and its lighter tier, asked for by the person (`expert_helper`) or by a turn's `helpers`. A `read` helper runs read-only in
 //! the session's own lane beside its turn; a `lane` helper waits for a free lane (never taking one over or adding one)
 //! and works there on `<the session's branch>-h<n>`, from the session's last commit. Its result is noted in the
 //! history and goes to the session as a message: at once when the session is idle in its lane, else with the person's
@@ -41,6 +41,8 @@ pub struct HelperJob {
     /// Fired to stop it; the host cuts its processes and answers [`Ended::Stopped`].
     pub stop: Arc<Notify>,
     pub sessions: Sessions,
+    /// The session's engine, which the helper runs on too, on that engine's default model (Claude's: Haiku).
+    pub engine: crate::engines::EngineId,
 }
 
 fn holder_item(item: &str, n: u32) -> String {
@@ -105,6 +107,7 @@ fn job(
         own,
         stop: stop.clone(),
         sessions: cx.sessions.clone(),
+        engine: s.engine,
     }
 }
 

@@ -301,6 +301,17 @@ mod tests {
     }
 
     #[test]
+    fn a_model_that_is_no_tiers_goes_to_model_as_is() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut spec = super::super::engine::test_spec(dir.path(), "look");
+        spec.model = "v100/qwen4".to_string();
+        assert_eq!(
+            smart_coder_args(&spec),
+            ["agent", "--json", "--log", null_device(), "--model", "v100/qwen4"]
+        );
+    }
+
+    #[test]
     fn args_send_the_log_nowhere_and_dry_run_only_a_reader_and_never_yolo() {
         let dir = tempfile::tempdir().unwrap();
         let mut spec = super::super::engine::test_spec(dir.path(), "look");

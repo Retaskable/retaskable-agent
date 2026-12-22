@@ -7,6 +7,8 @@ use serde_json::{Value, json};
 
 use super::{Command, PENDING, acts_check, nack};
 use crate::backlog::expert::ExpertFrom;
+use crate::engines::EngineId;
+use crate::expert::engines::{self, ExpertEngine};
 use crate::expert::{history, is_session_id};
 use crate::view::{AgentView, ExpertAction, ExpertCommand};
 
@@ -47,7 +49,36 @@ pub(super) fn picture_ids(cmd: &Command) -> Result<Vec<String>, String> {
         .collect()
 }
 
-fn action(cmd: &Command) -> Result<ExpertAction, String> {
+/// An optional name (`engine`, `model`): left out or null is none; anything but a string is refused.
+fn name_of<'a>(cmd: &'a Command, key: &str) -> Result<Option<&'a str>, String> {
+    match cmd.args.get(key) {
+        None | Some(Value::Null) => Ok(None),
+        Some(Value::String(v)) => Ok(Some(v.trim()).filter(|v| !v.is_empty())),
+        Some(_) => Err(format!("expert_start's {key} must be a name.")),
+    }
+}
+
+/// The engine and model an `expert_start` runs on (expert-chat.md, "Choosing the engine and model"): checked against
+/// what this computer lists (`listed`, `None` until its setup checks have run) by [`engines::pick`]. Carrying on a
+/// Claude Code session (`continuing`) runs on Claude Code only. Before the checks have run, a start that names
+/// nothing but Claude Code keeps Claude Code on its default model rather than being refused.
+pub(super) fn engine_pick(
+    listed: Option<&[ExpertEngine]>,
+    engine: Option<&str>,
+    model: Option<&str>,
+    continuing: bool,
+) -> Result<(EngineId, Option<String>), String> {
+    if continuing && engine.is_some_and(|e| e != "claude") {
+        return Err("A Claude Code session is carried on on Claude Code only.".into());
+    }
+    let engine = engine.or(continuing.then_some("claude"));
+    match listed {
+        None if model.is_none() && engine.is_none_or(|e| e == "claude") => Ok((EngineId::Claude, None)),
+        listed => engines::pick(listed.unwrap_or_default(), engine, model),
+    }
+}
+
+fn action(cmd: &Command, listed: &dyn Fn() -> Option<Vec<ExpertEngine>>) -> Result<ExpertAction, String> {
     match cmd.name.as_str() {
         "expert_start" => {
             let continue_from = match cmd.args.get("continue") {
@@ -56,9 +87,14 @@ fn action(cmd: &Command) -> Result<ExpertAction, String> {
                 Some(_) => return Err("expert_start's continue must be a Claude Code session id.".into()),
             };
             let request = text_of(cmd, "request").ok_or("expert_start needs a request of 1 to 4000 characters.")?;
+            let (engine, model) = (name_of(cmd, "engine")?, name_of(cmd, "model")?);
+            let listed = listed();
+            let (engine, model) = engine_pick(listed.as_deref(), engine, model, continue_from.is_some())?;
             Ok(ExpertAction::Start {
                 request: request.to_string(),
                 continue_from,
+                engine,
+                model,
             })
         }
         "expert_say" => {
@@ -100,7 +136,7 @@ fn action(cmd: &Command) -> Result<ExpertAction, String> {
 
 /// Queues the command for the loop, which answers it once it has been carried out.
 pub(super) fn expert(cmd: &Command, project: &str, view: &AgentView) -> Value {
-    let action = match action(cmd) {
+    let action = match action(cmd, &|| view.expert_engines()) {
         Ok(a) => a,
         Err(reason) => return nack(&cmd.id, reason),
     };

@@ -27,6 +27,7 @@ fn checks(claude_signed_in: Option<bool>) -> SetupChecks {
         opencode: None,
         smart_coder: None,
         docker: None,
+        models: Default::default(),
     }
 }
 

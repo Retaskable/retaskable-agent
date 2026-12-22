@@ -1,6 +1,7 @@
 //! A session this agent forgot (docs/specs/expert-chat.md, "Picked up again"): sessions are held in memory, so a restart
 //! drops them and their lease lapses, but the store keeps the item with who started it, and the branch is kept. The
-//! person's next message (or their ending it) takes the item again, as a parked session on its branch.
+//! person's next message (or their ending it) takes the item again, as a parked session on its branch, on the engine
+//! and model its transcripts say it started on.
 use super::*;
 use crate::backlog::ItemStatus;
 use crate::backlog::expert::SavedExpert;
@@ -43,6 +44,11 @@ pub(super) async fn pick_up(
     tracing::info!("{}: expert {item}: picked up again", cx.id);
     let request = found.remaining.unwrap_or_else(|| found.title.clone());
     let mut s = Session::new(started_by, item, &found.title, claim.token, claim.item, request);
+    // It goes on on the engine and model it started on.
+    if let Some((engine, model)) = cx.host.started_on(cx.project, item) {
+        s.engine = engine;
+        s.model = model;
+    }
     s.from_branch = true;
     s.picked_up = true;
     ex.sessions.insert(item.to_string(), s);

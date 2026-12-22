@@ -55,6 +55,39 @@ pub fn started_on(data_dir: &Path, project: &str, item_id: &str, session_id: &st
     Some(StartedOn { engine, model, lane })
 }
 
+/// What the oldest transcript of an item's run folder started on (by its meta line's `at`): the engine and model a
+/// session that runs on one engine for its life (an expert session) began with. `None` when the folder holds no
+/// transcript with a meta line.
+pub fn first_started_on(data_dir: &Path, project: &str, item_id: &str) -> Option<StartedOn> {
+    let entries = std::fs::read_dir(run_dir(data_dir, project, item_id)).ok()?;
+    let mut oldest: Option<(i64, StartedOn)> = None;
+    for path in entries.flatten().map(|e| e.path()) {
+        if path.extension().and_then(|e| e.to_str()) != Some("jsonl") {
+            continue;
+        }
+        let Some(id) = path.file_stem().map(|s| s.to_string_lossy().into_owned()) else {
+            continue;
+        };
+        let Some(on) = started_on(data_dir, project, item_id, &id) else {
+            continue;
+        };
+        let at = first_line_at(&path).unwrap_or_else(|| file_modified_ms(&path));
+        if oldest.as_ref().is_none_or(|(t, _)| at < *t) {
+            oldest = Some((at, on));
+        }
+    }
+    oldest.map(|(_, on)| on)
+}
+
+/// The `at` of a transcript's meta line.
+fn first_line_at(path: &Path) -> Option<i64> {
+    let mut buf = [0u8; 1024];
+    let n = std::fs::File::open(path).ok()?.read(&mut buf).ok()?;
+    let text = String::from_utf8_lossy(&buf[..n]);
+    let meta: Value = serde_json::from_str(text.split('\n').next()?).ok()?;
+    meta.get("at").and_then(Value::as_i64)
+}
+
 /// `readTranscripts(project, itemId)`: every `.jsonl` file in the run's folder, oldest first by
 /// its meta line's `at` (or the file's own modified time when it never had one).
 pub fn read_transcripts(data_dir: &Path, project: &str, item_id: &str) -> Vec<Transcript> {
@@ -226,6 +259,38 @@ mod tests {
                     ],
                 },
             ]
+        );
+    }
+
+    #[test]
+    fn first_started_on_is_the_oldest_transcripts_meta_line() {
+        let data_dir = tempfile::tempdir().unwrap();
+        assert_eq!(first_started_on(data_dir.path(), "proj", "A1"), None);
+        write_run(
+            data_dir.path(),
+            "proj",
+            "A1",
+            &[
+                (
+                    "later.jsonl",
+                    vec![json!({"type": "retaskable_meta", "model": "haiku", "engine": "claude", "at": 50})],
+                ),
+                (
+                    "first.jsonl",
+                    vec![
+                        json!({"type": "retaskable_meta", "model": "v100/qwen4", "engine": "opencode", "lane": 1, "at": 10}),
+                    ],
+                ),
+                ("broken.jsonl", vec![json!("not json")]),
+            ],
+        );
+        assert_eq!(
+            first_started_on(data_dir.path(), "proj", "A1"),
+            Some(StartedOn {
+                engine: EngineId::OpenCode,
+                model: "v100/qwen4".to_string(),
+                lane: Some(1)
+            })
         );
     }
 

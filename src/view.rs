@@ -315,6 +315,12 @@ impl AgentView {
         project
     }
 
+    /// The engines and models an expert session can start on here (expert-chat.md, "Choosing the engine and
+    /// model"); `None` until the setup checks have run.
+    pub fn expert_engines(&self) -> Option<Vec<crate::expert::engines::ExpertEngine>> {
+        self.checks.latest().map(|c| crate::expert::engines::here(&c))
+    }
+
     /// The project's snapshot (cloud.md section 5.2): every list the hub needs. Most are still
     /// empty, since this agent runs no work yet, and an orchestrator that says so.
     pub fn snapshot(&self, project: &str, data_dir: &Path) -> Value {
@@ -332,6 +338,9 @@ impl AgentView {
         });
         if let Some(lane) = self.loop_state(project).and_then(|s| s.added_lane) {
             state["addedLane"] = json!(lane);
+        }
+        if let Some(engines) = self.expert_engines() {
+            state["expertEngines"] = crate::expert::engines::to_json(&engines);
         }
         if let Some(item) = self
             .loop_state(project)

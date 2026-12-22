@@ -39,6 +39,8 @@ fn the_expert_commands_are_queued_for_the_loop_and_answer_pending() {
             ExpertAction::Start {
                 request: "Fix it".into(),
                 continue_from: None,
+                engine: crate::engines::EngineId::Claude,
+                model: None,
             },
             ExpertAction::Say {
                 item: "e".into(),
@@ -224,4 +226,92 @@ async fn session_history_of_what_is_not_a_session_is_a_nack() {
         );
     }
     assert_eq!(history(&v, dir.path(), "jc", " ").await["type"], "nack");
+}
+
+#[test]
+fn a_start_picks_a_listed_engine_and_model_and_refuses_the_rest() {
+    use crate::commands::expert::engine_pick;
+    use crate::engines::EngineId::{Claude, OpenCode};
+    use crate::expert::engines::ExpertEngine;
+    let listed = [
+        ExpertEngine {
+            engine: OpenCode,
+            models: vec!["v100/qwen4".into()],
+        },
+        ExpertEngine {
+            engine: Claude,
+            models: vec!["sonnet".into(), "opus".into()],
+        },
+    ];
+    let pick = |engine, model, continuing| engine_pick(Some(&listed), engine, model, continuing);
+    assert_eq!(
+        pick(None, None, false),
+        Ok((OpenCode, None)),
+        "the computer's own first"
+    );
+    assert_eq!(
+        pick(Some("opencode"), Some("v100/qwen4"), false),
+        Ok((OpenCode, Some("v100/qwen4".into())))
+    );
+    assert_eq!(
+        pick(Some("claude"), Some("opus"), false),
+        Ok((Claude, Some("opus".into())))
+    );
+    assert_eq!(
+        pick(Some("pi"), None, false),
+        Err("This computer can't run pi now.".into())
+    );
+    assert_eq!(
+        pick(Some("opencode"), Some("gpt-9"), false),
+        Err("opencode here has no model gpt-9.".into())
+    );
+    // Carrying on a Claude Code session: Claude Code only, whatever the computer's own engine.
+    assert_eq!(pick(None, None, true), Ok((Claude, None)));
+    assert!(pick(Some("opencode"), None, true).is_err());
+    // Before the setup checks have run, only the default is taken.
+    assert_eq!(engine_pick(None, None, None, false), Ok((Claude, None)));
+    assert_eq!(engine_pick(None, Some("claude"), None, true), Ok((Claude, None)));
+    assert!(engine_pick(None, Some("opencode"), None, false).is_err());
+    assert!(engine_pick(None, None, Some("opus"), false).is_err());
+}
+
+#[test]
+fn expert_start_carries_the_pick_and_nacks_one_this_computer_doesnt_list() {
+    use crate::setup_check::{SetupCheck, SetupChecks};
+    let v = view();
+    v.item_commands.set_claim(true);
+    let mut checks = SetupChecks::all_unknown();
+    checks.claude = SetupCheck::pass("2.0");
+    checks.claude_signed_in = SetupCheck::pass("signed in");
+    checks.opencode = Some(SetupCheck::pass("1.19"));
+    *v.checks.shared().lock().unwrap() = Some(checks);
+    let noop = |_: i32| {};
+    let go = |args: Value| run_cmd(&cmd("expert_start", args), &v, &noop);
+    for bad in [
+        json!({ "request": "x", "engine": "pi" }),
+        json!({ "request": "x", "engine": "claude", "model": "gpt-9" }),
+        json!({ "request": "x", "engine": 7 }),
+        json!({ "request": "x", "engine": "opencode", "continue": "7f3a-session" }),
+    ] {
+        assert_eq!(go(bad.clone())["type"], "nack", "{bad}");
+    }
+    assert!(v.item_commands.take_experts("one").is_empty());
+    assert_eq!(go(json!({ "request": "x", "engine": "opencode" }))["type"], "pending");
+    assert_eq!(
+        go(json!({ "request": "y", "engine": "claude", "model": "opus" }))["type"],
+        "pending"
+    );
+    let picks: Vec<_> = (v.item_commands.take_experts("one").into_iter())
+        .map(|c| match c.action {
+            ExpertAction::Start { engine, model, .. } => (engine, model),
+            other => panic!("{other:?}"),
+        })
+        .collect();
+    assert_eq!(
+        picks,
+        [
+            (crate::engines::EngineId::OpenCode, None),
+            (crate::engines::EngineId::Claude, Some("opus".into()))
+        ]
+    );
 }

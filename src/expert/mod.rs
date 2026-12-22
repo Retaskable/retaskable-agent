@@ -5,6 +5,7 @@
 use crate::text::truncate;
 
 pub mod claude_sessions;
+pub mod engines;
 pub mod helpers;
 pub mod history;
 pub mod specs;
@@ -130,6 +131,42 @@ pub fn first_prompt(branch: &str, base_branch: &str, message: &str) -> Result<St
         ],
     )?;
     Ok(format!("{head}\n\n{message}"))
+}
+
+/// How a person's message starts in the session's conversation (`talk`); every other line there is an answer.
+pub const PERSON: &str = "The person: ";
+/// The most characters of the conversation a fresh turn on an engine other than Claude Code carries, newest kept.
+pub const CONVERSATION_MAX: usize = 40_000;
+
+/// A turn's message on an engine that doesn't resume (anything but Claude Code, expert-chat.md "Every turn on it"):
+/// every turn is a fresh session, so the conversation so far (`earlier`, oldest first: the person's lines and the
+/// answers) goes ahead of `message`, cut from the oldest end at [`CONVERSATION_MAX`]. Nothing earlier: the message as
+/// it is. The caller puts [`first_prompt`] around it.
+pub fn with_conversation(earlier: &[String], message: &str) -> String {
+    if earlier.is_empty() {
+        return message.to_string();
+    }
+    let talk = (earlier.iter())
+        .map(|t| {
+            if t.starts_with(PERSON) {
+                t.clone()
+            } else {
+                format!("You: {t}")
+            }
+        })
+        .collect::<Vec<_>>()
+        .join("\n\n");
+    let len = talk.chars().count();
+    let talk = if len <= CONVERSATION_MAX {
+        talk
+    } else {
+        let kept: String = talk.chars().skip(len - (CONVERSATION_MAX - 1)).collect();
+        format!("…{kept}")
+    };
+    format!(
+        "Each turn of this session starts afresh, so here is the conversation so far, oldest first. Your earlier \
+         turns' work is in this folder and on this branch.\n\n{talk}\n\nThe person's message now:\n\n{message}"
+    )
 }
 
 /// The message with its pictures' block after it (`attachments.withImages`): no block, the message as it is.

@@ -451,6 +451,38 @@ fn environments(v: &Value) -> Check {
     Ok(())
 }
 
+/// `expertEngines` in `shared/cloud.ts`: at most 12 engines, each a lowercase id and at most 300 models matching
+/// `MODEL_ID`.
+fn expert_engines(v: &Value) -> Check {
+    static ENGINE: std::sync::LazyLock<regex::Regex> =
+        std::sync::LazyLock::new(|| regex::Regex::new(r"^[a-z][a-z0-9-]{0,30}$").unwrap());
+    static MODEL: std::sync::LazyLock<regex::Regex> =
+        std::sync::LazyLock::new(|| regex::Regex::new(r"^[A-Za-z0-9_.:/@-]{1,200}$").unwrap());
+    let list = v.as_array().ok_or("must be a list")?;
+    if list.len() > 12 {
+        return Err("more than 12 engines".into());
+    }
+    for e in list {
+        let e = object(e, "an engine")?;
+        unknown_keys(e, &["engine", "models"], "expertEngines")?;
+        match required(e, "engine")?.as_str() {
+            Some(id) if ENGINE.is_match(id) => {}
+            _ => return Err("engine must be a lowercase engine id".into()),
+        }
+        let models = required(e, "models")?.as_array().ok_or("models must be a list")?;
+        if models.len() > 300 {
+            return Err("more than 300 models".into());
+        }
+        for m in models {
+            match m.as_str() {
+                Some(m) if MODEL.is_match(m) => {}
+                _ => return Err("a model must match MODEL_ID".into()),
+            }
+        }
+    }
+    Ok(())
+}
+
 const STATE_KEYS: &[&str] = &[
     "orchestrator",
     "usage",
@@ -460,6 +492,7 @@ const STATE_KEYS: &[&str] = &[
     "sessionHistory",
     "lanes",
     "addedLane",
+    "expertEngines",
     "mainPlaying",
     "playingItem",
     "repoId",
@@ -574,6 +607,7 @@ fn state(v: &Value, patch: bool) -> Check {
         }
     }
     optional(s, "addedLane", |v| int(v, "addedLane", 1))?;
+    optional(s, "expertEngines", expert_engines)?;
     if let Some(m) = need("mainPlaying")? {
         boolean(m, "mainPlaying")?;
     }
@@ -831,6 +865,48 @@ mod tests {
     use serde_json::json;
 
     use super::*;
+
+    #[test]
+    fn expert_engines_follow_the_hubs_schema() {
+        let with = |engines: serde_json::Value| {
+            check(&json!({ "type": "snapshot", "state": {
+                "orchestrator": { "status": "running" }, "usage": {}, "milestones": [], "items": [], "sessions": [],
+                "lanes": [], "mainPlaying": false, "drafts": [], "asks": [], "expertEngines": engines } }))
+        };
+        assert_eq!(
+            with(
+                json!([{ "engine": "claude", "models": ["sonnet"] }, { "engine": "opencode", "models": ["v100/qwen4:8b"] }, { "engine": "smart-coder", "models": [] }])
+            ),
+            Ok(())
+        );
+        assert_eq!(with(json!([])), Ok(()));
+        assert!(
+            with(json!([{ "engine": "Claude", "models": [] }]))
+                .unwrap_err()
+                .contains("engine")
+        );
+        assert!(
+            with(json!([{ "engine": "pi", "models": ["two words"] }]))
+                .unwrap_err()
+                .contains("MODEL_ID")
+        );
+        assert!(with(json!([{ "engine": "pi", "models": ["modèle"] }])).is_err());
+        assert!(with(json!([{ "engine": "pi" }])).unwrap_err().contains("models"));
+        assert!(
+            with(json!([{ "engine": "pi", "models": [], "default": "x" }]))
+                .unwrap_err()
+                .contains("default")
+        );
+        let many: Vec<_> = (0..13).map(|_| json!({ "engine": "pi", "models": [] })).collect();
+        assert!(with(json!(many)).unwrap_err().contains("12"));
+        let lots: Vec<_> = (0..301).map(|i| format!("p/m{i}")).collect();
+        assert!(
+            with(json!([{ "engine": "pi", "models": lots }]))
+                .unwrap_err()
+                .contains("300")
+        );
+        assert!(with(json!({})).is_err());
+    }
 
     #[test]
     fn it_refuses_what_the_hub_refuses() {

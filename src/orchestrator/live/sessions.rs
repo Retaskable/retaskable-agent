@@ -58,6 +58,8 @@ const HISTORY_KEEP: usize = 200;
 const EVENTS_KEEP: usize = 2000;
 /// The most a project's snapshot sends (`SESSION_HISTORY_MAX`).
 const HISTORY_SENT: usize = 50;
+/// The longest `model` a `sessionHistory` entry carries, in UTF-16 units (`sessionHistoryEntry` in `shared/cloud.ts`).
+pub const HISTORY_MODEL_MAX: usize = 40;
 
 /// A session that ended, as the Agents timeline and its Spend by Hour chart read it (`SessionHistoryEntry`,
 /// shared/agentState.ts). The hub adds each one's cost to the hour it ended in, once by its `id`. Numbers and names only.
@@ -83,7 +85,8 @@ impl EndedSession {
         let mut e = json!({
             "id": self.id,
             "role": self.info.role.name(),
-            "model": self.info.model,
+            // A model the person picked for an expert session can be long; the hub takes 40 units.
+            "model": crate::text::truncate_utf16(&self.info.model, HISTORY_MODEL_MAX),
             "lane": self.info.lane.unwrap_or(0),
             "engine": self.engine.to_string(),
             "itemId": self.info.item_id,
@@ -443,6 +446,34 @@ mod tests {
             model: "m".into(),
             run: None,
         }
+    }
+
+    #[test]
+    fn a_history_entrys_model_is_cut_to_what_the_hub_takes() {
+        let long = "anthropic/claude-opus-4-6-20260101-some-very-long-suffix";
+        let ended = |model: &str| EndedSession {
+            id: "1".into(),
+            info: SessionInfo {
+                model: model.into(),
+                ..info("a")
+            },
+            engine: EngineId::OpenCode,
+            started_ms: 0,
+            ended_ms: 1,
+            ok: true,
+            cost_usd: None,
+            tokens: None,
+        };
+        let cut = ended(long).to_json()["model"].as_str().unwrap().to_string();
+        assert_eq!(cut, long[..HISTORY_MODEL_MAX]);
+        assert_eq!(ended("v100/qwen4").to_json()["model"], "v100/qwen4");
+        let emoji = "😀".repeat(30);
+        let cut = ended(&emoji).to_json()["model"]
+            .as_str()
+            .unwrap()
+            .encode_utf16()
+            .count();
+        assert!(cut <= HISTORY_MODEL_MAX, "{cut}");
     }
 
     #[test]

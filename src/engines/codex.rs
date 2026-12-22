@@ -389,6 +389,18 @@ mod tests {
         None
     }
 
+    #[test]
+    fn a_model_that_is_no_tiers_goes_to_model_as_is_on_a_fresh_thread_only() {
+        let mut s = spec(true);
+        s.model = "gpt-5-codex".to_string();
+        let args = codex_args(&s, false, &no_git, None);
+        assert_eq!(
+            args[args.iter().position(|a| a == "--model").unwrap() + 1],
+            "gpt-5-codex"
+        );
+        assert!(!codex_args(&s, false, &no_git, Some("thread-1")).contains(&"--model".to_string()));
+    }
+
     fn schema() -> Value {
         json!({"type": "object", "properties": {"ok": {"type": "boolean"}}, "required": ["ok"]})
     }

@@ -644,6 +644,38 @@ fn the_snapshot_names_the_added_lane_only_while_a_session_could_take_it() {
 }
 
 #[test]
+fn the_snapshot_lists_the_expert_engines_once_the_checks_have_run() {
+    use crate::engines::EngineId;
+    let v = reporting_view();
+    let engines = |v: &AgentView| v.snapshot("a", Path::new("."))["state"].get("expertEngines").cloned();
+    assert_eq!(engines(&v), None, "not until the setup checks have run");
+    let mut checks = crate::setup_check::SetupChecks::all_unknown();
+    let pass = crate::setup_check::SetupCheck::pass("ok");
+    (checks.claude, checks.claude_signed_in) = (pass.clone(), pass.clone());
+    checks.opencode = Some(pass.clone());
+    checks.pi = Some(crate::setup_check::SetupCheck::unknown("?", None));
+    checks.models = std::collections::BTreeMap::from([
+        (
+            EngineId::OpenCode,
+            vec!["v100/qwen".to_string(), "opencode/big-pickle".to_string()],
+        ),
+        (EngineId::Pi, vec!["local/sonnet".to_string()]),
+    ]);
+    *v.checks.shared().lock().unwrap() = Some(checks);
+    let got = engines(&v).expect("listed");
+    assert_eq!(
+        got,
+        json!([
+            { "engine": "claude", "models": ["sonnet", "opus", "haiku"] },
+            { "engine": "opencode", "models": ["v100/qwen", "opencode/big-pickle"] },
+        ]),
+        "pi's check didn't pass, so it isn't listed"
+    );
+    let snapshot = v.snapshot("a", Path::new("."));
+    assert_eq!(crate::connector::hub_contract::check(&snapshot), Ok(()));
+}
+
+#[test]
 fn the_snapshot_carries_the_phone_view_only_for_a_project_with_a_phone_section() {
     let dir = tempfile::tempdir().unwrap();
     let mut with = project("phone-a", "o/a");

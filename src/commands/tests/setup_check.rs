@@ -22,6 +22,7 @@ fn checks_view(runs: std::sync::Arc<std::sync::atomic::AtomicUsize>) -> AgentVie
                 opencode: None,
                 smart_coder: None,
                 docker: None,
+                models: Default::default(),
             }
         })
     });

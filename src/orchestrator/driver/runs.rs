@@ -893,21 +893,10 @@ fn role_of(kind: RunKind) -> Option<Role> {
 fn engines_here(links: &Links, start: &StartRules) -> Vec<String> {
     let guard = links.checks.lock().unwrap();
     let Some(c) = guard.as_ref() else { return Vec::new() };
-    let pass = |s: &Option<crate::setup_check::SetupCheck>| s.as_ref().is_some_and(|s| s.ok == Some(true));
-    let all = [
-        (
-            "claude",
-            c.claude.ok == Some(true) && c.claude_signed_in.ok == Some(true),
-        ),
-        ("cursor", c.cursor.ok == Some(true)),
-        ("pi", pass(&c.pi)),
-        ("codex", pass(&c.codex)),
-        ("opencode", pass(&c.opencode)),
-        ("smart-coder", pass(&c.smart_coder)),
-    ];
-    all.into_iter()
-        .filter(|(id, ok)| *ok && !start.out.iter().any(|e| e.to_string() == *id))
-        .map(|(id, _)| id.to_string())
+    c.passing_engines()
+        .into_iter()
+        .filter(|e| !start.out.contains(e))
+        .map(|e| e.to_string())
         .collect()
 }
 
