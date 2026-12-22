@@ -315,3 +315,46 @@ fn expert_start_carries_the_pick_and_nacks_one_this_computer_doesnt_list() {
         ]
     );
 }
+
+#[tokio::test]
+async fn an_expert_start_kept_while_its_project_was_cloned_is_started_once_the_agent_is_back() {
+    use crate::setup_check::{SetupCheck, SetupChecks};
+    let mut v = view();
+    v.item_commands.set_claim(true);
+    let probe: crate::setup_check::runner::Probe = Box::new(|| {
+        Box::pin(async {
+            let c = || SetupCheck::pass("x");
+            SetupChecks {
+                git: c(),
+                gh_installed: c(),
+                gh: c(),
+                claude: c(),
+                claude_signed_in: c(),
+                cursor: SetupCheck::unknown("x", None),
+                pi: None,
+                codex: None,
+                opencode: None,
+                smart_coder: None,
+                docker: None,
+                models: Default::default(),
+            }
+        })
+    });
+    v.checks = std::sync::Arc::new(crate::setup_check::SetupCheckRunner::with_probe(probe));
+    v.checks.run_now().await;
+    let dir = tempfile::tempdir().unwrap();
+    let waiting = dir.path().join("expert-after-clone");
+    std::fs::create_dir_all(&waiting).unwrap();
+    let kept = json!({ "id": "c9", "args": { "request": "look at the build" }, "by": "ann" });
+    std::fs::write(waiting.join("one.json"), kept.to_string()).unwrap();
+    // One for a project this agent doesn't have is dropped.
+    std::fs::write(waiting.join("other.json"), kept.to_string()).unwrap();
+    crate::add_project::promote::start_waiting(v.clone(), dir.path().to_path_buf()).await;
+    let q = v.item_commands.take_experts("one");
+    assert_eq!(q.len(), 1);
+    assert_eq!((q[0].command_id.as_str(), q[0].by.as_str()), ("c9", "ann"));
+    assert!(matches!(&q[0].action, ExpertAction::Start { request, .. } if request == "look at the build"));
+    assert_eq!(std::fs::read_dir(&waiting).unwrap().count(), 0, "each is started once");
+    crate::add_project::promote::start_waiting(v.clone(), dir.path().to_path_buf()).await;
+    assert!(v.item_commands.take_experts("one").is_empty());
+}

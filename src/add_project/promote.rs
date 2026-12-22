@@ -6,7 +6,9 @@
 //!
 //! A resume ends with the project resumed: it is written unpaused before the restart ([`crate::start_paused::resumed`]).
 //! An expert start clones and the project stays paused (experts ignore pause); the command can't live through the restart,
-//! so it is answered at once with "send it again in a minute".
+//! so it is answered at once, kept on disk, and started by the agent itself once it is back with the project
+//! ([`start_waiting`]).
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -107,20 +109,108 @@ pub fn restart(view: &AgentView, id: &str) {
     }
 }
 
-/// An expert start on a stub: starts the clone in the background and answers at once (the clone takes minutes, and the
-/// session can't be queued across the restart). The project stays paused. The `String` is the words to answer with,
-/// whether the clone started or why it couldn't.
-pub fn expert_start(view: &AgentView, id: &str) -> String {
+/// An expert start on a stub: starts the clone in the background and answers at once (the clone takes minutes). The command
+/// is kept in the data folder and started once the agent is back with the project ([`start_waiting`]); the project stays
+/// paused. The `String` is the words to answer with, whether the clone started or why it couldn't.
+pub fn expert_start(view: &AgentView, id: &str, cmd: &crate::commands::Command) -> String {
     let started = match start(view, id) {
         Ok(started) => started,
         Err(why) => return why,
     };
-    let said = format!("Cloning {} for the first time; send it again in a minute.", started.1);
+    if let Err(e) = keep(started.0.data_dir(), id, cmd) {
+        tracing::warn!("{id}: couldn't keep the expert start for after the clone: {e:#}");
+    }
+    let said = format!(
+        "Cloning {} for the first time: the session starts by itself once it's cloned.",
+        started.1
+    );
     let (view, id) = (view.clone(), id.to_string());
     tokio::spawn(async move {
         if finish(&view, &id, started, false).await.is_ok() {
             restart(&view, &id);
+        } else {
+            let _ = std::fs::remove_file(waiting_file(started_dir(&view).as_deref(), &id));
         }
     });
     said
+}
+
+/// The folder expert starts wait in while their project is cloned.
+const WAITING: &str = "expert-after-clone";
+/// How long a kept start stays good: a clone and a restart take minutes, not a day.
+const KEPT_FOR: Duration = Duration::from_secs(60 * 60);
+/// How long the agent, once back, waits for its setup checks (the engines a start may name) before starting what waits.
+const CHECKS_WAIT: Duration = Duration::from_secs(10 * 60);
+
+fn started_dir(view: &AgentView) -> Option<PathBuf> {
+    view.add_project.get().map(|a| a.data_dir().to_path_buf())
+}
+
+fn waiting_file(dir: Option<&Path>, id: &str) -> PathBuf {
+    let safe: String = id
+        .chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.') {
+                c
+            } else {
+                '_'
+            }
+        })
+        .collect();
+    dir.unwrap_or(Path::new(".")).join(WAITING).join(format!("{safe}.json"))
+}
+
+fn keep(dir: &Path, id: &str, cmd: &crate::commands::Command) -> anyhow::Result<()> {
+    let file = waiting_file(Some(dir), id);
+    std::fs::create_dir_all(file.parent().unwrap_or(dir))?;
+    let kept = serde_json::json!({ "id": cmd.id, "args": cmd.args, "by": cmd.issued_by });
+    std::fs::write(&file, kept.to_string())?;
+    Ok(())
+}
+
+/// Once the agent is back: each expert start kept for a project it now has is started, once (its file goes first), after
+/// the setup checks have run so an engine it names is listed. Its answer goes to a command the hub no longer waits on and
+/// is dropped there; the session shows on the site as any other. One kept for over an hour, or for a project this agent
+/// doesn't have, is dropped.
+pub async fn start_waiting(view: AgentView, dir: PathBuf) {
+    let folder = dir.join(WAITING);
+    let Ok(entries) = std::fs::read_dir(&folder) else {
+        return;
+    };
+    let files: Vec<PathBuf> = entries.flatten().map(|e| e.path()).collect();
+    if files.is_empty() {
+        return;
+    }
+    let began = std::time::Instant::now();
+    while view.checks.latest().is_none() && began.elapsed() < CHECKS_WAIT {
+        tokio::time::sleep(EVERY).await;
+    }
+    for file in files {
+        let fresh = (std::fs::metadata(&file).and_then(|m| m.modified()).ok())
+            .and_then(|t| t.elapsed().ok())
+            .is_some_and(|age| age < KEPT_FOR);
+        let text = std::fs::read_to_string(&file).ok();
+        // Removed before it runs: a start is never run twice.
+        if std::fs::remove_file(&file).is_err() {
+            continue;
+        }
+        let Some(project) = file.file_stem().and_then(|s| s.to_str()).map(str::to_string) else {
+            continue;
+        };
+        let kept: Option<serde_json::Value> = text.and_then(|t| serde_json::from_str(&t).ok());
+        let (Some(kept), true, true) = (kept, fresh, view.projects.iter().any(|p| p.id == project)) else {
+            continue;
+        };
+        let now = crate::telemetry::events::now_ms();
+        let cmd = crate::commands::Command {
+            id: kept["id"].as_str().unwrap_or_default().to_string(),
+            name: "expert_start".to_string(),
+            args: kept["args"].clone(),
+            issued_by: kept["by"].as_str().unwrap_or_default().to_string(),
+            issued_at: now,
+            expires_at: now + 60_000,
+        };
+        let answer = crate::commands::expert_start_after_clone(&cmd, &project, &view);
+        tracing::info!("{project}: the expert start sent while it was cloned: {answer}");
+    }
 }

@@ -99,6 +99,11 @@ pub struct AddProject {
 }
 
 impl AddProject {
+    /// The agent's data folder, where its config and what waits across a restart are kept.
+    pub fn data_dir(&self) -> &Path {
+        &self.dir
+    }
+
     /// The real `gh`, with the agent's restart (`restart` is called once an add has finished).
     pub fn new(dir: PathBuf, env: Env, restart: impl Fn() + Send + Sync + 'static) -> Arc<Self> {
         Self::with(
