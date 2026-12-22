@@ -182,7 +182,7 @@ impl<S: QueueOps> ExpertQueue<S> {
         pictures: &[String],
         strict: bool,
     ) -> Result<Queued, BacklogError> {
-        let text: String = crate::text::truncate(text, 4000);
+        let text: String = crate::text::truncate_utf16(text, 4000);
         match self.ops.add(item, &text, by, pictures).await {
             Ok(id) => Ok(Queued {
                 id,
