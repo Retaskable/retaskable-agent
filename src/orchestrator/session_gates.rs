@@ -205,3 +205,145 @@ pub(in crate::orchestrator) fn reason_takeover(reason: &FreshStart) -> Option<En
         _ => None,
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::implementer::MaxTurns;
+    use anyhow::anyhow;
+
+    fn answer(status: &str) -> Attempt {
+        let result = serde_json::from_value(serde_json::json!({ "status": status, "summary": "s" })).unwrap();
+        Attempt {
+            answer: Ok(result),
+            usage: None,
+            context_tokens: None,
+        }
+    }
+
+    fn out_of_turns() -> Attempt {
+        Attempt {
+            answer: Err(anyhow!(MaxTurns("turns".into()))),
+            usage: None,
+            context_tokens: None,
+        }
+    }
+
+    fn rounds(cwd: &Path, fresh: Option<FreshRules>) -> GateRounds<'_> {
+        GateRounds {
+            cwd,
+            base_branch: "main",
+            code_gates: crate::config::CodeGates::default(),
+            max_check_rounds: 2,
+            fresh,
+            checks: None,
+        }
+    }
+
+    fn fresh_rules() -> FreshRules {
+        FreshRules {
+            max_turns: 40,
+            max_resume_context_tokens: 1000,
+            engine: EngineId::Claude,
+            lane_engine: None,
+            takeover: None,
+        }
+    }
+
+    #[test]
+    fn reason_takeover_is_the_engine_only_for_a_usage_limit() {
+        let limited = FreshStart::EngineLimited {
+            from: EngineId::Claude,
+            to: EngineId::Codex,
+        };
+        assert_eq!(reason_takeover(&limited), Some(EngineId::Codex));
+        let moved = FreshStart::LaneEngine {
+            from: EngineId::Claude,
+            to: EngineId::Codex,
+        };
+        assert_eq!(reason_takeover(&moved), None);
+        assert_eq!(reason_takeover(&FreshStart::OutOfTurns), None);
+        assert_eq!(reason_takeover(&FreshStart::Grown(5)), None);
+        assert_eq!(reason_takeover(&FreshStart::CantResume(EngineId::Codex)), None);
+    }
+
+    #[tokio::test]
+    async fn an_answer_that_is_not_pr_opened_settles_without_running_the_gates() {
+        let dir = tempfile::tempdir().unwrap();
+        let g = rounds(dir.path(), None);
+        let next = |_: Step| async { panic!("nothing to send back") };
+        match gate_rounds(&g, answer("needs_clarification"), next).await.unwrap() {
+            Gated::Settled(a, notes) => {
+                assert_eq!(a.answer.unwrap().status, "needs_clarification");
+                assert!(notes.is_empty());
+            }
+            Gated::GaveUp(..) => panic!("should settle"),
+        }
+    }
+
+    #[tokio::test]
+    async fn gates_that_cannot_run_are_noted_and_the_answer_stands() {
+        // Not a git repository, so the gates error instead of finding anything.
+        let dir = tempfile::tempdir().unwrap();
+        let g = rounds(dir.path(), None);
+        let next = |_: Step| async { panic!("nothing to send back") };
+        match gate_rounds(&g, answer("pr_opened"), next).await.unwrap() {
+            Gated::Settled(a, notes) => {
+                assert_eq!(a.answer.unwrap().status, "pr_opened");
+                assert_eq!(notes.len(), 1);
+                assert!(notes[0].starts_with("Code gates couldn't run, so the push goes ahead:"));
+            }
+            Gated::GaveUp(..) => panic!("should settle"),
+        }
+    }
+
+    #[tokio::test]
+    async fn running_out_of_turns_restarts_once_then_a_person_is_needed() {
+        let dir = tempfile::tempdir().unwrap();
+        let g = rounds(dir.path(), Some(fresh_rules()));
+        let steps = std::sync::Mutex::new(Vec::new());
+        let next = |step: Step| {
+            steps.lock().unwrap().push(matches!(step, Step::OutOfTurns));
+            async { Ok(out_of_turns()) }
+        };
+        match gate_rounds(&g, out_of_turns(), next).await.unwrap() {
+            Gated::GaveUp(_, notes, why) => {
+                assert_eq!(why, "Implementer ran out of turns (40) twice in a row");
+                assert_eq!(notes, vec![FreshStart::OutOfTurns.history_line()]);
+            }
+            Gated::Settled(..) => panic!("should give up"),
+        }
+        assert_eq!(*steps.lock().unwrap(), vec![true]);
+    }
+
+    #[tokio::test]
+    async fn a_restart_after_running_out_of_turns_is_gated_like_any_answer() {
+        let dir = tempfile::tempdir().unwrap();
+        let g = rounds(dir.path(), Some(fresh_rules()));
+        let next = |step: Step| async move {
+            assert!(matches!(step, Step::OutOfTurns));
+            Ok(answer("needs_clarification"))
+        };
+        match gate_rounds(&g, out_of_turns(), next).await.unwrap() {
+            Gated::Settled(a, notes) => {
+                assert_eq!(a.answer.unwrap().status, "needs_clarification");
+                assert_eq!(notes, vec![FreshStart::OutOfTurns.history_line()]);
+            }
+            Gated::GaveUp(..) => panic!("should settle"),
+        }
+    }
+
+    #[tokio::test]
+    async fn without_fresh_rules_running_out_of_turns_settles_as_the_error() {
+        let dir = tempfile::tempdir().unwrap();
+        let g = rounds(dir.path(), None);
+        let next = |_: Step| async { panic!("a resume-only run never restarts") };
+        match gate_rounds(&g, out_of_turns(), next).await.unwrap() {
+            Gated::Settled(a, notes) => {
+                assert!(a.answer.is_err());
+                assert!(notes.is_empty());
+            }
+            Gated::GaveUp(..) => panic!("should settle"),
+        }
+    }
+}
