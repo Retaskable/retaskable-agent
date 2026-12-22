@@ -302,3 +302,12 @@ async fn pictures_travel_as_ids() {
     assert_eq!(m.picture_ids, vec!["p1".to_string()]);
     assert_eq!(fake.rows("e-1")[0].picture_ids, vec!["p1".to_string()]);
 }
+
+#[tokio::test]
+async fn a_message_is_cut_in_utf16_units_as_the_store_counts_it() {
+    let (fake, _w) = world();
+    let q = ExpertQueue::new(fake.clone(), "box-a");
+    let m = q.add("e-1", &"😀".repeat(3000), "ada", &[], true).await.unwrap();
+    assert_eq!(m.text.encode_utf16().count(), 4000);
+    assert_eq!(fake.rows("e-1")[0].text, m.text);
+}
