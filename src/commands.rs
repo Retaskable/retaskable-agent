@@ -177,7 +177,7 @@ pub fn run(cmd: &Command, project: &str, seen: &mut Seen, view: &AgentView, exit
         "playtest" => playtest(cmd, project, view),
         "play" | "stop" | "stop_play" | "restart_play" => play(cmd, project, view),
         "expert_start" if crate::add_project::promote::is_stub(view, project) => {
-            nack(&cmd.id, crate::add_project::promote::expert_start(view, project))
+            nack(&cmd.id, crate::add_project::promote::expert_start(view, project, cmd))
         }
         "expert_start" | "expert_say" | "expert_stop" | "expert_end" | "expert_helper" => {
             expert::expert(cmd, project, view)
@@ -205,6 +205,11 @@ pub fn run(cmd: &Command, project: &str, seen: &mut Seen, view: &AgentView, exit
         "draft_approve" | "draft_discard" => drafts::press(cmd, project, view),
         other => nack(&cmd.id, format!("Not a command this agent takes yet: {other}")),
     }
+}
+
+/// An `expert_start` kept while its project was cloned (agent-settings.md section 4.9), started now the agent has it.
+pub fn expert_start_after_clone(cmd: &Command, project: &str, view: &AgentView) -> Value {
+    expert::expert(cmd, project, view)
 }
 
 /// **Resume** of a stub (agent-settings.md section 4.9): the first time it is wanted here it is cloned. Answers `pending`; a task

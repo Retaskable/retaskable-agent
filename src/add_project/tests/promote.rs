@@ -128,7 +128,7 @@ async fn an_expert_start_on_a_stub_starts_the_clone_says_so_and_leaves_the_proje
     assert_eq!(got["type"], "nack");
     assert_eq!(
         got["reason"],
-        "Cloning Org/app for the first time; send it again in a minute."
+        "Cloning Org/app for the first time: the session starts by itself once it's cloned."
     );
     run_jobs(&rig).await;
     tokio::time::sleep(Duration::from_millis(600)).await;
@@ -137,6 +137,9 @@ async fn an_expert_start_on_a_stub_starts_the_clone_says_so_and_leaves_the_proje
     let paused = crate::start_paused::apply(&rig.data(), &Env::empty(), &ids, |_, _| {});
     assert_eq!(paused, ["app"], "still starts paused: experts ignore it");
     assert_eq!(rig.restarts.load(Ordering::SeqCst), 1);
+    let kept = rig.data().join("expert-after-clone").join("app.json");
+    let kept: Value = serde_json::from_str(&std::fs::read_to_string(kept).unwrap()).unwrap();
+    assert_eq!(kept["args"]["request"], "look at the build");
 }
 
 #[tokio::test]

@@ -461,6 +461,11 @@ async fn serve(args: ServeArgs<'_>, env: &Env) -> Result<()> {
         .zip(connectors.iter().map(retaskable_agent::connector::Connector::handle))
         .collect();
     runtime::spawn_setup_checks(is_release, &checks);
+    // An expert start sent while its project was cloned, kept across the restart (agent-settings.md section 4.9).
+    tokio::spawn(retaskable_agent::add_project::promote::start_waiting(
+        (*view).clone(),
+        dir.to_path_buf(),
+    ));
     let latest_checks = checks.shared();
 
     // The orchestrator's safety switch: off unless RETASKABLE_ORCHESTRATOR says dry, claim (runs dry until a
