@@ -176,7 +176,7 @@ pub fn machine_info(env: &Env, version: &str) -> Value {
         other => other,
     };
     json!({
-        "machine": crate::text::truncate(&machine_name(env), 100),
+        "machine": crate::text::truncate_utf16(&machine_name(env), 100),
         "os": os,
         "agentVersion": version,
     })

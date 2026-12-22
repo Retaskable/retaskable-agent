@@ -615,3 +615,10 @@ fn with_no_browser_set_open_url_opens_nothing_and_succeeds() {
     unsafe { std::env::remove_var("RETASKABLE_NO_BROWSER") };
     assert!(open_url("ftp://x").is_err(), "a bad address is still refused");
 }
+
+#[test]
+fn a_machine_name_is_cut_in_utf16_units_as_the_cloud_counts_it() {
+    let emoji = "😀".repeat(80);
+    let info = machine_info(&Env::from_pairs([("RETASKABLE_MACHINE", emoji)]), "9.9.9");
+    assert_eq!(info["machine"].as_str().unwrap().encode_utf16().count(), 100);
+}

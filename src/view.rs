@@ -25,7 +25,7 @@ pub use project_commands::{ProjectCommand, ProjectCommands};
 pub(crate) mod usage;
 
 use crate::lane_pool::LaneSizes;
-use crate::text::truncate;
+use crate::text::truncate_utf16;
 
 /// A callback that ends the process, to run restart (connector.ts's `exit`, `commands.ts`'s `restart`).
 pub type Exit = dyn Fn(i32) + Send + Sync;
@@ -258,9 +258,9 @@ impl AgentView {
             .or(stub.as_ref());
         let mut hello = json!({
             "type": "hello",
-            "agentVersion": truncate(&self.version, 50),
+            "agentVersion": truncate_utf16(&self.version, 50),
             "os": platform(),
-            "machine": truncate(&self.machine, 200),
+            "machine": truncate_utf16(&self.machine, 200),
             // None: the TypeScript agent lists `chat_context` (its `ask` takes `context`) and `peer_code`; this coding agent's `ask` is the Chat Agent's and it has no peer code (agent-settings.md section 2.1).
             "capabilities": [],
             "policy": {},
