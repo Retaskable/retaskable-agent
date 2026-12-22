@@ -10,7 +10,6 @@ fn start_on(x: &Ex, id: &str, request: &str, engine: EngineId, model: Option<&st
         "ada",
         ExpertAction::Start {
             request: request.into(),
-            continue_from: None,
             engine,
             model: model.map(String::from),
         },
@@ -140,22 +139,4 @@ async fn a_forgotten_session_goes_on_on_the_engine_it_started_on() {
         (EngineId::Codex, Some("gpt-5-codex"), &None, false)
     );
     assert!(j.message.ends_with("go on"), "{}", j.message);
-}
-
-#[tokio::test]
-async fn carrying_on_a_claude_code_session_on_another_engine_is_refused() {
-    let mut x = ex().await;
-    x.send(
-        "s1",
-        "ada",
-        ExpertAction::Start {
-            request: "carry on".into(),
-            continue_from: Some("7f3a-session".into()),
-            engine: EngineId::OpenCode,
-            model: None,
-        },
-    );
-    let a = x.answer("s1").await;
-    assert_eq!(a["type"], "nack", "{a}");
-    assert!(x.st.args("add").is_empty(), "nothing is added");
 }

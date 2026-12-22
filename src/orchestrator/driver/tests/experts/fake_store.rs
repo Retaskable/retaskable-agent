@@ -8,8 +8,6 @@ use std::collections::BTreeSet;
 pub(super) struct St {
     pub(super) ops: Asked,
     pub(super) rows: Mutex<Vec<Value>>,
-    /// The continuation notes `expert_continues_set` wrote, by item.
-    pub(super) notes: Mutex<serde_json::Map<String, Value>>,
     /// Ids `add` refuses as taken.
     pub(super) taken_ids: Mutex<BTreeSet<String>>,
     pub(super) seq: AtomicU32,
@@ -103,10 +101,6 @@ impl St {
                 }
                 ok(Value::Null)
             }
-            "expert_continues_set" => {
-                self.notes.lock().unwrap().insert(item, args["from"].clone());
-                ok(Value::Null)
-            }
             "draft_queue" if self.queue_refused.load(Ordering::SeqCst) => conflict(),
             "draft_queue" => ok(json!({ "draft": { "id": "draft-1" } })),
             "release" if self.release_refused.lock().unwrap().is_some() => {
@@ -153,7 +147,7 @@ impl St {
                         .unwrap()
                         .push(r.clone());
                 }
-                ok(json!({ "sessions": sessions, "continues": *self.notes.lock().unwrap() }))
+                ok(json!({ "sessions": sessions }))
             }
             _ => ok(Value::Null),
         }

@@ -5,7 +5,6 @@ use std::path::Path;
 
 use serde_json::{Value, json};
 
-use super::claude_sessions::{self, person_text};
 use crate::engines::engine::{EngineId, EventKind, SessionEvent};
 use crate::engines::summarize::summarize;
 use crate::text::clip;
@@ -205,87 +204,6 @@ fn message_text(content: &Value) -> String {
     }
 }
 
-/// A background task's notice, as Claude Code writes it into the conversation (`noticeText`): "" when it isn't one.
-fn notice_text(ev: &Value) -> String {
-    if ev.get("type").and_then(Value::as_str) != Some("user")
-        || ev.get("isSidechain").and_then(Value::as_bool) == Some(true)
-    {
-        return String::new();
-    }
-    let text = ev.pointer("/message/content").map(message_text).unwrap_or_default();
-    let is_notice = ev.pointer("/origin/kind").and_then(Value::as_str) == Some("task-notification")
-        || text.trim_start().starts_with("<task-notification>");
-    if !is_notice {
-        return String::new();
-    }
-    let tag = |name: &str| -> String {
-        let (open, close) = (format!("<{name}>"), format!("</{name}>"));
-        text.find(&open)
-            .and_then(|i| {
-                let rest = &text[i + open.len()..];
-                rest.find(&close).map(|j| rest[..j].trim().to_string())
-            })
-            .unwrap_or_default()
-    };
-    let head = Some(tag("summary")).filter(|s| !s.is_empty());
-    let tail = Some(tag("event"))
-        .filter(|s| !s.is_empty())
-        .or_else(|| Some(tag("result")));
-    [
-        head.or(Some("Background task finished".to_string())),
-        tail.filter(|s| !s.is_empty()),
-    ]
-    .into_iter()
-    .flatten()
-    .collect::<Vec<_>>()
-    .join(" · ")
-}
-
-fn parse_time(ev: &Value) -> Option<i64> {
-    crate::telemetry::events::parse_iso_ms(ev.get("timestamp")?.as_str()?)
-}
-
-/// A continued session's Claude Code conversation as turns: each message of the person's starts one, and Claude's
-/// replies and steps after it are its events, summarized as a run's are. A background task's notice is a step of the
-/// turn it lands in. Subagents' lines are left out.
-pub fn claude_turns(file: &Path) -> Vec<Turn> {
-    let mut turns: Vec<Turn> = Vec::new();
-    for ev in json_lines(file) {
-        let at = parse_time(&ev).or_else(|| turns.last().map(|t| t.at)).unwrap_or(0);
-        let said = person_text(&ev);
-        let notice = if turns.is_empty() {
-            String::new()
-        } else {
-            notice_text(&ev)
-        };
-        if !said.is_empty() {
-            turns.push(Turn {
-                at,
-                events: Vec::new(),
-                said: Some(clip(&said, SAID_MAX)),
-                by: None,
-                joined: false,
-            });
-        } else if !notice.is_empty() {
-            turns
-                .last_mut()
-                .expect("a notice follows a turn")
-                .events
-                .push(SessionEvent {
-                    at,
-                    kind: EventKind::Text,
-                    text: clip(&notice, 800),
-                });
-        } else if ev.get("type").and_then(Value::as_str) == Some("assistant")
-            && ev.get("isSidechain").and_then(Value::as_bool) != Some(true)
-            && let Some(turn) = turns.last_mut()
-        {
-            turn.events.extend(summarize(&ev, at));
-        }
-    }
-    turns
-}
-
 /// What a request for history asks (`before`, `limit`) and whether the session's last turn is still running.
 #[derive(Debug, Clone, Copy, Default)]
 pub struct Pick {
@@ -335,17 +253,13 @@ pub fn answer(turns: &[Turn], pick: Pick) -> Value {
 pub struct Held {
     pub started_by: String,
     pub running: bool,
-    /// The Claude Code session it continues.
-    pub continues: Option<String>,
 }
 
-/// `session_history`'s answer, or why there is none. Any member may ask, but a continued session's Claude Code
-/// conversation (under `claude`) is its starter's, and so is what the person said in its own turns. A session a restart
-/// dropped from memory (`held` is `None`) is read from its run files in `runs`, without that conversation: who started
-/// it isn't known, though each turn's own line still says who spoke.
+/// `session_history`'s answer, or why there is none. Any member may ask, but what the person said in its turns is
+/// answered to whoever said it only. A session a restart dropped from memory (`held` is `None`) is read from its run
+/// files in `runs`: who started it isn't known, though each turn's own line still says who spoke.
 pub fn session(
     runs: &Path,
-    claude: &Path,
     held: Option<&Held>,
     by: &str,
     before: Option<i64>,
@@ -366,14 +280,8 @@ pub fn session(
             t.said = None;
         }
     }
-    let mut all = held
-        .filter(|h| h.started_by == by)
-        .and_then(|h| claude_sessions::session_file(claude, h.continues.as_deref()?))
-        .map(|f| claude_turns(&f))
-        .unwrap_or_default();
-    all.extend(own);
     let running = false;
-    Ok(answer(&all, Pick { before, limit, running }))
+    Ok(answer(&own, Pick { before, limit, running }))
 }
 
 #[cfg(test)]
