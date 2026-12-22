@@ -214,6 +214,12 @@ async fn spawn_and_read(
     command
         .args(spec.args)
         .current_dir(spec.cwd)
+        // `PWD` names the session's folder too: OpenCode works in `$PWD` over its real working folder, and the agent's
+        // own `PWD` (the folder it was started from) would send it there.
+        .env(
+            "PWD",
+            std::path::absolute(spec.cwd).unwrap_or_else(|_| spec.cwd.to_path_buf()),
+        )
         .envs(spec.envs.iter().map(|(k, v)| (k.as_str(), v.as_str())))
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())

@@ -786,3 +786,36 @@ fn meta_line_only_says_local_for_a_claude_session() {
     spec.engine = Some(EngineId::Codex);
     assert_eq!(model_of(&spec), spec.model);
 }
+
+/// OpenCode works in `$PWD` rather than its real working folder, so a session's `PWD` is its own folder, never the
+/// agent's.
+#[cfg(unix)]
+#[tokio::test]
+async fn a_session_s_pwd_is_its_own_folder_not_the_agents() {
+    let dir = tempfile::tempdir().unwrap();
+    let lane = dir.path().join("lane");
+    std::fs::create_dir(&lane).unwrap();
+    let sink_path = dir.path().join("out.jsonl");
+    let file = open_sink(
+        &TranscriptSink {
+            path: sink_path.clone(),
+            lane: None,
+            append: false,
+            said: None,
+        },
+        &base_spec(&lane),
+    )
+    .unwrap();
+    // `printenv` reports `PWD` as it was handed over (a shell would set it again from the real folder).
+    let (bin, args) = (PathBuf::from("printenv"), vec!["PWD".to_string()]);
+    assert_ne!(std::env::var("PWD").ok().as_deref(), lane.to_str());
+    spawn_and_read(
+        spec(&bin, &args, &lane, None, Watch::default(), None),
+        Box::new(SessionReader::new(false)),
+        Some(file),
+    )
+    .await
+    .unwrap();
+    let written = std::fs::read_to_string(&sink_path).unwrap();
+    assert_eq!(written.lines().nth(1), lane.to_str(), "{written}");
+}
