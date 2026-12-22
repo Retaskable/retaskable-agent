@@ -148,7 +148,10 @@ pub fn label_of(text: &str) -> String {
     }
     // The ellipsis is one unit, so the words get one fewer than the limit.
     let head = truncate_utf16(&first, TITLE_MAX - 1);
+    // A head that ends where a word does (a space follows it) already holds whole words: keep them all.
+    let whole = first[head.len()..].starts_with(' ');
     let cut = match head.rfind(' ') {
+        _ if whole => head.as_str(),
         Some(at) if head[..at].encode_utf16().count() > 20 => &head[..at],
         _ => head.as_str(),
     };
@@ -395,6 +398,13 @@ mod tests {
             l.encode_utf16().count() <= 80 && l.ends_with('…') && !l.contains("wor…"),
             "{l}"
         );
+    }
+
+    #[test]
+    fn a_label_cut_where_a_word_ends_keeps_that_word() {
+        // 79 units of whole words, then a space: the last word fits and stays.
+        let text = format!("{} tail", "word ".repeat(15) + "word");
+        assert_eq!(label_of(&text), format!("{}…", "word ".repeat(15) + "word"));
     }
 
     fn good() -> Value {
