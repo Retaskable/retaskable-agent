@@ -33,6 +33,22 @@ pub fn truncate_utf16(s: &str, max: usize) -> String {
         .collect()
 }
 
+/// The last characters of `s` that fit in `max` UTF-16 units, counted as [`truncate_utf16`] does: one the limit falls
+/// inside is dropped.
+pub fn tail_utf16(s: &str, max: usize) -> String {
+    let mut used = 0;
+    let mut kept: Vec<char> = s
+        .chars()
+        .rev()
+        .take_while(|c| {
+            used += c.len_utf16();
+            used <= max
+        })
+        .collect();
+    kept.reverse();
+    kept.into_iter().collect()
+}
+
 /// The last (up to) `max_chars` characters of `s`, on a char boundary (`tail`).
 pub fn tail(s: &str, max_chars: usize) -> String {
     let chars: Vec<char> = s.chars().collect();
@@ -166,6 +182,15 @@ mod tests {
     fn capitalize_upper_cases_only_the_first_char() {
         assert_eq!(capitalize("élan vital"), "Élan vital");
         assert_eq!(capitalize(""), "");
+    }
+
+    #[test]
+    fn tail_utf16_counts_an_emoji_as_two_units_and_drops_one_the_limit_splits() {
+        assert_eq!(tail_utf16("abc", 5), "abc");
+        assert_eq!(tail_utf16("abcdef", 3), "def");
+        assert_eq!(tail_utf16("a😀b", 3), "😀b");
+        assert_eq!(tail_utf16("a😀b", 2), "b");
+        assert_eq!(tail_utf16("\u{FFFD}ab", 3), "\u{FFFD}ab");
     }
 
     #[test]

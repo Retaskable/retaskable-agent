@@ -328,22 +328,10 @@ pub enum Trigger {
 /// `text` cut to the store's limit for its field (`str`/`optStr` in shared/backlogRun.ts count UTF-16 units): a field too
 /// long is a 400 that would drop the whole report. `keep_end` keeps the last characters (a log's tail), else the first.
 fn cut(text: &str, max: usize, keep_end: bool) -> String {
-    let total: usize = text.chars().map(char::len_utf16).sum();
-    if total <= max {
-        return text.to_string();
-    }
-    // Whole characters only: one the limit falls inside is dropped, and a real U+FFFD in the text stays.
-    let mut used = 0;
-    let fits = |c: &char| {
-        used += c.len_utf16();
-        used <= max
-    };
     if keep_end {
-        let mut kept: Vec<char> = text.chars().rev().take_while(fits).collect();
-        kept.reverse();
-        kept.into_iter().collect()
+        crate::text::tail_utf16(text, max)
     } else {
-        text.chars().take_while(fits).collect()
+        crate::text::truncate_utf16(text, max)
     }
 }
 
