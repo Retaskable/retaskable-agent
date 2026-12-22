@@ -3,11 +3,10 @@ use crate::backlog::expert::{RowClaim, RowState};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-/// An in-process store: the rows and notes the real ops keep, with a switch for the store being out of reach.
+/// An in-process store: the rows the real ops keep, with a switch for the store being out of reach.
 #[derive(Default)]
 struct World {
     rows: Mutex<BTreeMap<String, Vec<ExpertRow>>>,
-    notes: Mutex<BTreeMap<String, ExpertFrom>>,
     down: AtomicBool,
     next: Mutex<u32>,
 }
@@ -97,19 +96,12 @@ impl QueueOps for Fake {
     async fn clear(&self, item: &str) -> Result<(), BacklogError> {
         self.check()?;
         self.0.rows.lock().unwrap().remove(item);
-        self.0.notes.lock().unwrap().remove(item);
-        Ok(())
-    }
-    async fn continues_set(&self, item: &str, from: &ExpertFrom) -> Result<(), BacklogError> {
-        self.check()?;
-        self.0.notes.lock().unwrap().insert(item.into(), from.clone());
         Ok(())
     }
     async fn list(&self) -> Result<QueueList, BacklogError> {
         self.check()?;
         Ok(QueueList {
             sessions: self.0.rows.lock().unwrap().clone(),
-            continues: self.0.notes.lock().unwrap().clone(),
         })
     }
 }
@@ -117,14 +109,6 @@ impl QueueOps for Fake {
 fn world() -> (Fake, Arc<World>) {
     let w = Arc::new(World::default());
     (Fake(w.clone()), w)
-}
-
-fn from() -> ExpertFrom {
-    ExpertFrom {
-        session_id: "s-1".into(),
-        title: "Chart".into(),
-        branch: None,
-    }
 }
 
 #[tokio::test]
@@ -252,42 +236,23 @@ async fn the_beat_takes_again_and_lets_go_of_a_row_another_computer_holds() {
 }
 
 #[tokio::test]
-async fn discard_clears_now_or_when_the_store_is_back_and_forgets_the_note() {
+async fn discard_clears_now_or_when_the_store_is_back() {
     let (fake, w) = world();
     let q = ExpertQueue::new(fake.clone(), "box");
     q.add("e-1", "x", "ada", &[], true).await.unwrap();
-    assert!(q.set_continued("e-1", from()).await);
     w.down.store(true, Ordering::SeqCst);
     q.clear("e-1").await;
-    assert!(q.continued_from("e-1").is_none());
     assert_eq!(fake.rows("e-1").len(), 1);
     w.down.store(false, Ordering::SeqCst);
     let pulled = q.pull().await.unwrap();
     assert!(!pulled.contains_key("e-1"));
     assert!(fake.rows("e-1").is_empty());
-    assert!(q.continued_from("e-1").is_none());
 }
 
 #[tokio::test]
-async fn a_continuation_note_not_sent_is_sent_by_the_next_pull() {
-    let (fake, w) = world();
-    let q = ExpertQueue::new(fake, "box");
-    w.down.store(true, Ordering::SeqCst);
-    assert!(!q.set_continued("e-1", from()).await);
-    assert_eq!(q.continued_from("e-1"), Some(from()));
-    assert!(q.pull().await.is_none());
-    w.down.store(false, Ordering::SeqCst);
-    q.pull().await.unwrap();
-    assert_eq!(w.notes.lock().unwrap().get("e-1"), Some(&from()));
-}
-
-#[tokio::test]
-async fn pull_reads_the_notes_another_computer_set_and_the_text_is_capped() {
-    let (fake, w) = world();
-    w.notes.lock().unwrap().insert("e-2".into(), from());
+async fn the_text_is_capped() {
+    let (fake, _) = world();
     let q = ExpertQueue::new(fake.clone(), "box");
-    q.pull().await.unwrap();
-    assert_eq!(q.continued_from("e-2"), Some(from()));
     let long = "x".repeat(5000);
     let m = q.add("e-2", &long, "ada", &[], true).await.unwrap();
     assert_eq!(m.text.chars().count(), 4000);

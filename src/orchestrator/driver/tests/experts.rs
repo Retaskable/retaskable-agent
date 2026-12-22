@@ -2,7 +2,6 @@
 //! host whose turns are scripted.
 use super::*;
 use crate::config::ProjectConfig;
-use crate::expert::claude_sessions::Continued;
 use crate::expert::{Question, Reply};
 use crate::implementer::publish::Published;
 use crate::orchestrator::driver::{ExpertHost, ExpertJob, HelperJob, Opened, ShipJob, TurnEnd, WorkRead};
@@ -39,13 +38,6 @@ struct Host {
     shipped: Mutex<Vec<ShipJob>>,
     ship_refused: Mutex<Option<String>>,
     question: Mutex<Option<Question>>,
-    /// The Claude Code sessions of this computer, by id.
-    claude: Mutex<std::collections::BTreeMap<String, Continued>>,
-    /// Whether the branch of a continued session is carried on, or why not, and each `carry_on` asked: (name, folder).
-    carry: Mutex<Option<String>>,
-    carried: Mutex<Vec<(String, String)>>,
-    /// Whether a continued session's file is still readable for its handover.
-    file_gone: AtomicBool,
     /// Each helper started: (number, lane, own, from); whether they wait for `helper_go` (or their stop), and why they
     /// fail while that is set.
     helper_runs: Mutex<Vec<(u32, u32, bool, String)>>,
@@ -154,25 +146,6 @@ impl ExpertHost for Host {
         self.parks.lock().unwrap().push(branch.to_string());
         let fails = self.park_fails.load(Ordering::SeqCst);
         async move { if fails { Err("push refused".into()) } else { Ok(()) } }.boxed()
-    }
-
-    fn continuing(&self, id: &str) -> Result<Continued, String> {
-        (self.claude.lock().unwrap().get(id).cloned())
-            .ok_or_else(|| "That Claude Code session isn't on this computer any more.".to_string())
-    }
-
-    fn carry_on(&self, _: &ProjectConfig, from: &Continued, name: &str) -> BoxFuture<'static, Result<(), String>> {
-        self.carried
-            .lock()
-            .unwrap()
-            .push((name.to_string(), from.folder.clone()));
-        let why = self.carry.lock().unwrap().clone();
-        async move { why.map_or(Ok(()), Err) }.boxed()
-    }
-
-    fn handover(&self, id: &str, request: &str) -> BoxFuture<'static, Option<String>> {
-        let made = (!self.file_gone.load(Ordering::SeqCst)).then(|| format!("HANDOVER of {id}\n{request}"));
-        async move { made }.boxed()
     }
 
     fn ship(&self, job: ShipJob) -> BoxFuture<'static, Result<Opened, String>> {
@@ -288,7 +261,6 @@ impl Ex {
             "ada",
             ExpertAction::Start {
                 request: request.into(),
-                continue_from: None,
                 engine: crate::engines::EngineId::Claude,
                 model: None,
             },
@@ -383,7 +355,6 @@ mod backlog;
 mod fake_store;
 use fake_store::{St, store};
 mod at_once;
-mod carry;
 mod engines;
 mod expert_only;
 mod helpers;

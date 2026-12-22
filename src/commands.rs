@@ -183,7 +183,6 @@ pub fn run(cmd: &Command, project: &str, seen: &mut Seen, view: &AgentView, exit
             expert::expert(cmd, project, view)
         }
         "session_history" => expert::session_history(cmd, project, view, data_dir),
-        "claude_sessions" => expert::claude_sessions(cmd, view),
         "link_project" => link::link_project(cmd, project, view),
         "backlog_link" => computer::backlog_link(cmd, view),
         "settings_request" => computer::settings_request(cmd),

@@ -1,19 +1,19 @@
-//! An expert session's pending messages and its continuation note, kept in the store
+//! An expert session's pending messages, kept in the store
 //! (docs/specs/expert-queue-on-server.md section 3.2; Retaskable.com's `agent/src/expert/queueStore.ts`) so the site
 //! can edit and cancel them with this computer offline. This computer takes the rows of the sessions it runs (the
 //! first taker wins), beats while it holds them and reports each as read. With the store out of reach it carries on
 //! from memory: a message it could not write keeps a `local-` id, and what it owes the store (rows it consumed, a
-//! continuation note, a discard) is sent when it is back. There is no queue file: the engine's own session files
+//! discard) is sent when it is back. There is no queue file: the engine's own session files
 //! never come here, and nothing is read from disk.
 //!
 //! The expert session (`orchestrator::driver::experts`) calls `add`, `take`, `done` and `clear`, runs `beat` every
 //! [`BEAT_MS`] and calls `pull` at start and with each beat (the store socket's `facts_changed` makes a beat due
-//! at once; with it down the beat stands in for it). `set_continued` notes the Claude Code session a session continues.
+//! at once; with it down the beat stands in for it).
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Mutex;
 
-use crate::backlog::expert::{ExpertFrom, ExpertRow, QueueList};
+use crate::backlog::expert::{ExpertRow, QueueList};
 use crate::backlog::{BacklogError, Client};
 use crate::telemetry::now_ms_u64 as now_ms;
 
@@ -56,7 +56,6 @@ pub trait QueueOps {
     async fn take(&self, item: &str, ids: &[String], machine: &str) -> Result<Vec<ExpertRow>, BacklogError>;
     async fn done(&self, item: &str, ids: &[String]) -> Result<bool, BacklogError>;
     async fn clear(&self, item: &str) -> Result<(), BacklogError>;
-    async fn continues_set(&self, item: &str, from: &ExpertFrom) -> Result<(), BacklogError>;
     async fn list(&self) -> Result<QueueList, BacklogError>;
 }
 
@@ -83,11 +82,6 @@ impl QueueOps for StoreQueue<'_> {
     }
     async fn clear(&self, item: &str) -> Result<(), BacklogError> {
         self.client.expert_queue_clear(self.repo_id, self.token, item).await
-    }
-    async fn continues_set(&self, item: &str, from: &ExpertFrom) -> Result<(), BacklogError> {
-        self.client
-            .expert_continues_set(self.repo_id, self.token, item, from)
-            .await
     }
     async fn list(&self) -> Result<QueueList, BacklogError> {
         self.client.expert_queue_list(self.repo_id, self.token, None).await
@@ -124,9 +118,6 @@ impl QueueOps for OwnedQueue {
     async fn clear(&self, item: &str) -> Result<(), BacklogError> {
         self.store().clear(item).await
     }
-    async fn continues_set(&self, item: &str, from: &ExpertFrom) -> Result<(), BacklogError> {
-        self.store().continues_set(item, from).await
-    }
     async fn list(&self) -> Result<QueueList, BacklogError> {
         self.store().list().await
     }
@@ -134,9 +125,6 @@ impl QueueOps for OwnedQueue {
 
 #[derive(Default)]
 struct State {
-    notes: BTreeMap<String, ExpertFrom>,
-    /// Notes the store has not heard yet.
-    unsent: BTreeSet<String>,
     /// Sessions the store has not heard were discarded.
     clearing: BTreeSet<String>,
     /// Rows this computer consumed whose `done` the store has not acknowledged: shown no more, sent when it can.
@@ -265,61 +253,17 @@ impl<S: QueueOps> ExpertQueue<S> {
         {
             let mut s = self.state();
             release(&mut s, item, None);
-            s.notes.remove(item);
-            s.unsent.remove(item);
             s.owed.remove(item);
             s.clearing.insert(item.to_string());
         }
         self.flush().await;
     }
 
-    /// The Claude Code session this one continues, when it does.
-    pub fn continued_from(&self, item: &str) -> Option<ExpertFrom> {
-        self.state().notes.get(item).cloned()
-    }
-
-    /// Notes the session continues `from`; whether the store has it (otherwise it is sent when reachable).
-    pub async fn set_continued(&self, item: &str, from: ExpertFrom) -> bool {
-        self.state().notes.insert(item.to_string(), from.clone());
-        let sent = self.ops.continues_set(item, &from).await.is_ok();
-        let mut s = self.state();
-        if sent {
-            s.unsent.remove(item);
-        } else {
-            s.unsent.insert(item.to_string());
-        }
-        sent
-    }
-
-    /// Sends what the store was owed, then reads every session's rows and notes: the rows by item, or `None` when
+    /// Sends what the store was owed, then reads every session's rows: the rows by item, or `None` when
     /// the store can't be read. Rows this computer consumed are left out.
     pub async fn pull(&self) -> Option<BTreeMap<String, Vec<Queued>>> {
         self.flush().await;
         let list = self.ops.list().await.ok()?;
-        let resend: Vec<(String, ExpertFrom)> = {
-            let mut s = self.state();
-            let pending: BTreeMap<String, ExpertFrom> = s
-                .notes
-                .iter()
-                .filter(|(id, _)| s.unsent.contains(*id))
-                .map(|(id, f)| (id.clone(), f.clone()))
-                .collect();
-            let mut notes: BTreeMap<String, ExpertFrom> = list
-                .continues
-                .iter()
-                .filter(|(id, _)| !s.clearing.contains(*id))
-                .map(|(id, f)| (id.clone(), f.clone()))
-                .collect();
-            notes.extend(pending.clone());
-            s.notes = notes;
-            pending
-                .into_iter()
-                .filter(|(id, _)| !list.continues.contains_key(id))
-                .collect()
-        };
-        for (id, from) in resend {
-            self.set_continued(&id, from).await;
-        }
         let s = self.state();
         Some(
             list.sessions

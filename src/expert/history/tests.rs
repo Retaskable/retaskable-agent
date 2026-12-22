@@ -121,57 +121,6 @@ fn newest_turns_first_up_to_the_limit_the_running_one_left_to_watch() {
 }
 
 #[test]
-fn a_continued_session_starts_with_its_claude_code_conversation() {
-    let dir = tempfile::tempdir().unwrap();
-    let file = dir.path().join("s1.jsonl");
-    let at = |s: u32| format!("2026-10-30T00:00:{s:02}.000Z");
-    let person = |text: &str, s: u32, more: Value| {
-        let mut v = json!({ "type": "user", "timestamp": at(s), "message": { "content": text } });
-        v.as_object_mut().unwrap().extend(more.as_object().unwrap().clone());
-        v.to_string()
-    };
-    let reply = |content: Value, s: u32, more: Value| {
-        let mut v = json!({ "type": "assistant", "timestamp": at(s), "message": { "content": content } });
-        v.as_object_mut().unwrap().extend(more.as_object().unwrap().clone());
-        v.to_string()
-    };
-    let lines = [
-        reply(json!([{ "type": "text", "text": "Before anyone spoke." }]), 0, json!({})),
-        person("<system-reminder>noise</system-reminder>Fix the login", 1, json!({})),
-        reply(
-            json!([{ "type": "text", "text": "Looking." }, { "type": "tool_use", "id": "t", "name": "Read", "input": { "file_path": "a.ts" } }]),
-            2,
-            json!({}),
-        ),
-        json!({ "type": "user", "timestamp": at(3), "message": { "content": [{ "type": "tool_result", "tool_use_id": "t", "content": "x" }] } }).to_string(),
-        reply(json!([{ "type": "text", "text": "A subagent's." }]), 4, json!({ "isSidechain": true })),
-        reply(json!([{ "type": "text", "text": "Fixed." }]), 5, json!({})),
-        person(
-            "<task-notification>\n<task-id>b1</task-id>\n<summary>Monitor \"PR #7\" ended</summary>\n<event>MERGED</event>\n</task-notification>",
-            5,
-            json!({ "origin": { "kind": "task-notification" } }),
-        ),
-        person("Thanks", 6, json!({})),
-    ];
-    std::fs::write(&file, lines.join("\n")).unwrap();
-    let turns = claude_turns(&file);
-    let shown: Vec<(Option<&str>, Vec<&str>)> = turns.iter().map(|t| (t.said.as_deref(), texts(t))).collect();
-    assert_eq!(
-        shown,
-        [
-            (
-                Some("Fix the login"),
-                vec!["Looking.", "Read: a.ts", "Fixed.", "Monitor \"PR #7\" ended · MERGED"]
-            ),
-            (Some("Thanks"), vec![]),
-        ]
-    );
-    assert_eq!(turns[1].at - turns[0].at, 5000);
-    let (picked, _) = pick_turns(&turns, Pick::default());
-    assert_eq!(picked.len(), 2, "a message with no reply yet is kept");
-}
-
-#[test]
 fn the_answer_is_turns_and_more() {
     let a = answer(&[turn(100, 1)], Pick::default());
     assert_eq!(
@@ -203,7 +152,6 @@ fn taken(text: &str) -> String {
 #[test]
 fn what_the_person_said_is_in_the_turns_for_them_alone() {
     let dir = tempfile::tempdir().unwrap();
-    let none = dir.path().join("none");
     let notice = json!({ "type": "user", "isReplay": true, "isSynthetic": true, "message": { "content": "A notice" } });
     let lines = [
         asked(10, "Fix the login"),
@@ -215,7 +163,7 @@ fn what_the_person_said_is_in_the_turns_for_them_alone() {
     ];
     std::fs::write(dir.path().join("s.jsonl"), lines.join("\n")).unwrap();
     let read = |by: &str, before: Option<i64>| {
-        let a = session(dir.path(), &none, None, by, before, None).unwrap();
+        let a = session(dir.path(), None, by, before, None).unwrap();
         (a["turns"].as_array().unwrap().iter())
             .map(|t| {
                 (
@@ -243,42 +191,9 @@ fn what_the_person_said_is_in_the_turns_for_them_alone() {
     let held = Held {
         started_by: "ada".into(),
         running: true,
-        continues: None,
     };
-    let a = session(dir.path(), &none, Some(&held), "ada", None, None).unwrap();
+    let a = session(dir.path(), Some(&held), "ada", None, None).unwrap();
     assert_eq!(a["turns"], json!([]));
-}
-
-#[test]
-fn a_continued_conversation_is_its_starters_alone() {
-    let dir = tempfile::tempdir().unwrap();
-    let (runs, claude) = (dir.path().join("runs"), dir.path().join("projects"));
-    std::fs::create_dir_all(&runs).unwrap();
-    std::fs::create_dir_all(claude.join("p")).unwrap();
-    std::fs::write(
-        runs.join("s.jsonl"),
-        [meta(4_000_000_000_000), said("Mine.")].join("\n"),
-    )
-    .unwrap();
-    let asked = json!({ "type": "user", "timestamp": "2026-10-01T10:00:00.000Z", "message": { "role": "user", "content": "Fix the login" } });
-    std::fs::write(claude.join("p").join("7f3a.jsonl"), asked.to_string()).unwrap();
-    let held = Held {
-        started_by: "ada".into(),
-        running: false,
-        continues: Some("7f3a".into()),
-    };
-    let turns = |held: Option<&Held>, by: &str| {
-        let a = session(&runs, &claude, held, by, None, None).unwrap();
-        a["turns"].as_array().unwrap().len()
-    };
-    assert_eq!(turns(Some(&held), "ada"), 2);
-    assert_eq!(turns(Some(&held), "grace"), 1);
-    assert_eq!(turns(None, "ada"), 1, "after a restart who started it isn't known");
-    // A running turn with no file yet takes nothing from the earlier conversation.
-    let held = Held { running: true, ..held };
-    let empty = dir.path().join("none");
-    let a = session(&empty, &claude, Some(&held), "ada", None, None).unwrap();
-    assert_eq!(a["turns"].as_array().unwrap().len(), 1);
 }
 
 #[test]
@@ -287,11 +202,10 @@ fn a_turn_with_its_result_is_kept_though_the_snapshot_still_says_running() {
     let held = Held {
         started_by: "ada".into(),
         running: true,
-        continues: None,
     };
     let turns = |lines: &[String]| {
         std::fs::write(dir.path().join("s.jsonl"), lines.join("\n")).unwrap();
-        let a = session(dir.path(), dir.path(), Some(&held), "ada", None, None).unwrap();
+        let a = session(dir.path(), Some(&held), "ada", None, None).unwrap();
         a["turns"].as_array().unwrap().len()
     };
     let result = json!({ "type": "result", "subtype": "success", "result": "Done." }).to_string();
