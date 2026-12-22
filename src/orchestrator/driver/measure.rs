@@ -349,3 +349,81 @@ fn outcome_name(outcome: &RunOutcome) -> &'static str {
         RunOutcome::Limited { .. } => "limited",
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    fn change(pr: Option<u64>, url: Option<&str>) -> Change {
+        Change {
+            pr,
+            url: url.map(String::from),
+        }
+    }
+
+    #[test]
+    fn a_change_given_as_a_number_has_a_pr_and_no_url() {
+        assert_eq!(Change::of_value(&json!(42)), change(Some(42), None));
+        assert_eq!(Change::of_value(&json!(" 42 ")), change(Some(42), None));
+    }
+
+    #[test]
+    fn a_change_given_as_a_url_has_its_number_from_the_last_path_segment_even_with_a_trailing_slash() {
+        let url = "https://github.com/o/r/pull/42";
+        assert_eq!(Change::of_value(&json!(url)), change(Some(42), Some(url)));
+        let slashed = "https://github.com/o/r/pull/42/";
+        assert_eq!(Change::of_value(&json!(slashed)), change(Some(42), Some(slashed)));
+    }
+
+    #[test]
+    fn a_short_reference_has_its_number_after_the_hash_and_no_url() {
+        assert_eq!(Change::of_value(&json!("o/r#7")), change(Some(7), None));
+    }
+
+    #[test]
+    fn a_record_prefers_its_number_and_falls_back_to_its_url() {
+        let url = "https://github.com/o/r/pull/9";
+        assert_eq!(
+            Change::of_value(&json!({"number": 5, "url": url})),
+            change(Some(5), None)
+        );
+        assert_eq!(Change::of_value(&json!({"url": url})), change(Some(9), Some(url)));
+    }
+
+    #[test]
+    fn a_change_that_names_no_number_is_unknown_not_a_panic() {
+        assert_eq!(Change::of_value(&json!("not-a-change")), change(None, None));
+        assert_eq!(Change::of_value(&json!("   ")), Change::default());
+        assert_eq!(Change::of_value(&json!(null)), Change::default());
+        assert_eq!(Change::of_value(&json!({"other": 1})), Change::default());
+    }
+
+    #[test]
+    fn a_runs_result_overrides_what_was_known_and_an_empty_url_does_not() {
+        let known = change(Some(1), Some("https://example.test/pull/1"));
+        let got = known
+            .clone()
+            .with_result(&json!({"prNumber": 2, "prUrl": "https://example.test/pull/2"}));
+        assert_eq!(got, change(Some(2), Some("https://example.test/pull/2")));
+
+        assert_eq!(known.clone().with_result(&json!({"prUrl": ""})), known);
+        assert_eq!(known.clone().with_result(&json!({})), known);
+        assert_eq!(known.clone().with_result(&json!({"prNumber": "2"})), known);
+    }
+
+    #[test]
+    fn every_run_kind_has_the_name_the_store_uses() {
+        let names = [
+            (RunKind::Plan, "plan"),
+            (RunKind::Build, "build"),
+            (RunKind::Fix, "fix"),
+            (RunKind::Watch, "watch"),
+            (RunKind::Merge, "merge"),
+            (RunKind::Look, "look"),
+        ];
+        for (kind, name) in names {
+            assert_eq!(kind_name(kind), name);
+        }
+    }
+}
