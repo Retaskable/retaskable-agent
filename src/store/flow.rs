@@ -109,13 +109,13 @@ pub struct BuiltTryout {
 }
 
 impl TryOut {
-    /// The try-out as the store takes it (`shared/itemDetails.ts`: `what` up to 2000 characters, 50 steps of up to 2000).
+    /// The try-out as the store takes it (`shared/itemDetails.ts`: `what` up to 2000 UTF-16 units, as the store counts a text, 50 steps of up to 2000).
     pub fn fitted(&self) -> TryOut {
         TryOut {
-            what: crate::text::truncate(&self.what, 2000),
+            what: crate::text::truncate_utf16(&self.what, 2000),
             steps: (self.steps.iter())
                 .take(50)
-                .map(|s| crate::text::truncate(s, 2000))
+                .map(|s| crate::text::truncate_utf16(s, 2000))
                 .collect(),
         }
     }
@@ -223,6 +223,17 @@ mod tests {
         assert_eq!(fitted.what.chars().count(), 2000);
         assert_eq!(fitted.steps.len(), 50);
         assert!(fitted.steps.iter().all(|s| s.chars().count() == 2000));
+    }
+
+    #[test]
+    fn a_tryout_is_cut_in_utf16_units_as_the_store_counts_them() {
+        let tryout = TryOut {
+            what: "😀".repeat(1500),
+            steps: vec!["😀".repeat(1500)],
+        };
+        let fitted = tryout.fitted();
+        assert_eq!(fitted.what.encode_utf16().count(), 2000);
+        assert_eq!(fitted.steps[0].encode_utf16().count(), 2000);
     }
 
     #[test]
