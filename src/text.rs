@@ -253,7 +253,7 @@ mod tests {
     #[test]
     fn iso8601_in_and_ago_move_the_clock_the_right_way_and_read_back_as_utc() {
         use std::time::Duration;
-        use time::{format_description::well_known::Rfc3339, OffsetDateTime};
+        use time::{OffsetDateTime, format_description::well_known::Rfc3339};
         let parse = |s: String| {
             assert!(s.ends_with('Z'), "{s} is UTC");
             OffsetDateTime::parse(&s, &Rfc3339).unwrap()
