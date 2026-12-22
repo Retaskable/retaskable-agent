@@ -35,7 +35,7 @@ pub struct Transcript {
 /// An `Engine` for `engine_id`, falling back to Claude Code when that engine isn't built yet
 /// (e.g. a transcript recorded `"cursor"` before that engine existed in this port) — reading a
 /// transcript back should degrade, never panic, over a session it can't fully re-describe.
-fn engine_for(engine_id: EngineId) -> Box<dyn Engine> {
+pub(crate) fn engine_for(engine_id: EngineId) -> Box<dyn Engine> {
     engine_of(Some(engine_id)).unwrap_or_else(|_| Box::new(ClaudeEngine))
 }
 
