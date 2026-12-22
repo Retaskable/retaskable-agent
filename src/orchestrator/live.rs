@@ -41,6 +41,8 @@ pub struct HeldItem {
     pub expert: Option<serde_json::Value>,
     /// What `session_history` needs of an expert session. Never sent: the snapshot leaves it out.
     pub held: Option<crate::expert::history::Held>,
+    /// An expert session's row in the snapshot's `sessions`, while a turn of it runs.
+    pub session: Option<serde_json::Value>,
 }
 
 /// The backlog could not be reached (or answered something unreadable) on the last pass.

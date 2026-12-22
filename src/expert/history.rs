@@ -138,12 +138,36 @@ pub fn engine_of_meta(meta: &Value) -> EngineId {
     crate::engines::engine::engine_id_from_str(meta.get("engine").and_then(Value::as_str))
 }
 
-/// [`steps`] for a line of a run on `engine`: Claude Code's as before, any other engine's by its own `summarize`.
+/// [`steps`] for a line of a run on `engine`: Claude Code's as before, any other engine's by its own `summarize`. A reply
+/// that ends with the turn's answer as a JSON block (every engine but Claude Code hands its result over that way) shows its
+/// prose, then the answer as the item's history has it (`answer_line`), never the JSON itself.
 pub fn steps_on(engine: EngineId, ev: &Value, at: i64) -> Vec<SessionEvent> {
     if engine == EngineId::Claude {
         return steps(ev, at);
     }
-    crate::engines::transcripts::engine_for(engine).summarize(ev, at)
+    let engine = crate::engines::transcripts::engine_for(engine);
+    let steps = engine.summarize(ev, at);
+    let Some((answer, prose)) = engine.reply_text(ev).as_deref().and_then(answer_in) else {
+        return steps;
+    };
+    let text = |text: String| SessionEvent {
+        at,
+        kind: EventKind::Text,
+        text,
+    };
+    let prose = Some(prose.trim()).filter(|p| !p.is_empty()).map(|p| text(clip(p, 800)));
+    let answer = Some(answer).filter(|a| !a.is_empty()).map(text);
+    (prose.into_iter().chain(answer))
+        .chain(steps.into_iter().filter(|s| s.kind != EventKind::Text))
+        .collect()
+}
+
+/// The answer line of a reply that ends with an expert turn's result (an object with its `summary`), and the reply's
+/// text without it. `None` for any other reply, JSON or not.
+fn answer_in(reply: &str) -> Option<(String, String)> {
+    let (result, prose) = crate::engines::split_json(reply)?;
+    result.get("summary")?.as_str()?;
+    Some((super::answer_line(&super::parse(&result)), prose))
 }
 
 /// What one line of a session's run shows: its steps, and, where the turn ends, the answer it handed over, as the item's

@@ -164,6 +164,10 @@ impl Engine for CursorEngine {
     fn summarize(&self, event: &Value, at: i64) -> Vec<SessionEvent> {
         result::summarize_cursor(event, at)
     }
+
+    fn reply_text(&self, event: &Value) -> Option<String> {
+        (event.get("type").and_then(Value::as_str) == Some("assistant")).then(|| result::assistant_text(event))
+    }
 }
 
 #[cfg(test)]

@@ -264,6 +264,14 @@ impl Engine for SmartCoderEngine {
     fn summarize(&self, event: &Value, at: i64) -> Vec<SessionEvent> {
         smart_coder_summarize(event, at)
     }
+
+    /// A model turn's reply, or, when the turn writes the result file, that file's content.
+    fn reply_text(&self, event: &Value) -> Option<String> {
+        (event_type(event) == "ModelTurn").then(|| {
+            let raw = str_of(event, "raw");
+            result_call_content(raw).unwrap_or_else(|| raw.to_string())
+        })
+    }
 }
 
 #[cfg(test)]

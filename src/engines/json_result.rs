@@ -32,6 +32,24 @@ pub(super) fn extract_json(text: &str) -> Option<Value> {
     None
 }
 
+/// [`extract_json`]'s object and the text around it, with the fenced block (or the object) taken out: how a reply that ends
+/// with its result reads as prose plus that result. `None` when the text holds no JSON object.
+pub(crate) fn split_json(text: &str) -> Option<(Value, String)> {
+    let fences: Vec<regex::Captures> = FENCE.captures_iter(text).collect();
+    for c in fences.iter().rev() {
+        if let Ok(v @ Value::Object(_)) = serde_json::from_str(c.get(1)?.as_str()) {
+            let whole = c.get(0)?;
+            return Some((v, format!("{}{}", &text[..whole.start()], &text[whole.end()..])));
+        }
+    }
+    for object in top_level_objects(text).iter().rev() {
+        if let (Ok(v @ Value::Object(_)), Some(at)) = (serde_json::from_str(object), text.rfind(object.as_str())) {
+            return Some((v, format!("{}{}", &text[..at], &text[at + object.len()..])));
+        }
+    }
+    None
+}
+
 /// Balanced `{…}` spans that start outside any other object (`topLevelObjects`).
 fn top_level_objects(text: &str) -> Vec<String> {
     let mut out = Vec::new();
@@ -213,6 +231,20 @@ mod tests {
             Some(json!({"ok": true}))
         );
         assert_eq!(extract_json("nothing here"), None);
+    }
+
+    #[test]
+    fn split_json_takes_the_result_out_of_the_text_around_it() {
+        assert_eq!(
+            split_json("Done.\n```json\n{\"summary\":\"s\"}\n```\n"),
+            Some((json!({"summary": "s"}), "Done.\n\n".to_string()))
+        );
+        assert_eq!(
+            split_json("so {\"a\":1} and {\"b\":2} end"),
+            Some((json!({"b": 2}), "so {\"a\":1} and  end".to_string()))
+        );
+        assert_eq!(split_json("```json\n[1]\n```"), None, "only an object is a result");
+        assert_eq!(split_json("nothing"), None);
     }
 
     // check_schema

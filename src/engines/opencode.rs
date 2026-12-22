@@ -164,6 +164,12 @@ impl Engine for OpenCodeEngine {
     fn summarize(&self, event: &Value, at: i64) -> Vec<SessionEvent> {
         opencode_summarize(event, at)
     }
+
+    fn reply_text(&self, event: &Value) -> Option<String> {
+        (event_type(event) == "text")
+            .then(|| part(event).get("text").and_then(Value::as_str))?
+            .map(str::to_string)
+    }
 }
 
 #[cfg(test)]

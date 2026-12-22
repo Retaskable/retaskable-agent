@@ -26,6 +26,7 @@ impl ProjectLoop {
                     || crate::chore_items::item_kind(i).is_some(),
                 expert: None,
                 held: None,
+                session: None,
             })
             .collect();
         // A chore item is not in the store's list: it is this computer's own.
@@ -42,6 +43,7 @@ impl ProjectLoop {
                 chore: true,
                 expert: None,
                 held: None,
+                session: None,
             })
         }));
         out.extend(self.expert_items());
