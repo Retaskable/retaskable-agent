@@ -239,6 +239,8 @@ async fn session(
             },
             Ok(()) = checks_changed.changed() => {
                 last_hello = view.hello_on(project, &cloud.url).await;
+                // The snapshot's `expertEngines` comes from the checks too: send it next (expert-chat.md).
+                live_due = Some(tokio::time::Instant::now());
                 Some(last_hello.clone())
             },
             Ok(()) = links_changed.changed() => {

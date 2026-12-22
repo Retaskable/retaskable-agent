@@ -2,7 +2,7 @@
 use super::*;
 
 #[tokio::test]
-async fn hello_is_sent_again_when_the_setup_checks_change_and_not_when_a_rerun_is_equal() {
+async fn hello_and_snapshot_are_sent_again_when_the_setup_checks_change_and_not_when_a_rerun_is_equal() {
     changed_checks().await;
 }
 
@@ -18,7 +18,7 @@ async fn changed_checks() {
                 git: c(),
                 gh_installed: c(),
                 gh: c(),
-                claude: c(),
+                claude: if ok { SetupCheck::pass("2") } else { c() },
                 claude_signed_in: if ok { SetupCheck::pass("in") } else { c() },
                 cursor: c(),
                 pi: None,
@@ -45,11 +45,18 @@ async fn changed_checks() {
     let hello = read_not_alive(&mut a).await;
     assert_eq!(hello["type"], "hello");
     assert_eq!(hello["checks"]["claudeSignedIn"]["ok"], Value::Null);
+    // The snapshot follows with the engines the checks passed: none yet.
+    let snap = read_not_alive(&mut a).await;
+    assert_eq!(snap["type"], "snapshot");
+    assert_eq!(snap["state"]["expertEngines"], json!([]));
     v.checks.run_now().await; // equal: nothing sent
     signed_in.store(true, std::sync::atomic::Ordering::SeqCst);
     v.checks.run_now().await;
     let hello = read_not_alive(&mut a).await;
     assert_eq!(hello["type"], "hello");
     assert_eq!(hello["checks"]["claudeSignedIn"]["ok"], true);
+    let snap = read_not_alive(&mut a).await;
+    assert_eq!(snap["type"], "snapshot");
+    assert_eq!(snap["state"]["expertEngines"][0]["engine"], "claude");
     c.stop(Duration::from_secs(1)).await;
 }
