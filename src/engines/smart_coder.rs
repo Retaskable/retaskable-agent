@@ -11,7 +11,7 @@ use serde_json::{Value, json};
 use super::engine::{
     Engine, EngineId, EngineReader, EventKind, SessionEvent, SessionResult, SessionSpec, exited_without_result,
 };
-use super::json_result::{final_text_result, has_fenced_json};
+use super::json_result::{event_type, final_text_result, has_fenced_json};
 use super::resolve::resolve_smart_coder;
 use crate::text::{clip, collapse_and_clip, is_blank};
 
@@ -96,10 +96,6 @@ fn result_call_content(raw: &str) -> Option<String> {
         .map(str::to_string)
 }
 
-fn kind(event: &Value) -> &str {
-    event.get("type").and_then(Value::as_str).unwrap_or("")
-}
-
 fn str_of<'a>(event: &'a Value, key: &str) -> &'a str {
     event.get(key).and_then(Value::as_str).unwrap_or("")
 }
@@ -132,7 +128,7 @@ fn stop_text(reason: &Value) -> Option<String> {
 
 fn smart_coder_summarize(event: &Value, at: i64) -> Vec<SessionEvent> {
     let one = |kind, text: String| vec![SessionEvent { at, kind, text }];
-    match kind(event) {
+    match event_type(event) {
         "ModelTurn" if !is_blank(str_of(event, "raw")) => one(EventKind::Text, clip(str_of(event, "raw").trim(), 800)),
         "ToolCall" => {
             let arg = str_of(event, "arg");
@@ -196,7 +192,7 @@ impl SmartCoderReader {
 impl EngineReader for SmartCoderReader {
     fn line(&mut self, line: &str, known_session_id: &str) -> Option<SessionResult> {
         let event: Value = serde_json::from_str(line).ok()?;
-        match kind(&event) {
+        match event_type(&event) {
             "ModelTurn" => {
                 let raw = str_of(&event, "raw");
                 if let Some(content) = result_call_content(raw) {

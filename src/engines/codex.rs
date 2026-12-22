@@ -20,7 +20,7 @@ use super::engine::{
     Engine, EngineId, EngineReader, EventKind, SessionEvent, SessionResult, SessionSpec, SessionStart, Tokens,
     exited_without_result,
 };
-use super::json_result::{check_schema, extract_json, fenced_json_instructions};
+use super::json_result::{check_schema, event_type, extract_json, fenced_json_instructions};
 use super::resolve::resolve_codex;
 use crate::text::{clip, is_blank};
 
@@ -134,7 +134,7 @@ fn text_of(v: Option<&Value>) -> String {
 /// `codexSummarize(ev, at)`: messages, a command as it starts, an edit's paths, MCP calls, web
 /// searches and the end of a turn.
 fn codex_summarize(ev: &Value, at: i64) -> Vec<SessionEvent> {
-    let ev_type = ev.get("type").and_then(Value::as_str).unwrap_or("");
+    let ev_type = event_type(ev);
     let item = ev.get("item");
     let item_type = item.and_then(|i| i.get("type")).and_then(Value::as_str).unwrap_or("");
     let field = |key: &str| item.and_then(|i| i.get(key));
@@ -279,7 +279,7 @@ impl CodexReader {
 impl EngineReader for CodexReader {
     fn line(&mut self, line: &str, known_session_id: &str) -> Option<SessionResult> {
         let ev: Value = serde_json::from_str(line).ok()?;
-        let ev_type = ev.get("type").and_then(Value::as_str).unwrap_or("");
+        let ev_type = event_type(&ev);
         match ev_type {
             "thread.started" => {
                 if let Some(thread) = ev.get("thread_id").and_then(Value::as_str).filter(|t| !t.is_empty()) {
