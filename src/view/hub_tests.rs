@@ -61,6 +61,11 @@ fn busy() -> AgentView {
             chore: true,
             expert: None,
             held: None,
+            // A running expert turn's row: the hub takes it as a `session`, with no events.
+            session: Some(serde_json::json!({
+                "id": "i1", "itemId": "i1", "role": "implementer", "engine": "pi", "model": "",
+                "lane": 1, "startedAt": 1_700_000_000_000u64, "costUsd": null,
+            })),
         }],
     );
     v.restart.ask(crate::restart::Why {
@@ -80,6 +85,13 @@ fn the_snapshot_passes_what_the_hub_checks_before_setup_while_idle_and_while_bus
         check(&snap).unwrap_or_else(|e| panic!("{e}: {snap}"));
         assert!(snap.to_string().len() < MAX_STATE_BYTES);
     }
+    // The busy one's running expert turn is its one session, listed by its item's id.
+    let sessions = &busy().snapshot("a", dir.path())["state"]["sessions"];
+    assert_eq!(sessions.as_array().map(Vec::len), Some(1), "{sessions}");
+    assert_eq!(
+        (sessions[0]["id"].as_str(), sessions[0]["itemId"].as_str()),
+        (Some("i1"), Some("i1"))
+    );
 }
 
 #[tokio::test]

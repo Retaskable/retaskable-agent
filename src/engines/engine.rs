@@ -419,6 +419,12 @@ pub trait Engine: Send + Sync {
     /// Turns one stored transcript line back into events, for reading a run back
     /// (`summarize(ev, at)` in `engine.ts`; `readTranscripts`).
     fn summarize(&self, event: &Value, at: i64) -> Vec<SessionEvent>;
+    /// The whole text of the model's message this transcript line carries, uncut, when it is one: where an engine with no
+    /// native structured output ends its reply with the result's fenced block. `None` for any other line, and for Claude
+    /// Code, whose result is its own `structured_output`.
+    fn reply_text(&self, _event: &Value) -> Option<String> {
+        None
+    }
     /// Its process can linger after the result (a sandboxed child still running), so the runner ends
     /// it a moment after one, and the result stands (`endsOnResult`; Codex).
     fn ends_on_result(&self) -> bool {

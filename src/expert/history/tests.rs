@@ -326,3 +326,40 @@ fn a_run_on_another_engine_is_read_in_that_engines_shape() {
         .is_empty()
     );
 }
+
+#[test]
+fn a_reply_ending_with_the_result_block_shows_its_prose_then_the_answer_not_the_json() {
+    let summary = "Created `notes.txt` with apple. ".repeat(40);
+    let reply = format!(
+        "Done, here it is.\n```json\n{}\n```",
+        json!({ "summary": summary.trim() })
+    );
+    let pi = json!({ "type": "message_end", "message": { "role": "assistant", "content": [{ "type": "text", "text": reply }] } });
+    let steps = steps_on(EngineId::Pi, &pi, 7);
+    let texts: Vec<&str> = steps.iter().map(|e| e.text.as_str()).collect();
+    assert_eq!(
+        texts,
+        ["Done, here it is.", summary.trim()],
+        "the whole answer, past the 800 a step is cut to"
+    );
+    assert!(steps.iter().all(|e| e.kind == EventKind::Text && e.at == 7));
+    // A question is said after the summary, as the item's history has it.
+    let asks = json!({ "type": "text", "part": { "type": "text", "text": json!({
+        "summary": "Looked", "question": { "question": "Which one?", "options": [] } }).to_string() } });
+    let texts: Vec<String> = steps_on(EngineId::OpenCode, &asks, 0)
+        .into_iter()
+        .map(|e| e.text)
+        .collect();
+    assert_eq!(texts, ["Looked\nAsks: Which one?"]);
+    // smart-coder's result file write reads the same way.
+    let sc = json!({ "type": "ModelTurn", "raw": json!({ "path": ".retaskable-result.json", "content": "{\"summary\":\"Did it\"}" }).to_string() });
+    let texts: Vec<String> = steps_on(EngineId::SmartCoder, &sc, 0)
+        .into_iter()
+        .map(|e| e.text)
+        .collect();
+    assert_eq!(texts, ["Did it"]);
+    // Text with no result in it, or JSON that isn't one, shows as it was.
+    let plain = json!({ "type": "message_end", "message": { "role": "assistant", "content": "Reading {\"a\": 1}" } });
+    let texts: Vec<String> = steps_on(EngineId::Pi, &plain, 0).into_iter().map(|e| e.text).collect();
+    assert_eq!(texts, ["Reading {\"a\": 1}"]);
+}

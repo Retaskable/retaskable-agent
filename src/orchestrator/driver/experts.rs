@@ -182,6 +182,8 @@ struct Turn {
     ids: Vec<String>,
     /// Its open input, while it takes messages as it works (`steer.rs`).
     steering: Option<steer::Steering>,
+    /// When it began (ms since the epoch): the `startedAt` of its row in the snapshot's `sessions`.
+    started_ms: u64,
 }
 
 struct Session {
@@ -413,6 +415,26 @@ fn by_json(engine: EngineId, picked: Option<&str>, local: Option<String>) -> Val
     by
 }
 
+/// The snapshot's `sessions` row of a session whose turn runs (expert-chat.md, "Live steps"): its id is the item's, which
+/// the site sends back in `watch` and `connector/watching.rs` follows as the item's run folder; `role` is `implementer`, the
+/// row the Expert screen looks for. Its steps are never in it: they go up as `session_events` to whoever watches.
+fn session_row(item: &str, lane: Option<u32>, started_ms: u64, by: &Value) -> Value {
+    json!({
+        "id": item,
+        "itemId": item,
+        "role": "implementer",
+        "engine": by["engine"],
+        "model": by.get("model").and_then(Value::as_str).unwrap_or_default(),
+        "lane": lane.unwrap_or(0),
+        "startedAt": started_ms,
+        "costUsd": null,
+    })
+}
+
+fn now_ms() -> u64 {
+    (std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)).map_or(0, |d| d.as_millis() as u64)
+}
+
 fn driven<'a>(ex: &'a mut Experts, item: &str, by: &str) -> Result<&'a mut Session, String> {
     let s = (ex.sessions.get_mut(item)).ok_or_else(|| format!("There's no expert session {item} here."))?;
     match expert::driver_refusal(&s.started_by, by) {
@@ -452,6 +474,7 @@ impl ProjectLoop {
                     s.model.as_deref(),
                     crate::engines::all_local::local_model(s.engine),
                 );
+                let session = (s.turn.as_ref()).map(|t| session_row(id, s.lane, t.started_ms, &expert["by"]));
                 HeldItem {
                     id: id.clone(),
                     title: s.title.clone(),
@@ -459,6 +482,7 @@ impl ProjectLoop {
                     lane: s.lane,
                     branch: s.branch.clone(),
                     expert: Some(expert),
+                    session,
                     held: Some(history::Held {
                         started_by: s.started_by.clone(),
                         running: s.turn.is_some(),
@@ -709,24 +733,22 @@ async fn start(
         }
     }
     let (id, added) = added.ok_or("Couldn't find a free id for the session.")?;
-    // The added lane (one a computer): with another session in it this one starts parked, its request not sent.
+    // The added lane (one a computer): with another session in it this one waits, parked, with its request queued, and
+    // its first turn runs that request once the lane is free (`start_turns`).
     let lane = pool.claim_added(cx.holder(&id));
     let mut queue = Vec::new();
-    if let Some(lane) = lane {
-        match cx.queue.add(&id, request, by, &[], false).await {
-            Ok(first) => queue.push(first),
-            Err(e) => {
+    match cx.queue.add(&id, request, by, &[], false).await {
+        Ok(first) => queue.push(first),
+        Err(e) => {
+            if let Some(lane) = lane {
                 pool.release(lane, &cx.holder(&id));
-                let _ = cx.drop_item(&id, &added.token).await;
-                return Err(format!("{e}"));
             }
+            let _ = cx.drop_item(&id, &added.token).await;
+            return Err(format!("{e}"));
         }
-    } else {
-        let why = format!(
-            "{} The session is parked and your request wasn't sent: send it again to try.",
-            expert::ADDED_LANE_TAKEN
-        );
-        cx.note(&id, &added.token, &why).await;
+    }
+    if lane.is_none() {
+        cx.note(&id, &added.token, expert::WAITS_FOR_ADDED_LANE).await;
     }
     let mut session = Session::new(
         by.to_string(),
@@ -1019,6 +1041,7 @@ fn begin_turn(
         stop,
         ids: row.into_iter().map(|r| r.id).collect(),
         steering,
+        started_ms: now_ms(),
     });
 }
 

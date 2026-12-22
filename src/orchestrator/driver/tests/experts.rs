@@ -364,6 +364,13 @@ impl Ex {
         items.iter().find(|i| i.id == item)?.expert.clone()
     }
 
+    /// The item's row for the snapshot's `sessions`.
+    fn session(&self, item: &str) -> Option<Value> {
+        let live = self.rig.live.snapshot();
+        let items = &live.projects.get("p0")?.items;
+        items.iter().find(|i| i.id == item)?.session.clone()
+    }
+
     fn detail(&self, item: &str) -> Option<String> {
         self.expert(item)?["detail"].as_str().map(String::from)
     }
@@ -442,6 +449,33 @@ async fn a_start_adds_the_session_runs_its_first_turn_and_answers_with_the_id() 
     );
     assert_eq!(x.st.count("expert_queue_done"), 1);
     assert_eq!(x.st.rows.lock().unwrap().len(), 0);
+}
+
+#[tokio::test]
+async fn a_running_turn_lists_the_session_by_its_item_id_so_the_site_watches_it() {
+    let mut x = ex().await;
+    x.host.hold.store(true, Ordering::SeqCst);
+    x.start("s1", "Fix it");
+    x.until("the turn running", |x| x.jobs().len() == 1).await;
+    x.until("its row", |x| x.session(ID).is_some()).await;
+    let row = x.session(ID).unwrap();
+    assert_eq!((row["id"].as_str(), row["itemId"].as_str()), (Some(ID), Some(ID)));
+    assert_eq!(row["role"], "implementer");
+    assert_eq!(
+        (row["engine"].as_str(), row["model"].as_str()),
+        (Some("claude"), Some("sonnet"))
+    );
+    assert_eq!(row["lane"], json!(x.lane_of(ID).unwrap()));
+    assert!(row["startedAt"].as_u64().is_some_and(|t| t > 0), "{row}");
+    assert!(
+        row.get("events").is_none(),
+        "steps go up as session_events, never in the row"
+    );
+    x.host.hold.store(false, Ordering::SeqCst);
+    x.host.go.notify_one();
+    x.until("the turn over", |x| x.detail(ID).as_deref() == Some("expert_idle"))
+        .await;
+    assert_eq!(x.session(ID), None, "an idle session has no row: it isn't running");
 }
 
 #[tokio::test]
@@ -729,7 +763,7 @@ fn hold_added(x: &mut Ex) -> crate::lane_pool::Holder {
 }
 
 #[tokio::test]
-async fn with_the_added_lane_held_a_start_adds_a_parked_session_and_says_why() {
+async fn with_the_added_lane_held_a_start_waits_parked_and_runs_its_request_once_the_lane_is_free() {
     let mut x = ex_lanes(1).await;
     let other = hold_added(&mut x);
     x.start("s1", "Fix it");
@@ -742,31 +776,30 @@ async fn with_the_added_lane_held_a_start_adds_a_parked_session_and_says_why() {
     assert_eq!(x.st.count("add"), 1);
     x.quiet().await;
     assert_eq!((x.detail(ID).as_deref(), x.lane_of(ID)), (Some("expert_parked"), None));
-    assert!(
-        x.jobs().is_empty() && x.st.count("expert_queue_add") == 0,
-        "the request isn't sent"
-    );
+    assert!(x.jobs().is_empty(), "nothing runs while the lane is held");
+    assert_eq!(x.st.count("expert_queue_add"), 1, "the request is kept");
     let said: Vec<String> = (x.st.args("report").iter())
         .filter_map(|n| n["note"].as_str().map(String::from))
         .collect();
     assert_eq!(
         said,
         [
-            "Another expert session has this computer's added lane: park or finish it first. The session is parked and your request wasn't sent: send it again to try."
+            "Another expert session has this computer's added lane: this one waits, parked, and starts on your request once that one is parked or finished."
         ]
     );
-    // A message is refused the same way until the lane is free, then takes it, on a fresh branch from the base.
+    // A message is refused while the lane is held.
     x.say("m1", ID, "again", false);
     let a = x.answer("m1").await;
     assert_eq!(
         a["reason"],
         "Another expert session has this computer's added lane: park or finish it first."
     );
+    // Once it is free, the first turn runs the request it started with, on a fresh branch from the base.
     assert!(x.rig.machine.pool.release(x.rig.machine.pool.added_lane(), &other));
-    x.say("m2", ID, "again", false);
-    x.answer("m2").await;
     x.until("its turn", |x| x.jobs().len() == 1).await;
-    assert!(x.jobs()[0].prepare && !x.jobs()[0].from_branch);
+    let job = &x.jobs()[0];
+    assert_eq!(job.message, "Fix it");
+    assert!(job.prepare && !job.from_branch);
     assert_eq!(x.lane_of(ID), Some(2));
 }
 

@@ -34,6 +34,8 @@ pub const IDLE: Duration = Duration::from_secs(crate::config::DEFAULT_EXPERT_IDL
 pub const ID_TRIES: u32 = 20;
 /// Why a session can't have a lane: the computer has one added lane (`placeExpert`).
 pub const ADDED_LANE_TAKEN: &str = "Another expert session has this computer's added lane: park or finish it first.";
+/// A start while another session has the added lane: its request is kept, and its first turn runs it once the lane is free.
+pub const WAITS_FOR_ADDED_LANE: &str = "Another expert session has this computer's added lane: this one waits, parked, and starts on your request once that one is parked or finished.";
 /// What a turn's answer is cut to.
 const ANSWER_MAX: usize = 20_000;
 /// The most suggested answers a question shows.

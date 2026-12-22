@@ -357,6 +357,8 @@ impl AgentView {
             state["items"] = items;
             state["milestones"] = milestones;
         }
+        // Each expert session whose turn runs, so the site watches it and its steps stream (expert-chat.md, "Live steps").
+        state["sessions"] = json!(self.running_sessions(project));
         // The sessions that ended, for the Agents page's timeline and Spend by Hour (agents-timeline.md): each one's cost goes to the
         // hour it ended in, once by its id.
         let history = self.live.sessions().history(project);
@@ -401,6 +403,17 @@ impl AgentView {
             out["why"] = json!(why);
         }
         Some(out)
+    }
+
+    /// The snapshot's `sessions`: the rows of the expert sessions with a turn running. No other session is listed yet.
+    fn running_sessions(&self, project: &str) -> Vec<Value> {
+        (self
+            .loop_state(project)
+            .and_then(|s| s.projects.get(project).map(|p| p.items.clone())))
+        .unwrap_or_default()
+        .into_iter()
+        .filter_map(|i| i.session)
+        .collect()
     }
 
     /// The snapshot's `items` and `milestones` (09.2): the items this agent holds a

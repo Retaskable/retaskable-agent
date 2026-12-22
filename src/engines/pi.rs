@@ -260,6 +260,12 @@ impl Engine for PiEngine {
     fn summarize(&self, event: &Value, at: i64) -> Vec<SessionEvent> {
         pi_summarize(event, at)
     }
+
+    fn reply_text(&self, event: &Value) -> Option<String> {
+        let message = event.get("message")?;
+        (event_type(event) == "message_end" && message.get("role").and_then(Value::as_str) == Some("assistant"))
+            .then(|| message.get("content").map(pi_text).unwrap_or_default())
+    }
 }
 
 #[cfg(test)]

@@ -12,6 +12,7 @@ pub mod codex;
 pub mod cursor;
 pub mod engine;
 mod json_result;
+pub(crate) use json_result::split_json;
 pub mod model_slots;
 pub mod opencode;
 pub mod pi;

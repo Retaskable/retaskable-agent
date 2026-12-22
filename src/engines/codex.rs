@@ -365,6 +365,12 @@ impl Engine for CodexEngine {
         codex_summarize(event, at)
     }
 
+    fn reply_text(&self, event: &Value) -> Option<String> {
+        let item = event.get("item")?;
+        (event_type(event) == "item.completed" && item.get("type").and_then(Value::as_str) == Some("agent_message"))
+            .then(|| crate::text::str_or_empty(item.get("text")).to_string())
+    }
+
     fn ends_on_result(&self) -> bool {
         true
     }
