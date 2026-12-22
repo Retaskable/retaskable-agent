@@ -596,7 +596,10 @@ fn security_txt_needs_a_contact_and_a_future_expiry() {
 fn hsts_wants_a_max_age_of_a_whole_year_and_reads_the_name_in_any_case() {
     let t = target(false);
     let with = |value: &str| {
-        let s = seen(&t, vec![page("/", resp(200, &[("strict-transport-security", value)], ""))]);
+        let s = seen(
+            &t,
+            vec![page("/", resp(200, &[("strict-transport-security", value)], ""))],
+        );
         status("hsts", &s)
     };
     assert_eq!(with("max-age=31536000"), Status::Met);
@@ -621,9 +624,17 @@ fn server_version_flags_any_digit_in_server_or_powered_by() {
 fn security_txt_dates_read_rfc_3339_rfc_2822_and_a_bare_day() {
     let at = |y, m, d, h| Some(Utc.with_ymd_and_hms(y, m, d, h, 0, 0).unwrap());
     assert_eq!(parse_date("2027-01-01T00:00:00Z"), at(2027, 1, 1, 0));
-    assert_eq!(parse_date("2027-01-01T02:00:00+02:00"), at(2027, 1, 1, 0), "converted to UTC");
+    assert_eq!(
+        parse_date("2027-01-01T02:00:00+02:00"),
+        at(2027, 1, 1, 0),
+        "converted to UTC"
+    );
     assert_eq!(parse_date("Fri, 01 Jan 2027 00:00:00 GMT"), at(2027, 1, 1, 0));
-    assert_eq!(parse_date("2027-01-01"), at(2027, 1, 1, 0), "a bare day is its midnight");
+    assert_eq!(
+        parse_date("2027-01-01"),
+        at(2027, 1, 1, 0),
+        "a bare day is its midnight"
+    );
     assert_eq!(parse_date("next year"), None);
     assert_eq!(parse_date(""), None);
 }
