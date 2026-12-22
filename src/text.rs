@@ -33,6 +33,22 @@ pub fn truncate_utf16(s: &str, max: usize) -> String {
         .collect()
 }
 
+/// The last characters of `s` that fit in `max` UTF-16 units, counted as [`truncate_utf16`] does: one the limit falls
+/// inside is dropped.
+pub fn tail_utf16(s: &str, max: usize) -> String {
+    let mut used = 0;
+    let mut kept: Vec<char> = s
+        .chars()
+        .rev()
+        .take_while(|c| {
+            used += c.len_utf16();
+            used <= max
+        })
+        .collect();
+    kept.reverse();
+    kept.into_iter().collect()
+}
+
 /// The last (up to) `max_chars` characters of `s`, on a char boundary (`tail`).
 pub fn tail(s: &str, max_chars: usize) -> String {
     let chars: Vec<char> = s.chars().collect();
@@ -169,6 +185,15 @@ mod tests {
     }
 
     #[test]
+    fn tail_utf16_counts_an_emoji_as_two_units_and_drops_one_the_limit_splits() {
+        assert_eq!(tail_utf16("abc", 5), "abc");
+        assert_eq!(tail_utf16("abcdef", 3), "def");
+        assert_eq!(tail_utf16("a😀b", 3), "😀b");
+        assert_eq!(tail_utf16("a😀b", 2), "b");
+        assert_eq!(tail_utf16("\u{FFFD}ab", 3), "\u{FFFD}ab");
+    }
+
+    #[test]
     fn truncate_keeps_the_first_chars_without_an_ellipsis() {
         assert_eq!(truncate("héllo", 3), "hél");
         assert_eq!(truncate("hi", 5), "hi");
@@ -228,7 +253,7 @@ mod tests {
     #[test]
     fn iso8601_in_and_ago_move_the_clock_the_right_way_and_read_back_as_utc() {
         use std::time::Duration;
-        use time::{OffsetDateTime, format_description::well_known::Rfc3339};
+        use time::{format_description::well_known::Rfc3339, OffsetDateTime};
         let parse = |s: String| {
             assert!(s.ends_with('Z'), "{s} is UTC");
             OffsetDateTime::parse(&s, &Rfc3339).unwrap()
