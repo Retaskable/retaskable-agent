@@ -408,4 +408,72 @@ mod tests {
         );
         assert_eq!(s.step(), Some(Step::Now));
     }
+
+    #[test]
+    fn nothing_is_reported_until_a_restart_is_asked_then_it_is_waiting_on_nothing() {
+        let s = RestartState::default();
+        assert_eq!(s.report(), None);
+        assert_eq!(s.step(), None);
+        s.ask(why("ann"));
+        assert_eq!(
+            s.report(),
+            Some(json!({ "at": 1, "by": "ann", "reason": "by ann", "step": "waiting", "waitingOn": [] }))
+        );
+        s.set_step(Step::Now);
+        assert_eq!(
+            s.report(),
+            Some(json!({ "at": 1, "by": "ann", "reason": "by ann", "step": "now" })),
+            "`now` carries no waitingOn"
+        );
+    }
+
+    #[test]
+    fn only_the_first_caller_runs_the_sequence() {
+        let s = RestartState::default();
+        assert!(s.start());
+        assert!(!s.start());
+    }
+
+    #[test]
+    fn held_work_is_listed_in_order_and_leaves_the_list_when_its_guard_drops() {
+        let s = Arc::new(RestartState::default());
+        assert!(s.held().is_empty());
+        let merge = s.hold("a merge");
+        let promote = s.hold("a promote");
+        assert_eq!(s.held(), vec!["a merge".to_string(), "a promote".to_string()]);
+        drop(merge);
+        assert_eq!(s.held(), vec!["a promote".to_string()]);
+        drop(promote);
+        assert!(s.held().is_empty());
+    }
+
+    #[test]
+    fn a_record_that_is_not_whole_is_dropped_and_reports_nothing() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join(RECORD);
+        for bad in [
+            "not json",
+            r#"{"at":1,"by":"ann","reason":"r"}"#,
+            r#"{"at":1,"by":"ann","exitAt":5}"#,
+            r#"{"by":"ann","reason":"r","exitAt":5}"#,
+        ] {
+            std::fs::write(&path, bad).unwrap();
+            assert_eq!(take(dir.path(), 9), None, "{bad}");
+            assert!(!path.exists(), "a bad record is removed so it is not read again: {bad}");
+        }
+    }
+
+    #[test]
+    fn asking_and_changing_the_step_wake_the_subscribers() {
+        let s = RestartState::default();
+        let rx = s.subscribe();
+        let before = *rx.borrow();
+        s.ask(why("ann"));
+        let after_ask = *rx.borrow();
+        assert!(after_ask > before);
+        s.ask(why("bob"));
+        assert_eq!(*rx.borrow(), after_ask, "a repeated request changes nothing");
+        s.set_step(Step::Now);
+        assert!(*rx.borrow() > after_ask);
+    }
 }
