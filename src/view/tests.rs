@@ -722,3 +722,11 @@ fn snapshot_reporting_gives_a_pending_restart_and_the_one_just_back() {
     v.restart.ask(why);
     assert_eq!(orch(&v)["restartPending"], true);
 }
+
+#[tokio::test]
+async fn hello_cuts_the_machine_name_in_utf16_units_as_the_hub_counts_it() {
+    let mut v = view(vec![]);
+    v.machine = "😀".repeat(150);
+    let hello = v.hello("").await;
+    assert_eq!(hello["machine"].as_str().unwrap().encode_utf16().count(), 200);
+}
