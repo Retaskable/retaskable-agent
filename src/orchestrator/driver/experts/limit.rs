@@ -1,14 +1,14 @@
 //! Usage-limit waiting for a session's queue (docs/specs/expert-chat.md; Retaskable.com's `turns.ts` `settle` tail and
-//! `limitResume`): a turn that ended at Claude's usage limit with messages still queued holds them, kept, and the
+//! `limitResume`): a turn that ended at its engine's usage limit (Claude Code's; the engines on the person's own providers
+//! never report one) with messages still queued holds them, kept, and the
 //! history says when they go. They go when the limit lifts (the 5-hour reset the usage reading gave, never sooner than
 //! ten minutes, as the TypeScript agent's `limitResume`), or when the person sends another message or Send now, which
 //! tries at once. Nothing else is held: a session that isn't at the limit never waits.
 use std::time::Duration;
 
 use super::*;
-use crate::engines::EngineId;
 
-/// When a held queue goes, from when Claude's limit lifts (`None` when it isn't known), never sooner than `floor`.
+/// When a held queue goes, from when the engine's limit lifts (`None` when it isn't known), never sooner than `floor`.
 pub(super) fn resume_at(lifts: Option<Instant>, now: Instant, floor: Duration) -> Instant {
     lifts.unwrap_or(now).max(now + floor)
 }
@@ -30,7 +30,7 @@ pub(super) async fn hold(cx: &Cx<'_>, item: &str, s: &mut Session) {
     let floor = (cx.limit_floor)
         .or_else(|| cx.project.tuning.store.map(|t| t.review_limit_wait()))
         .unwrap_or_default();
-    let until = resume_at(cx.limits.limited_until(EngineId::Claude, now), now, floor);
+    let until = resume_at(cx.limits.limited_until(s.engine, now), now, floor);
     s.limit_until = Some(until);
     cx.note(item, &s.lease, &said(until - now)).await;
 }

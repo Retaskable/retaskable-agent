@@ -73,7 +73,7 @@ pub(super) async fn take_in(cx: &Cx<'_>, item: &str, s: &mut Session, st: &mut S
                 s.queue.retain(|q| q.id != row.id);
                 cx.queue.done(item, std::slice::from_ref(&row.id)).await;
                 s.consumed.insert(row.id.clone());
-                s.talk.push(format!("The person: {}", row.text));
+                s.talk.push(format!("{}{}", expert::PERSON, row.text));
             }
             SteerEvent::Turn(result) => {
                 let reply = expert::parse(&result.structured.unwrap_or_default());

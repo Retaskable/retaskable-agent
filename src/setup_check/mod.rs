@@ -3,6 +3,7 @@
 //! `agent/src/engines/probe.ts`. This agent has no Node runtime to check, so `node` isn't
 //! ported; everything else (`git`, `ghInstalled`, `gh`, `claude`, `claudeSignedIn`, `cursor`) is.
 use crate::env::Env;
+use std::collections::BTreeMap;
 use std::path::Path;
 use std::process::Stdio;
 use std::sync::LazyLock;
@@ -98,6 +99,10 @@ pub struct SetupChecks {
     pub smart_coder: Option<SetupCheck>,
     /// Docker for agent CI (agent-ci.md section 3.6); `None` unless the `agent-ci` flag is On.
     pub docker: Option<SetupCheck>,
+    /// The models an engine that passed its check lists itself (`opencode models`, `pi --list-models`), for an
+    /// expert session's choice (expert-chat.md, "Choosing the engine and model"). Empty when it said none, failed
+    /// or timed out. Not part of [`SetupChecks::to_json`]: the hub's checks don't take it.
+    pub models: BTreeMap<crate::engines::EngineId, Vec<String>>,
 }
 
 impl SetupCheck {
@@ -111,6 +116,27 @@ impl SetupCheck {
 }
 
 impl SetupChecks {
+    /// The engines that can run here: Claude Code when installed and signed in, the others when found and passing.
+    /// What the run offer's `engines` and an expert session's choice both list.
+    pub fn passing_engines(&self) -> Vec<crate::engines::EngineId> {
+        use crate::engines::EngineId;
+        let pass = |s: &Option<SetupCheck>| s.as_ref().is_some_and(|s| s.ok == Some(true));
+        [
+            (
+                EngineId::Claude,
+                self.claude.ok == Some(true) && self.claude_signed_in.ok == Some(true),
+            ),
+            (EngineId::Cursor, self.cursor.ok == Some(true)),
+            (EngineId::Pi, pass(&self.pi)),
+            (EngineId::Codex, pass(&self.codex)),
+            (EngineId::OpenCode, pass(&self.opencode)),
+            (EngineId::SmartCoder, pass(&self.smart_coder)),
+        ]
+        .into_iter()
+        .filter_map(|(e, ok)| ok.then_some(e))
+        .collect()
+    }
+
     /// Every check unknown ("not checked"), for a runner built without a real probe.
     pub(crate) fn all_unknown() -> Self {
         let unknown = || SetupCheck::unknown("not checked", None);
@@ -126,6 +152,7 @@ impl SetupChecks {
             opencode: None,
             smart_coder: None,
             docker: None,
+            models: BTreeMap::new(),
         }
     }
 
@@ -334,6 +361,50 @@ fn smart_coder_check(help: Option<&RunOutput>) -> SetupCheck {
     check
 }
 
+/// `opencode models`: one `provider/model` per line. Anything else on a line (a log line, a blank) is skipped.
+pub fn parse_opencode_models(out: &str) -> Vec<String> {
+    out.lines()
+        .map(str::trim)
+        .filter(|l| !l.is_empty() && !l.contains(char::is_whitespace) && l.contains('/'))
+        .map(String::from)
+        .collect()
+}
+
+/// `pi --list-models`: a table whose header starts `provider  model`, then one row per model; each row's first two
+/// columns make `provider/model`. Nothing before the header counts, and no header means no models.
+pub fn parse_pi_models(out: &str) -> Vec<String> {
+    let mut lines = out.lines();
+    let header = lines.by_ref().find(|l| {
+        let mut cols = l.split_whitespace();
+        cols.next() == Some("provider") && cols.next() == Some("model")
+    });
+    if header.is_none() {
+        return Vec::new();
+    }
+    lines
+        .filter_map(|l| {
+            let mut cols = l.split_whitespace();
+            Some(format!("{}/{}", cols.next()?, cols.next()?))
+        })
+        .collect()
+}
+
+/// An engine's own model list: `parse` of what `args` printed, run only when its check passed. Empty on a failure.
+async fn models_of(
+    bin: &Path,
+    check: Option<&SetupCheck>,
+    args: &[&str],
+    parse: fn(&str) -> Vec<String>,
+) -> Vec<String> {
+    if !check.is_some_and(|c| c.ok == Some(true)) {
+        return Vec::new();
+    }
+    match run(bin, args).await {
+        Some(r) if r.code == Some(0) => parse(&r.stdout),
+        _ => Vec::new(),
+    }
+}
+
 fn version_check(name: &str, r: Option<&RunOutput>, fix: &str) -> SetupCheck {
     let Some(r) = r else {
         return SetupCheck::fail(format!("{name} isn't installed"), fix);
@@ -424,6 +495,19 @@ pub async fn run_setup_checks(env: &Env) -> SetupChecks {
         codex_found(env, cfg!(windows), &dirs).then(|| codex_check(codex_version.as_ref(), codex_login.as_ref())),
     );
 
+    let opencode = opencode_version.map(|r| opencode_check(r.as_ref()));
+    let (opencode_models, pi_models) = tokio::join!(
+        models_of(&opencode_bin, opencode.as_ref(), &["models"], parse_opencode_models),
+        models_of(&pi_bin, pi.as_ref(), &["--list-models"], parse_pi_models),
+    );
+    let models = [
+        (crate::engines::EngineId::OpenCode, opencode_models),
+        (crate::engines::EngineId::Pi, pi_models),
+    ]
+    .into_iter()
+    .filter(|(_, m)| !m.is_empty())
+    .collect();
+
     SetupChecks {
         git,
         gh_installed: gh_installed_check(gh_version.as_ref()),
@@ -433,9 +517,10 @@ pub async fn run_setup_checks(env: &Env) -> SetupChecks {
         cursor: cursor_check(cursor_installed, cursor_status.as_ref()),
         pi,
         codex,
-        opencode: opencode_version.map(|r| opencode_check(r.as_ref())),
+        opencode,
         smart_coder: smart_coder_help.map(|r| smart_coder_check(r.as_ref())),
         docker: None,
+        models,
     }
 }
 

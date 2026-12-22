@@ -26,6 +26,7 @@ async fn changed_checks() {
                 opencode: None,
                 smart_coder: None,
                 docker: None,
+                models: Default::default(),
             }
         })
     });

@@ -1,8 +1,11 @@
-//! The real [`ExpertHost`]: one turn of an expert session is one `claude -p` run in the session's lane, the first
-//! with the expert prompt and a new session id, each after it resuming that id with the person's bare message
-//! (docs/specs/expert-chat.md). The lane is set up before the first turn, and again, from the pushed branch, after a
-//! park. Claude only, on Sonnet, with no dollar cap (the person is in the loop). The session's process tree
-//! registers with `process_tree`, so a restart or Quit cuts it; `stop` cuts it too and what the lane left running.
+//! The real [`ExpertHost`]: one turn of an expert session is one run of the session's engine in its lane
+//! (docs/specs/expert-chat.md, "Choosing the engine and model"). On Claude Code (`claude -p`) the first turn starts
+//! with the expert prompt and a new session id and each after it resumes that id with the person's bare message; on
+//! any other engine (Cursor, pi, Codex, OpenCode, smart-coder) every turn is a fresh session with the expert prompt and
+//! the conversation so far. The lane is set up before the first turn, and again, from the pushed branch, after a
+//! park. The person's model, else the Fast tier (Sonnet on Claude Code), with no dollar cap (the person is in the
+//! loop). The session's process tree registers with `process_tree`, so a restart or Quit cuts it; `stop` cuts it too
+//! and what the lane left running.
 use std::path::PathBuf;
 use std::sync::Arc;
 
@@ -13,9 +16,11 @@ use super::driver::{ExpertHost, ExpertJob, HelperJob, Opened, ShipJob, TurnEnd, 
 use super::session::watch_for;
 use crate::config::{CursorModels, Engine, ProjectConfig};
 use crate::engines::claude::sandbox_enabled;
+use crate::engines::cursor::with_project;
+use crate::engines::engine::CursorOptions;
 use crate::engines::{
-    EngineId, Role, SessionSpec, SessionStart, TranscriptSink, engine_of, place, run_session, run_session_steered,
-    run_session_tracked,
+    EngineId, Placement, Role, SessionSpec, SessionStart, TranscriptSink, engine_of, place, run_session,
+    run_session_steered, run_session_tracked, start_engine,
 };
 use crate::env::Env;
 use crate::expert::claude_sessions::Continued;
@@ -31,7 +36,8 @@ use crate::{lanes, paths};
 
 /// What a turn is cut at (`maxTurns` of an expert session).
 const MAX_TURNS: u32 = 300;
-/// The lighter tier a helper runs on (`scoutTier` on Claude).
+/// The lighter tier a helper runs on (`scoutTier` on Claude; another engine maps it to the computer's own model for
+/// that tier, or runs its own default).
 const HELPER_MODEL: &str = "haiku";
 /// What work a session left uncommitted is committed as.
 const IN_PROGRESS: &str = "Expert session: work in progress";
@@ -50,6 +56,41 @@ impl ClaudeExperts {
             cursor_models,
         })
     }
+}
+
+/// `engine`'s program and binary for `role`.
+fn placed_on(host: &ClaudeExperts, engine: EngineId, role: Role) -> Result<Placement> {
+    place(
+        start_engine(Some(engine), Engine::Claude),
+        role,
+        &host.env,
+        &host.cursor_models,
+    )
+    .map_err(|why| anyhow::anyhow!("{why}"))
+}
+
+/// The model a turn runs on: the person's pick sent as is, else the Fast tier's name, which Claude Code runs as Sonnet
+/// and another engine as the computer's own model for that tier, or its own default (`tier_models::session_model`).
+fn turn_model(picked: Option<&str>) -> String {
+    picked.map_or_else(|| SONNET.to_string(), String::from)
+}
+
+/// Cursor's options for the session: the person's model when they picked one, else the role's as `place` set it.
+fn cursor_options(
+    project: &ProjectConfig,
+    placed: Option<CursorOptions>,
+    picked: Option<&str>,
+) -> Option<CursorOptions> {
+    placed.map(|c| {
+        let model = picked.map(String::from).or(c.model);
+        with_project(project, CursorOptions { model, ..c })
+    })
+}
+
+/// The model a transcript's meta line names, as the person's pick: the default [`turn_model`] gives (or none) is no
+/// pick.
+fn picked_model(model: &str) -> Option<String> {
+    Some(model.to_string()).filter(|m| !m.is_empty() && m != SONNET)
 }
 
 fn worktrees(project: &ProjectConfig) -> PathBuf {
@@ -80,14 +121,16 @@ async fn prepare(job: &ExpertJob) -> Result<PathBuf> {
 
 async fn run_turn(host: &ClaudeExperts, mut job: ExpertJob) -> Result<TurnEnd> {
     let project = &job.project;
-    let placed = place(Engine::Claude, Role::Implementer, &host.env, &host.cursor_models)
-        .map_err(|why| anyhow::anyhow!("{why}"))?;
+    let on = job.engine;
+    let placed = placed_on(host, on, Role::Implementer)?;
     let cwd = if job.prepare {
         prepare(&job).await?
     } else {
         lanes::lane_path(&worktrees(project), job.lane)
     };
-    let (prompt, start, id) = match &job.session_id {
+    // Only Claude Code resumes; the driver never asks another engine to.
+    let resume = job.session_id.clone().filter(|_| on == EngineId::Claude);
+    let (prompt, start, id) = match &resume {
         Some(id) => (job.message.clone(), SessionStart::Resume(id.clone()), id.clone()),
         None => {
             let id = new_session_id();
@@ -96,8 +139,8 @@ async fn run_turn(host: &ClaudeExperts, mut job: ExpertJob) -> Result<TurnEnd> {
         }
     };
     let spec = SessionSpec {
-        engine: Some(EngineId::Claude),
-        model: SONNET.to_string(),
+        engine: Some(on),
+        model: turn_model(job.model.as_deref()),
         prompt,
         schema: expert::schema(),
         cwd: cwd.clone(),
@@ -106,9 +149,10 @@ async fn run_turn(host: &ClaudeExperts, mut job: ExpertJob) -> Result<TurnEnd> {
         start,
         readonly: false,
         shell: true,
-        cursor: None,
+        cursor: cursor_options(project, placed.cursor.clone(), job.model.as_deref()),
         local: None,
-        sandbox: sandbox_enabled(project.sandbox, cfg!(windows)),
+        // Only Claude Code reads it; the others run in their own sandbox, or none.
+        sandbox: on == EngineId::Claude && sandbox_enabled(project.sandbox, cfg!(windows)),
     };
     let project_id = project.id_or_derived();
     let sink = TranscriptSink {
@@ -117,13 +161,13 @@ async fn run_turn(host: &ClaudeExperts, mut job: ExpertJob) -> Result<TurnEnd> {
         append: true,
         said: job.said.clone(),
     };
-    let engine = engine_of(Some(EngineId::Claude))?;
-    let quiet = watch_for(project, EngineId::Claude);
+    let engine = engine_of(Some(on))?;
+    let quiet = watch_for(project, on);
     let listed = job
         .sessions
         .register_spec(&project_id, &job.item, None, Role::Implementer, &spec);
-    // With an open input the turn takes the person's messages as it works (`engines::steer`).
-    let steer = job.steer.take();
+    // With an open input the turn takes the person's messages as it works (`engines::steer`): Claude Code only.
+    let steer = job.steer.take().filter(|_| on == EngineId::Claude);
     let session = async {
         match steer {
             Some(steer) => {
@@ -169,12 +213,12 @@ fn prepare_helper_lane(project: &ProjectConfig, lane: u32, branch: &str, from: &
     lanes::prepare_at(&repo, &trees, &dir, branch, from)
 }
 
-/// One helper: a scout on the lighter tier, read-only in the session's lane or, with a lane of its own, changing files
-/// there. Its result is the `result` of its structured output.
+/// One helper: a scout on the session's engine and its lighter tier, read-only in the session's lane or, with a lane of
+/// its own, changing files there. Its result is the `result` of its structured output.
 async fn run_helper(host: &ClaudeExperts, job: HelperJob) -> Result<Ended> {
     let project = job.project.clone();
-    let placed =
-        place(Engine::Claude, Role::Scout, &host.env, &host.cursor_models).map_err(|why| anyhow::anyhow!("{why}"))?;
+    let on = job.engine;
+    let placed = placed_on(host, on, Role::Scout)?;
     let own_branch = helpers::branch(&job.from, job.n);
     let cwd = if job.own {
         let (p, lane, b, from) = (project.clone(), job.lane, own_branch.clone(), job.from.clone());
@@ -189,7 +233,7 @@ async fn run_helper(host: &ClaudeExperts, job: HelperJob) -> Result<Ended> {
         (&job.from, None)
     };
     let spec = SessionSpec {
-        engine: Some(EngineId::Claude),
+        engine: Some(on),
         model: HELPER_MODEL.to_string(),
         prompt: helpers::prompt(&job.task, branch, from)?,
         schema: helpers::schema(),
@@ -199,9 +243,9 @@ async fn run_helper(host: &ClaudeExperts, job: HelperJob) -> Result<Ended> {
         start: SessionStart::Fresh(id.clone()),
         readonly: !job.own,
         shell: true,
-        cursor: None,
+        cursor: cursor_options(&project, placed.cursor.clone(), None),
         local: None,
-        sandbox: sandbox_enabled(project.sandbox, cfg!(windows)),
+        sandbox: on == EngineId::Claude && sandbox_enabled(project.sandbox, cfg!(windows)),
     };
     let project_id = project.id_or_derived();
     let sink = TranscriptSink {
@@ -210,8 +254,8 @@ async fn run_helper(host: &ClaudeExperts, job: HelperJob) -> Result<Ended> {
         append: false,
         said: None,
     };
-    let engine = engine_of(Some(EngineId::Claude))?;
-    let quiet = watch_for(&project, EngineId::Claude);
+    let engine = engine_of(Some(on))?;
+    let quiet = watch_for(&project, on);
     let listed = job
         .sessions
         .register_spec(&project_id, &job.item, None, Role::Scout, &spec);
@@ -427,6 +471,11 @@ impl ExpertHost for ClaudeExperts {
         })
     }
 
+    fn started_on(&self, project: &ProjectConfig, item: &str) -> Option<(EngineId, Option<String>)> {
+        let on = crate::engines::first_started_on(&self.data_dir, &project.id_or_derived(), item)?;
+        Some((on.engine, picked_model(&on.model)))
+    }
+
     fn discard(&self, project: &ProjectConfig, lane: Option<u32>, branch: &str) -> BoxFuture<'static, ()> {
         let (repo, dir, branch) = (
             PathBuf::from(&project.repo_path),
@@ -446,5 +495,7 @@ impl ExpertHost for ClaudeExperts {
     }
 }
 
+#[cfg(test)]
+mod live_tests;
 #[cfg(test)]
 mod tests;

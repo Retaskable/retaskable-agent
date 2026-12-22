@@ -27,9 +27,9 @@ static LIMIT_TEXT: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)usage lim
 /// for a role that only reads. Never touches `spec.start` — pi has no resume to point at.
 fn pi_args(spec: &SessionSpec) -> Vec<String> {
     let mut args = vec!["--mode".to_string(), "json".to_string(), "--no-session".to_string()];
-    // The chosen model for this tier; empty is pi's own default, so no flag.
-    let model = crate::tier_models::session_model(EngineId::Pi, &spec.model).unwrap_or_else(|| spec.model.clone());
-    if !model.is_empty() {
+    // A name the person picked goes as is; a tier name is the computer's model for that tier when pi is its engine,
+    // else pi's own default (no flag): pi would match a Claude tier name like `sonnet` to Anthropic's.
+    if let Some(model) = crate::tier_models::session_model(EngineId::Pi, &spec.model).filter(|m| !m.is_empty()) {
         args.push("--model".to_string());
         args.push(model);
     }
@@ -275,6 +275,18 @@ mod tests {
     // pi_args / pi_prompt
 
     #[test]
+    fn a_model_that_is_no_tiers_goes_to_model_as_is() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut spec = base_spec(dir.path());
+        spec.model = "v100/qwen4".to_string();
+        let args = pi_args(&spec);
+        assert_eq!(
+            args[args.iter().position(|a| a == "--model").unwrap() + 1],
+            "v100/qwen4"
+        );
+    }
+
+    #[test]
     fn pi_args_never_touches_start_and_adds_read_only_tools_only_when_asked() {
         let dir = tempfile::tempdir().unwrap();
         let mut spec = base_spec(dir.path());
@@ -283,20 +295,16 @@ mod tests {
         let args = pi_args(&spec);
         assert_eq!(
             args,
-            vec![
-                "--mode",
-                "json",
-                "--no-session",
-                "--model",
-                "sonnet",
-                "--tools",
-                "read,grep,find,ls"
-            ]
+            vec!["--mode", "json", "--no-session", "--tools", "read,grep,find,ls"]
         );
 
         let mut writing = base_spec(dir.path());
         writing.readonly = false;
         assert!(!pi_args(&writing).contains(&"--tools".to_string()));
+        assert!(
+            !pi_args(&writing).contains(&"--model".to_string()),
+            "a Claude tier name never goes to pi as a model"
+        );
     }
 
     #[test]

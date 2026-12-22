@@ -173,6 +173,7 @@ async fn run_stub_helper(own: bool, structured: &str) -> (Ended, String) {
             own,
             stop: Arc::new(tokio::sync::Notify::new()),
             sessions: Default::default(),
+            engine: EngineId::Claude,
         })
         .await;
     let calls = std::fs::read_to_string(root.path().join("calls.txt")).unwrap_or_default();
@@ -225,6 +226,8 @@ async fn run_stub_turn(out: &str) -> TurnEnd {
         stop: Arc::new(tokio::sync::Notify::new()),
         sessions: Default::default(),
         steer: None,
+        engine: EngineId::Claude,
+        model: None,
     })
     .await
 }
@@ -267,6 +270,8 @@ async fn each_resumed_turn_adds_its_meta_line_to_the_sessions_run_file() {
                 stop: Arc::new(tokio::sync::Notify::new()),
                 sessions: Default::default(),
                 steer: None,
+                engine: EngineId::Claude,
+                model: None,
             })
             .await;
         assert!(matches!(end, TurnEnd::Done { .. }), "{end:?}");
@@ -319,6 +324,8 @@ async fn a_turn_with_an_open_input_takes_a_message_as_it_works() {
             stop: Arc::new(tokio::sync::Notify::new()),
             sessions: Default::default(),
             steer: Some(steer),
+            engine: EngineId::Claude,
+            model: None,
         })
         .await;
     let TurnEnd::Done { reply, .. } = end else {
@@ -332,4 +339,62 @@ async fn a_turn_with_an_open_input_takes_a_message_as_it_works() {
         "{args}"
     );
     assert!(!handle.is_open());
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn a_turn_on_another_engine_runs_it_fresh_on_the_picked_model_with_the_expert_prompt() {
+    let root = tempfile::tempdir().unwrap();
+    let repo = repo_with_origin(root.path());
+    let project = project_in(root.path(), &repo);
+    let env = crate::test_support::stub_engines(root.path(), "", "", &[]);
+    let host = ClaudeExperts::new(root.path().join("data"), env, Default::default());
+    let (_handle, _heard, steer) = crate::engines::steer::channel();
+    host.turn(ExpertJob {
+        project,
+        item: "expert-x".into(),
+        branch: "retaskable/expert-x-x".into(),
+        lane: 1,
+        // Asked to resume all the same: pi never does.
+        session_id: Some("sess-9".into()),
+        message: "hi".into(),
+        said: None,
+        pictures: Default::default(),
+        prepare: true,
+        from_branch: false,
+        stop: Arc::new(tokio::sync::Notify::new()),
+        sessions: Default::default(),
+        steer: Some(steer),
+        engine: EngineId::Pi,
+        model: Some("v100/qwen4".into()),
+    })
+    .await;
+    let calls = std::fs::read_to_string(root.path().join("calls.txt")).unwrap();
+    assert!(
+        calls.starts_with("pi --mode json --no-session --model v100/qwen4"),
+        "{calls}"
+    );
+    assert!(!calls.contains("claude"), "{calls}");
+}
+
+#[test]
+fn the_model_is_the_pick_else_the_fast_tier_and_cursor_takes_the_pick_as_its_own() {
+    assert_eq!(turn_model(None), "sonnet");
+    assert_eq!(turn_model(Some("v100/qwen4")), "v100/qwen4");
+    let project = item_lifecycle_cfg();
+    let placed = Some(CursorOptions {
+        model: Some("auto".into()),
+        ..Default::default()
+    });
+    let model = |picked| cursor_options(&project, placed.clone(), picked).and_then(|c| c.model);
+    assert_eq!(model(Some("gpt-5")).as_deref(), Some("gpt-5"));
+    assert_eq!(model(None).as_deref(), Some("auto"));
+    assert!(
+        cursor_options(&project, None, Some("gpt-5")).is_none(),
+        "only Cursor has options"
+    );
+    // Read back from a transcript: the default is no pick.
+    assert_eq!(picked_model("sonnet"), None);
+    assert_eq!(picked_model(""), None);
+    assert_eq!(picked_model("opus").as_deref(), Some("opus"));
 }

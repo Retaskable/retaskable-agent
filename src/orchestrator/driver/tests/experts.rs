@@ -20,6 +20,10 @@ struct Ran {
     from_branch: bool,
     /// Whether every picture the message lists was on disk while the turn ran.
     pictures_there: bool,
+    /// The engine and model it ran on, and whether it had an open input to steer.
+    engine: crate::engines::EngineId,
+    model: Option<String>,
+    steerable: bool,
 }
 
 #[derive(Default)]
@@ -67,6 +71,10 @@ struct Host {
     reads: Mutex<Vec<(Option<u32>, u32)>>,
     /// The items with run files on disk: those a turn has answered.
     ran: Arc<Mutex<BTreeSet<String>>>,
+    /// What a forgotten session's transcripts say it started on.
+    started: Mutex<Option<(crate::engines::EngineId, Option<String>)>>,
+    /// The engine each helper ran on.
+    helper_engines: Mutex<Vec<crate::engines::EngineId>>,
 }
 
 impl ExpertHost for Host {
@@ -78,6 +86,9 @@ impl ExpertHost for Host {
             prepare: job.prepare,
             from_branch: job.from_branch,
             pictures_there: job.pictures.paths().iter().all(|p| p.is_file()),
+            engine: job.engine,
+            model: job.model.clone(),
+            steerable: job.steer.is_some(),
         });
         let (hold, go) = (self.hold.load(Ordering::SeqCst), self.go.clone());
         let ask = self.question.lock().unwrap().take();
@@ -189,6 +200,7 @@ impl ExpertHost for Host {
             .lock()
             .unwrap()
             .push((job.n, job.lane, job.own, job.from.clone()));
+        self.helper_engines.lock().unwrap().push(job.engine);
         let (hold, go) = (self.helper_hold.load(Ordering::SeqCst), self.helper_go.clone());
         let fails = self.helper_fails.lock().unwrap().clone();
         async move {
@@ -219,6 +231,10 @@ impl ExpertHost for Host {
     fn discard(&self, _: &ProjectConfig, lane: Option<u32>, branch: &str) -> BoxFuture<'static, ()> {
         self.discards.lock().unwrap().push((lane, branch.to_string()));
         async {}.boxed()
+    }
+
+    fn started_on(&self, _: &ProjectConfig, _: &str) -> Option<(crate::engines::EngineId, Option<String>)> {
+        self.started.lock().unwrap().clone()
     }
 }
 
@@ -273,6 +289,8 @@ impl Ex {
             ExpertAction::Start {
                 request: request.into(),
                 continue_from: None,
+                engine: crate::engines::EngineId::Claude,
+                model: None,
             },
         );
     }
@@ -366,6 +384,7 @@ mod fake_store;
 use fake_store::{St, store};
 mod at_once;
 mod carry;
+mod engines;
 mod expert_only;
 mod helpers;
 mod history;
