@@ -127,10 +127,6 @@ fn event(at: i64, kind: EventKind, text: String) -> Vec<SessionEvent> {
     vec![SessionEvent { at, kind, text }]
 }
 
-fn text_of(v: Option<&Value>) -> String {
-    v.and_then(Value::as_str).unwrap_or("").to_string()
-}
-
 /// `codexSummarize(ev, at)`: messages, a command as it starts, an edit's paths, MCP calls, web
 /// searches and the end of a turn.
 fn codex_summarize(ev: &Value, at: i64) -> Vec<SessionEvent> {
@@ -140,7 +136,7 @@ fn codex_summarize(ev: &Value, at: i64) -> Vec<SessionEvent> {
     let field = |key: &str| item.and_then(|i| i.get(key));
     match (ev_type, item_type) {
         ("item.completed", "agent_message") => {
-            let text = text_of(field("text")).trim().to_string();
+            let text = crate::text::str_or_empty(field("text")).trim().to_string();
             if text.is_empty() {
                 Vec::new()
             } else {
@@ -149,7 +145,7 @@ fn codex_summarize(ev: &Value, at: i64) -> Vec<SessionEvent> {
         }
         ("item.started", "command_execution") => {
             let text = clip(
-                &text_of(field("command"))
+                &crate::text::str_or_empty(field("command"))
                     .split_whitespace()
                     .collect::<Vec<_>>()
                     .join(" "),
@@ -186,7 +182,7 @@ fn codex_summarize(ev: &Value, at: i64) -> Vec<SessionEvent> {
         ("item.completed", "web_search") => event(
             at,
             EventKind::Tool,
-            clip(&format!("Search: {}", text_of(field("query"))), 160),
+            clip(&format!("Search: {}", crate::text::str_or_empty(field("query"))), 160),
         ),
         ("turn.completed", _) => event(at, EventKind::Result, "Finished".to_string()),
         ("turn.failed", _) => {
@@ -290,7 +286,7 @@ impl EngineReader for CodexReader {
             "item.completed" => {
                 let item = ev.get("item");
                 if item.and_then(|i| i.get("type")).and_then(Value::as_str) == Some("agent_message") {
-                    let text = text_of(item.and_then(|i| i.get("text")));
+                    let text = crate::text::str_or_empty(item.and_then(|i| i.get("text")));
                     if !is_blank(&text) {
                         self.last_text = text;
                     }

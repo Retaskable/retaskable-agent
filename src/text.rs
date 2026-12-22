@@ -90,6 +90,11 @@ pub fn collapse_whitespace(s: &str) -> String {
     out
 }
 
+/// The string in a JSON value, or an empty one when it's missing or isn't a string.
+pub fn str_or_empty(v: Option<&serde_json::Value>) -> String {
+    v.and_then(serde_json::Value::as_str).unwrap_or("").to_string()
+}
+
 /// Whether `s` is empty or only whitespace.
 pub fn is_blank(s: &str) -> bool {
     s.trim().is_empty()
@@ -240,6 +245,14 @@ mod tests {
     fn collapse_and_clip_joins_whitespace_runs_before_clipping() {
         assert_eq!(collapse_and_clip("hello\n  world", 20), "hello world");
         assert_eq!(collapse_and_clip("hello   world", 7), "hello …");
+    }
+
+    #[test]
+    fn str_or_empty_is_the_string_or_nothing() {
+        let v = serde_json::json!({"a": "hi", "n": 3});
+        assert_eq!(str_or_empty(v.get("a")), "hi");
+        assert_eq!(str_or_empty(v.get("n")), "");
+        assert_eq!(str_or_empty(v.get("missing")), "");
     }
 
     #[test]
