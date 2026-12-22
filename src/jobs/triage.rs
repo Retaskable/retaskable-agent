@@ -68,9 +68,7 @@ pub struct TriageArgs {
     pub checks: Vec<CheckLine>,
 }
 
-fn s(v: Option<&Value>) -> String {
-    v.and_then(Value::as_str).unwrap_or("").to_string()
-}
+use crate::text::str_or_empty as s;
 
 fn n(v: Option<&Value>, default: i64) -> i64 {
     v.and_then(|v| v.as_i64().or_else(|| v.as_f64().map(|f| f as i64)))
