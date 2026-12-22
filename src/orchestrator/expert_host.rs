@@ -23,10 +23,9 @@ use crate::engines::{
     run_session_steered, run_session_tracked, start_engine,
 };
 use crate::env::Env;
-use crate::expert::claude_sessions::Continued;
+use crate::expert;
 use crate::expert::helpers::{self, Ended};
 use crate::expert::work;
-use crate::expert::{self, claude_sessions};
 use crate::git_bin::command;
 use crate::implementer::publish::publish;
 use crate::implementer::session::new_session_id;
@@ -339,40 +338,6 @@ impl ExpertHost for ClaudeExperts {
                 Ok(Err(e)) => Err(format!("{e:#}")),
                 Err(e) => Err(format!("{e}")),
             }
-        })
-    }
-
-    fn continuing(&self, id: &str) -> Result<Continued, String> {
-        claude_sessions::continuing(&claude_sessions::projects_root(&self.env), id)
-    }
-
-    fn carry_on(
-        &self,
-        project: &ProjectConfig,
-        from: &Continued,
-        name: &str,
-    ) -> BoxFuture<'static, Result<(), String>> {
-        let (repo, base) = (PathBuf::from(&project.repo_path), project.base_branch.clone());
-        let (folder, branch, name) = (PathBuf::from(&from.folder), from.branch.clone(), name.to_string());
-        Box::pin(async move {
-            let done = tokio::task::spawn_blocking(move || {
-                claude_sessions::branch_at_tip(&repo, &base, &folder, branch.as_deref(), &name)
-            })
-            .await;
-            done.unwrap_or_else(|e| Err(format!("its branch couldn't be copied ({e})")))
-        })
-    }
-
-    fn handover(&self, id: &str, request: &str) -> BoxFuture<'static, Option<String>> {
-        let root = claude_sessions::projects_root(&self.env);
-        let (id, request) = (id.to_string(), request.to_string());
-        Box::pin(async move {
-            let made = tokio::task::spawn_blocking(move || {
-                let from = claude_sessions::continuing(&root, &id).ok()?;
-                claude_sessions::handover(&from, &request)
-            })
-            .await;
-            made.ok().flatten()
         })
     }
 

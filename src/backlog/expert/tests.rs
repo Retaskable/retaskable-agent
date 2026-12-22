@@ -70,27 +70,17 @@ async fn done_says_whether_it_held_every_row() {
 }
 
 #[tokio::test]
-async fn clear_and_the_continuation_note_hold_no_path() {
+async fn clear_sends_the_item_only() {
     let (base, seen) = store(200, json!({ "value": { "ok": true } })).await;
     let c = Client::new(base);
     c.expert_queue_clear(3, None, "e-1").await.unwrap();
-    let from = ExpertFrom {
-        session_id: "abc-123".into(),
-        title: "Fix the chart".into(),
-        branch: None,
-    };
-    c.expert_continues_set(3, None, "e-1", &from).await.unwrap();
     let seen = seen.lock().unwrap();
     assert_eq!(seen[0]["op"], "expert_queue_clear");
-    assert_eq!(seen[1]["op"], "expert_continues_set");
-    assert_eq!(
-        seen[1]["args"]["from"],
-        json!({ "sessionId": "abc-123", "title": "Fix the chart" })
-    );
+    assert_eq!(seen[0]["args"], json!({ "itemId": "e-1" }));
 }
 
 #[tokio::test]
-async fn list_reads_every_sessions_rows_and_notes() {
+async fn list_reads_every_sessions_rows_and_ignores_an_older_stores_notes() {
     let (base, seen) = store(
         200,
         json!({ "value": {
@@ -101,7 +91,6 @@ async fn list_reads_every_sessions_rows_and_notes() {
     let c = Client::new(base);
     let all = c.expert_queue_list(3, None, None).await.unwrap();
     assert_eq!(all.sessions["e-1"][0].state, RowState::Queued);
-    assert_eq!(all.continues["e-1"].branch.as_deref(), Some("b"));
     c.expert_queue_list(3, None, Some("e-1")).await.unwrap();
     let seen = seen.lock().unwrap();
     assert_eq!(seen[0]["args"], json!({}));
@@ -115,16 +104,6 @@ async fn an_unreachable_store_is_an_error() {
         .await
         .unwrap_err();
     assert!(matches!(err, BacklogError::Unreachable(_)));
-}
-
-#[test]
-fn a_session_id_is_word_characters_and_dashes_up_to_100() {
-    assert!(ExpertFrom::session_id_ok("abc-123_X"));
-    assert!(ExpertFrom::session_id_ok(&"a".repeat(100)));
-    assert!(!ExpertFrom::session_id_ok(""));
-    assert!(!ExpertFrom::session_id_ok(&"a".repeat(101)));
-    assert!(!ExpertFrom::session_id_ok("../etc"));
-    assert!(!ExpertFrom::session_id_ok("a b"));
 }
 
 #[tokio::test]

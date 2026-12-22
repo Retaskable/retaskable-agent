@@ -1,5 +1,4 @@
 use super::*;
-use crate::commands::expert::answer_sessions;
 use crate::view::{ExpertAction, ExpertCommand};
 
 const PICTURE: &str = "0a1b2c3d-0000-4000-8000-00000000000a.png";
@@ -38,7 +37,6 @@ fn the_expert_commands_are_queued_for_the_loop_and_answer_pending() {
         [
             ExpertAction::Start {
                 request: "Fix it".into(),
-                continue_from: None,
                 engine: crate::engines::EngineId::Claude,
                 model: None,
             },
@@ -76,12 +74,6 @@ fn bad_expert_commands_are_nacked_and_queue_nothing() {
     let bad = [
         ("expert_start", json!({ "request": "  " })),
         ("expert_start", json!({ "request": "x".repeat(4001) })),
-        (
-            "expert_start",
-            json!({ "request": "x", "continue": { "sessionId": "s" } }),
-        ),
-        ("expert_start", json!({ "request": "x", "continue": "../../etc" })),
-        ("expert_start", json!({ "request": "x", "continue": "" })),
         ("expert_say", json!({ "text": "hi" })),
         ("expert_say", json!({ "itemId": "e" })),
         (
@@ -109,31 +101,35 @@ fn bad_expert_commands_are_nacked_and_queue_nothing() {
 }
 
 #[test]
-fn claude_sessions_answers_the_sessions_outside_the_lanes_and_none_of_their_words() {
-    let tmp = tempfile::tempdir().unwrap();
-    let root = tmp.path().join("projects").join("p");
-    std::fs::create_dir_all(&root).unwrap();
-    let line = |cwd: &str| {
-        json!({ "type": "user", "cwd": cwd, "gitBranch": "feature/a", "message": { "content": "secret plans" } })
-            .to_string()
-    };
-    std::fs::write(root.join("mine.jsonl"), line("/not/a/folder")).unwrap();
-    let lanes = tmp.path().join("lanes");
-    std::fs::write(root.join("lane.jsonl"), line(&lanes.join("lane-1").to_string_lossy())).unwrap();
-    let a = answer_sessions("c1", &tmp.path().join("projects"), &[lanes]);
-    assert_eq!((a["type"].as_str(), a["id"].as_str()), (Some("ack"), Some("c1")));
-    let sessions = a["result"]["sessions"].as_array().unwrap();
-    assert_eq!(sessions.len(), 1, "{a}");
-    assert_eq!(sessions[0]["id"], "mine");
-    assert_eq!(sessions[0]["branch"], "feature/a");
-    // The title is the person's first words; the list holds no message of the conversation as such.
-    assert!(
-        sessions[0]
-            .as_object()
-            .unwrap()
-            .keys()
-            .all(|k| ["id", "title", "folder", "branch", "at"].contains(&k.as_str()))
+fn an_old_sites_continue_a_claude_code_session_is_refused_and_queues_nothing() {
+    let v = view();
+    v.item_commands.set_claim(true);
+    let noop = |_: i32| {};
+    for cont in [json!("7f3a-session"), json!(""), json!({ "sessionId": "s" })] {
+        let a = run_cmd(
+            &cmd("expert_start", json!({ "request": "Fix it", "continue": cont })),
+            &v,
+            &noop,
+        );
+        assert_eq!(
+            (a["type"].as_str(), a["reason"].as_str()),
+            (
+                Some("nack"),
+                Some("Continuing a Claude Code session is no longer offered.")
+            ),
+            "{cont}"
+        );
+    }
+    // A `continue` of null is as good as none.
+    let a = run_cmd(
+        &cmd("expert_start", json!({ "request": "Fix it", "continue": null })),
+        &v,
+        &noop,
     );
+    assert_eq!(a["type"], "pending");
+    assert_eq!(v.item_commands.take_experts("one").len(), 1);
+    // The list of this computer's Claude Code sessions is gone too.
+    assert_eq!(run_cmd(&cmd("claude_sessions", json!({})), &v, &noop)["type"], "nack");
 }
 
 #[tokio::test]
@@ -197,7 +193,6 @@ async fn session_history_is_answered_without_the_loop() {
     let held = crate::expert::history::Held {
         started_by: "jc".into(),
         running: true,
-        continues: None,
     };
     let item = crate::orchestrator::live::HeldItem {
         id: "expert-a".into(),
@@ -243,36 +238,23 @@ fn a_start_picks_a_listed_engine_and_model_and_refuses_the_rest() {
             models: vec!["sonnet".into(), "opus".into()],
         },
     ];
-    let pick = |engine, model, continuing| engine_pick(Some(&listed), engine, model, continuing);
+    let pick = |engine, model| engine_pick(Some(&listed), engine, model);
+    assert_eq!(pick(None, None), Ok((OpenCode, None)), "the computer's own first");
     assert_eq!(
-        pick(None, None, false),
-        Ok((OpenCode, None)),
-        "the computer's own first"
-    );
-    assert_eq!(
-        pick(Some("opencode"), Some("v100/qwen4"), false),
+        pick(Some("opencode"), Some("v100/qwen4")),
         Ok((OpenCode, Some("v100/qwen4".into())))
     );
+    assert_eq!(pick(Some("claude"), Some("opus")), Ok((Claude, Some("opus".into()))));
+    assert_eq!(pick(Some("pi"), None), Err("This computer can't run pi now.".into()));
     assert_eq!(
-        pick(Some("claude"), Some("opus"), false),
-        Ok((Claude, Some("opus".into())))
-    );
-    assert_eq!(
-        pick(Some("pi"), None, false),
-        Err("This computer can't run pi now.".into())
-    );
-    assert_eq!(
-        pick(Some("opencode"), Some("gpt-9"), false),
+        pick(Some("opencode"), Some("gpt-9")),
         Err("opencode here has no model gpt-9.".into())
     );
-    // Carrying on a Claude Code session: Claude Code only, whatever the computer's own engine.
-    assert_eq!(pick(None, None, true), Ok((Claude, None)));
-    assert!(pick(Some("opencode"), None, true).is_err());
     // Before the setup checks have run, only the default is taken.
-    assert_eq!(engine_pick(None, None, None, false), Ok((Claude, None)));
-    assert_eq!(engine_pick(None, Some("claude"), None, true), Ok((Claude, None)));
-    assert!(engine_pick(None, Some("opencode"), None, false).is_err());
-    assert!(engine_pick(None, None, Some("opus"), false).is_err());
+    assert_eq!(engine_pick(None, None, None), Ok((Claude, None)));
+    assert_eq!(engine_pick(None, Some("claude"), None), Ok((Claude, None)));
+    assert!(engine_pick(None, Some("opencode"), None).is_err());
+    assert!(engine_pick(None, None, Some("opus")).is_err());
 }
 
 #[test]

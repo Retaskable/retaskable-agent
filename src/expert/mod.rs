@@ -4,7 +4,6 @@
 //! how that result is read back. The session itself runs in `orchestrator::driver::experts`.
 use crate::text::truncate;
 
-pub mod claude_sessions;
 pub mod engines;
 pub mod helpers;
 pub mod history;

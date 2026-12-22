@@ -1,7 +1,6 @@
 //! What the loop leaves in the live snapshot for `session_history`, which is answered off the loop: whether a turn is
-//! running, who started the session and the Claude Code session it continues.
+//! running and who started the session.
 use super::*;
-use crate::expert::claude_sessions::Continued;
 use crate::expert::history::Held;
 
 fn held(x: &Ex, item: &str) -> Option<Held> {
@@ -21,7 +20,6 @@ async fn the_snapshot_says_who_started_a_session_and_whether_its_turn_is_running
         Some(Held {
             started_by: "ada".into(),
             running,
-            continues: None,
         })
     };
     assert_eq!(held(&x, ID), of(true));
@@ -29,34 +27,4 @@ async fn the_snapshot_says_who_started_a_session_and_whether_its_turn_is_running
     x.until("idle", |x| x.detail(ID).as_deref() == Some("expert_idle"))
         .await;
     assert_eq!(held(&x, ID), of(false));
-}
-
-#[tokio::test]
-async fn the_snapshot_says_which_claude_code_session_is_continued() {
-    let mut x = ex().await;
-    x.host.claude.lock().unwrap().insert(
-        "7f3a-session".into(),
-        Continued {
-            session_id: "7f3a-session".into(),
-            file: "unused".into(),
-            title: "Fix the login".into(),
-            folder: "/work/login".into(),
-            branch: None,
-        },
-    );
-    x.send(
-        "s1",
-        "ada",
-        ExpertAction::Start {
-            request: "carry on".into(),
-            continue_from: Some("7f3a-session".into()),
-            engine: crate::engines::EngineId::Claude,
-            model: None,
-        },
-    );
-    x.answer("s1").await;
-    let id = "expert-fix-the-login";
-    x.until("idle", |x| x.detail(id).as_deref() == Some("expert_idle"))
-        .await;
-    assert_eq!(held(&x, id).unwrap().continues.as_deref(), Some("7f3a-session"));
 }

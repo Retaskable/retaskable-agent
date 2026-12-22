@@ -1,9 +1,8 @@
 //! The store's expert-queue ops (docs/specs/expert-queue-on-server.md section 3.1; Retaskable.com's
-//! `shared/backlogExpertOps.ts`): an expert session's pending messages and the Claude Code session it continues.
-//! This computer sends `expert_queue_add`, `expert_queue_take`, `expert_queue_done`, `expert_queue_clear`,
-//! `expert_continues_set` and `expert_queue_list`; `expert_queue_edit` and `expert_queue_cancel` are the site's and
-//! the app's writes, never this agent's. No path of this computer goes to the store: a continuation note holds a
-//! session id and a title only. Every failure is an error, never an empty answer.
+//! `shared/backlogExpertOps.ts`): an expert session's pending messages. This computer sends `expert_queue_add`,
+//! `expert_queue_take`, `expert_queue_done`, `expert_queue_clear` and `expert_queue_list`; `expert_queue_edit` and
+//! `expert_queue_cancel` are the site's and the app's writes, never this agent's. No path of this computer goes to the
+//! store. Every failure is an error, never an empty answer.
 
 use std::collections::BTreeMap;
 
@@ -50,33 +49,12 @@ pub struct ExpertRow {
     pub claim: Option<RowClaim>,
 }
 
-/// The Claude Code session an expert session continues: its id and title, never a path.
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct ExpertFrom {
-    pub session_id: String,
-    pub title: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub branch: Option<String>,
-}
-
-impl ExpertFrom {
-    /// Whether `session_id` is what the store takes: `[\w-]{1,100}`.
-    pub fn session_id_ok(session_id: &str) -> bool {
-        (1..=100).contains(&session_id.chars().count())
-            && session_id
-                .chars()
-                .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-')
-    }
-}
-
-/// What `expert_queue_list` answers: every session's rows, and the continuation notes.
+/// What `expert_queue_list` answers: every session's rows. Anything else it answers (an older store's `continues`) is
+/// ignored.
 #[derive(Debug, Clone, Default, PartialEq, Deserialize)]
 pub struct QueueList {
     #[serde(default)]
     pub sessions: BTreeMap<String, Vec<ExpertRow>>,
-    #[serde(default)]
-    pub continues: BTreeMap<String, ExpertFrom>,
 }
 
 impl BacklogError {
@@ -169,23 +147,8 @@ impl Client {
             .map(|_| ())
     }
 
-    /// `expert_continues_set { itemId, from }`: the Claude Code session this one continues, set when the session
-    /// starts.
-    pub async fn expert_continues_set(
-        &self,
-        repo_id: u64,
-        token: Option<&str>,
-        item_id: &str,
-        from: &ExpertFrom,
-    ) -> Result<(), BacklogError> {
-        let args = json!({ "itemId": item_id, "from": from });
-        self.send(repo_id, token, "expert_continues_set", args)
-            .await
-            .map(|_| ())
-    }
-
-    /// `expert_queue_list { itemId? }`: the waiting rows (a stale claim shows `queued` again) and the continuation
-    /// notes, of one session or of every session.
+    /// `expert_queue_list { itemId? }`: the waiting rows (a stale claim shows `queued` again), of one session or
+    /// of every session.
     pub async fn expert_queue_list(
         &self,
         repo_id: u64,

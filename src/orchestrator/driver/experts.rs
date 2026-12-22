@@ -10,8 +10,6 @@
 //!
 //! A message's pictures (the store's ids, in its queue row) are fetched when its turn starts, listed after the message
 //! for the session to look at, and removed when the turn ends: no path of this computer is ever sent to the store.
-//! A session can carry on a Claude Code session of this computer (`carry.rs`): its branch starts at the tip of that
-//! session's, its first turn opens with a handover of the conversation, and the session is noted in the store.
 //!
 //! `expert_end` with `backlog` parks the session (its work pushed), queues a plan that revises the item with the
 //! conversation in its request, and keeps the session as handed (`expert_handed`, `backlog.rs`): it takes no message
@@ -48,7 +46,6 @@ use crate::backlog::expert::{ExpertItem, ShipOwed};
 use crate::backlog::{ClaimNextAgent, Client};
 use crate::config::ProjectConfig;
 use crate::engines::{EngineId, Said};
-use crate::expert::claude_sessions::Continued;
 use crate::expert::history;
 use crate::expert::{self, Detail, Question, Reply};
 use crate::expert_queue::{BEAT_MS, ExpertQueue, OwnedQueue, Queued, is_local};
@@ -59,7 +56,6 @@ use crate::orchestrator::live::sessions::Sessions;
 use crate::view::{ExpertAction, ExpertCommand};
 
 mod backlog;
-mod carry;
 mod helpers;
 mod limit;
 mod pick_up;
@@ -144,15 +140,6 @@ pub trait ExpertHost: Send + Sync {
     fn turn(&self, job: ExpertJob) -> BoxFuture<'static, TurnEnd>;
     /// Pushes the session's branch from its lane, so the lane can be freed. An `Err` keeps the lane.
     fn park(&self, project: &ProjectConfig, lane: u32, branch: &str) -> BoxFuture<'static, Result<(), String>>;
-    /// The Claude Code session `id` of this computer, for a session that continues it; why not when it can't be.
-    fn continuing(&self, id: &str) -> Result<Continued, String>;
-    /// Starts branch `name` at the tip of the continued session's branch, pushed, when its folder is a checkout of this
-    /// project. An `Err` says why it isn't, and the session starts from the base.
-    fn carry_on(&self, project: &ProjectConfig, from: &Continued, name: &str)
-    -> BoxFuture<'static, Result<(), String>>;
-    /// The first message of a session continuing Claude Code session `id`: the latest of its conversation, where it
-    /// worked, then `request`. `None` when its file can't be read any more: the person's message alone then.
-    fn handover(&self, id: &str, request: &str) -> BoxFuture<'static, Option<String>>;
     /// Saves what the lane left uncommitted, pushes its work as `job.target` and opens the change, or finds the one
     /// already open for it. An `Err` says why, and leaves the session as it was.
     fn ship(&self, job: ShipJob) -> BoxFuture<'static, Result<Opened, String>>;
@@ -207,9 +194,6 @@ struct Session {
     stopped: bool,
     /// The last turn was cut, so the next message says so.
     mid_step: bool,
-    /// The Claude Code session this one continues, until a turn has answered: the turn that starts a conversation
-    /// opens with its handover.
-    handover_from: Option<String>,
     /// It was had again after a restart, until a turn has answered (`pick_up.rs`).
     picked_up: bool,
     /// The plan that revises the item, while the session is handed to the backlog.
@@ -263,7 +247,6 @@ impl Session {
             idle_since: Instant::now(),
             stopped: false,
             mid_step: false,
-            handover_from: None,
             picked_up: false,
             plan: None,
             item,
@@ -462,9 +445,6 @@ impl ProjectLoop {
                     held: Some(history::Held {
                         started_by: s.started_by.clone(),
                         running: s.turn.is_some(),
-                        continues: (self.experts.queue.as_ref())
-                            .and_then(|q| q.continued_from(id))
-                            .map(|f| f.session_id),
                     }),
                     ..Default::default()
                 }
@@ -590,14 +570,9 @@ impl ProjectLoop {
 
 async fn command(cx: &Cx<'_>, ex: &mut Experts, pool: &mut LanePool, cmd: &ExpertCommand) -> Result<Value, String> {
     match &cmd.action {
-        ExpertAction::Start {
-            request,
-            continue_from,
-            engine,
-            model,
-        } => {
+        ExpertAction::Start { request, engine, model } => {
             let on = (*engine, model.clone());
-            start(cx, ex, pool, &cmd.by, request, continue_from.as_deref(), on).await
+            start(cx, ex, pool, &cmd.by, request, on).await
         }
         ExpertAction::Say {
             item,
@@ -665,29 +640,12 @@ async fn start(
     pool: &mut LanePool,
     by: &str,
     request: &str,
-    continue_from: Option<&str>,
     (engine, model): (EngineId, Option<String>),
 ) -> Result<Value, String> {
     if cx.no_experts {
         return Err("This computer takes no expert sessions: start it on your expert computer.".into());
     }
-    if continue_from.is_some() && engine != EngineId::Claude {
-        return Err("A Claude Code session is carried on on Claude Code only.".into());
-    }
-    // Checked before anything is added: a Claude Code session that's gone is refused.
-    let from = continue_from.map(|id| cx.host.continuing(id)).transpose()?;
-    // A Claude Code session carried on already: its open session takes the message, rather than a second starting.
-    if let Some(open) = from
-        .as_ref()
-        .and_then(|f| carry::open_session(cx, ex, by, &f.session_id))
-    {
-        let s = driven(ex, &open, by)?;
-        say(cx, pool, s, &open, request, &[], false).await?;
-        return Ok(json!({ "itemId": open }));
-    }
-    let title = from
-        .as_ref()
-        .map_or_else(|| expert::title(request), |f| f.title.clone());
+    let title = expert::title(request);
     let mut added = None;
     for n in 1..=expert::ID_TRIES {
         let id = expert::id_for(&title, n);
@@ -742,9 +700,6 @@ async fn start(
     session.model = model;
     if lane.is_some() {
         session.detail = Detail::Working;
-    }
-    if let Some(from) = &from {
-        carry::carry_on(cx, &mut session, &id, from).await;
     }
     ex.sessions.insert(id.clone(), session);
     Ok(json!({ "itemId": id }))
@@ -844,7 +799,6 @@ async fn finish(cx: &Cx<'_>, item: &str, s: &mut Session, ids: Vec<String>, end:
     match end {
         TurnEnd::Done { session_id, reply } => {
             s.session_id = Some(session_id);
-            s.handover_from = None;
             s.picked_up = false;
             s.mid_step = false;
             s.from_branch = false;
@@ -945,9 +899,7 @@ async fn start_turns(cx: &Cx<'_>, ex: &mut Experts, pool: &mut LanePool) {
         };
         s.talk.push(format!("{}{}", expert::PERSON, m.text));
         let text = expert::with_images(&m.text, &saved.block());
-        let message = if s.handover_from.is_some() && s.session_id.is_none() {
-            carry::first_message(cx, s, text).await
-        } else if s.picked_up && s.session_id.is_none() {
+        let message = if s.picked_up && s.session_id.is_none() {
             pick_up::first_message(s, &text)
         } else if s.mid_step {
             format!("{}\n\n{text}", expert::MID_STEP)

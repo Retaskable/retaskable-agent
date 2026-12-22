@@ -6,11 +6,13 @@
 use serde_json::{Value, json};
 
 use super::{Command, PENDING, acts_check, nack};
-use crate::backlog::expert::ExpertFrom;
 use crate::engines::EngineId;
 use crate::expert::engines::{self, ExpertEngine};
 use crate::expert::{history, is_session_id};
 use crate::view::{AgentView, ExpertAction, ExpertCommand};
+
+/// The refusal of an `expert_start` that asks to continue a Claude Code session, which this agent no longer does.
+pub(super) const NO_CONTINUE: &str = "Continuing a Claude Code session is no longer offered.";
 
 /// The longest request or message (`shared/cloudCommands.ts`).
 const TEXT_MAX: usize = 4000;
@@ -59,19 +61,14 @@ fn name_of<'a>(cmd: &'a Command, key: &str) -> Result<Option<&'a str>, String> {
 }
 
 /// The engine and model an `expert_start` runs on (expert-chat.md, "Choosing the engine and model"): checked against
-/// what this computer lists (`listed`, `None` until its setup checks have run) by [`engines::pick`]. Carrying on a
-/// Claude Code session (`continuing`) runs on Claude Code only. Before the checks have run, a start that names
-/// nothing but Claude Code keeps Claude Code on its default model rather than being refused.
+/// what this computer lists (`listed`, `None` until its setup checks have run) by [`engines::pick`]. Before the checks
+/// have run, a start that names nothing but Claude Code keeps Claude Code on its default model rather than being
+/// refused.
 pub(super) fn engine_pick(
     listed: Option<&[ExpertEngine]>,
     engine: Option<&str>,
     model: Option<&str>,
-    continuing: bool,
 ) -> Result<(EngineId, Option<String>), String> {
-    if continuing && engine.is_some_and(|e| e != "claude") {
-        return Err("A Claude Code session is carried on on Claude Code only.".into());
-    }
-    let engine = engine.or(continuing.then_some("claude"));
     match listed {
         None if model.is_none() && engine.is_none_or(|e| e == "claude") => Ok((EngineId::Claude, None)),
         listed => engines::pick(listed.unwrap_or_default(), engine, model),
@@ -81,18 +78,17 @@ pub(super) fn engine_pick(
 fn action(cmd: &Command, listed: &dyn Fn() -> Option<Vec<ExpertEngine>>) -> Result<ExpertAction, String> {
     match cmd.name.as_str() {
         "expert_start" => {
-            let continue_from = match cmd.args.get("continue") {
-                None | Some(Value::Null) => None,
-                Some(Value::String(id)) if ExpertFrom::session_id_ok(id) => Some(id.clone()),
-                Some(_) => return Err("expert_start's continue must be a Claude Code session id.".into()),
-            };
+            // An old site's "Continue a Claude Code session", which is gone (expert-chat.md, "No continuing a Claude
+            // Code session"): refused rather than started fresh.
+            if cmd.args.get("continue").is_some_and(|v| !v.is_null()) {
+                return Err(NO_CONTINUE.into());
+            }
             let request = text_of(cmd, "request").ok_or("expert_start needs a request of 1 to 4000 characters.")?;
             let (engine, model) = (name_of(cmd, "engine")?, name_of(cmd, "model")?);
             let listed = listed();
-            let (engine, model) = engine_pick(listed.as_deref(), engine, model, continue_from.is_some())?;
+            let (engine, model) = engine_pick(listed.as_deref(), engine, model)?;
             Ok(ExpertAction::Start {
                 request: request.to_string(),
-                continue_from,
                 engine,
                 model,
             })
@@ -172,33 +168,16 @@ pub(super) fn session_history(cmd: &Command, project: &str, view: &AgentView, da
         return nack(&cmd.id, history::NOT_A_SESSION);
     }
     let runs = crate::paths::run_dir(data_dir, project, &item);
-    let claude = crate::expert::claude_sessions::projects_root(&crate::env::Env::from_process());
     let before = cmd.args.get("before").and_then(Value::as_i64);
     let limit = (cmd.args.get("limit").and_then(Value::as_u64)).and_then(|n| usize::try_from(n).ok());
     let (id, by, project) = (cmd.id.clone(), cmd.issued_by.clone(), project.to_string());
     let commands = view.item_commands.clone();
     tokio::task::spawn_blocking(move || {
-        let msg = match history::session(&runs, &claude, held.as_ref(), &by, before, limit) {
+        let msg = match history::session(&runs, held.as_ref(), &by, before, limit) {
             Ok(a) => json!({ "type": "ack", "id": id, "answer": a }),
             Err(reason) => nack(&id, reason),
         };
         commands.answer(&project, msg);
     });
     json!({ "type": PENDING, "id": cmd.id })
-}
-
-/// `claude_sessions` (expert-chat.md section 3.10): the computer's recent Claude Code sessions, for the Start sheet's
-/// "Continue a Claude Code session". Only titles, folders and branches, never a conversation; the sessions in a
-/// project's lanes (Retaskable's own) are left out. The hub lets only the computer's owner send it.
-pub(super) fn claude_sessions(cmd: &Command, view: &AgentView) -> Value {
-    let root = crate::expert::claude_sessions::projects_root(&crate::env::Env::from_process());
-    let lanes: Vec<std::path::PathBuf> = view.projects.iter().map(|p| p.worktrees_dir.clone()).collect();
-    answer_sessions(&cmd.id, &root, &lanes)
-}
-
-pub(super) fn answer_sessions(id: &str, root: &std::path::Path, lanes: &[std::path::PathBuf]) -> Value {
-    let sessions: Vec<Value> = (crate::expert::claude_sessions::list(root, lanes).iter())
-        .map(crate::expert::claude_sessions::ClaudeSession::to_json)
-        .collect();
-    json!({ "type": "ack", "id": id, "result": { "sessions": sessions } })
 }
