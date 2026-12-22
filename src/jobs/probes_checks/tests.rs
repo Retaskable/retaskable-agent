@@ -591,3 +591,59 @@ fn security_txt_needs_a_contact_and_a_future_expiry() {
         met("security.txt with a Contact: and an Expires: in the future")
     );
 }
+
+#[test]
+fn hsts_wants_a_max_age_of_a_whole_year_and_reads_the_name_in_any_case() {
+    let t = target(false);
+    let with = |value: &str| {
+        let s = seen(
+            &t,
+            vec![page("/", resp(200, &[("strict-transport-security", value)], ""))],
+        );
+        status("hsts", &s)
+    };
+    assert_eq!(with("max-age=31536000"), Status::Met);
+    assert_eq!(with("includeSubDomains; MAX-AGE=63072000"), Status::Met);
+    assert_eq!(with("max-age=31535999"), Status::NotMet, "a second short of a year");
+    assert_eq!(with("max-age=abc"), Status::NotMet);
+    assert_eq!(with("includeSubDomains"), Status::NotMet, "no max-age at all");
+    assert_eq!(with(""), Status::NotMet);
+}
+
+#[test]
+fn server_version_flags_any_digit_in_server_or_powered_by() {
+    let t = target(false);
+    let with = |h: &[(&str, &str)]| status("server-version", &seen(&t, vec![page("/", resp(200, h, ""))]));
+    assert_eq!(with(&[("server", "nginx")]), Status::Met);
+    assert_eq!(with(&[]), Status::Met);
+    assert_eq!(with(&[("server", "nginx/1.25")]), Status::NotMet);
+    assert_eq!(with(&[("x-powered-by", "PHP/8.3")]), Status::NotMet);
+}
+
+#[test]
+fn security_txt_dates_read_rfc_3339_rfc_2822_and_a_bare_day() {
+    let at = |y, m, d, h| Some(Utc.with_ymd_and_hms(y, m, d, h, 0, 0).unwrap());
+    assert_eq!(parse_date("2027-01-01T00:00:00Z"), at(2027, 1, 1, 0));
+    assert_eq!(
+        parse_date("2027-01-01T02:00:00+02:00"),
+        at(2027, 1, 1, 0),
+        "converted to UTC"
+    );
+    assert_eq!(parse_date("Fri, 01 Jan 2027 00:00:00 GMT"), at(2027, 1, 1, 0));
+    assert_eq!(
+        parse_date("2027-01-01"),
+        at(2027, 1, 1, 0),
+        "a bare day is its midnight"
+    );
+    assert_eq!(parse_date("next year"), None);
+    assert_eq!(parse_date(""), None);
+}
+
+#[test]
+fn head_cuts_on_characters_not_bytes() {
+    assert_eq!(head("héllo wörld", 5), "héllo");
+    assert_eq!(head("abc", 5), "abc");
+    assert_eq!(head("abc", 3), "abc");
+    assert_eq!(head("日本語", 2), "日本");
+    assert_eq!(head("abc", 0), "");
+}
