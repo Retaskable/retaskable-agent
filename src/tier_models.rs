@@ -74,16 +74,31 @@ pub fn model_for(engine: Engine, models: &CursorModels, tier: Tier) -> String {
 
 static CHOSEN: OnceLock<(Engine, CursorModels)> = OnceLock::new();
 
+/// This computer's company and tier models, once handed over.
+pub fn chosen() -> Option<&'static (Engine, CursorModels)> {
+    CHOSEN.get()
+}
+
 /// Hands over this computer's company and tier models, once, at start.
 pub fn set_global(engine: Engine, models: CursorModels) {
     let _ = CHOSEN.set((engine, models));
 }
 
+/// Whether `name` names a tier rather than a model: `opus`, `sonnet`, `haiku` (what the store and the ladder name), or
+/// `local`.
+pub fn is_tier_name(name: &str) -> bool {
+    matches!(name, "opus" | "sonnet" | "haiku" | "local")
+}
+
 /// The model a session on `program` runs when it was started on the model named `name` (`opus`, `sonnet`, `haiku`):
 /// the chosen company's model for that name's tier. `None` when the chosen company isn't `program`'s (a helper that is
 /// always Claude Code keeps its own name), when nothing was handed over, or when the company's default is the program's
-/// own (an empty name): the caller keeps what it had, or sends no model flag.
+/// own (an empty name): the caller keeps what it had, or sends no model flag. A name that isn't a tier's (a model a
+/// person picked for an expert session, such as `anthropic/claude-opus-4-6`) is the program's own model, sent as is.
 pub fn session_model(program: EngineId, name: &str) -> Option<String> {
+    if !name.is_empty() && !is_tier_name(name) {
+        return Some(name.to_string());
+    }
     let (engine, models) = CHOSEN.get()?;
     let chosen = crate::engines::program_of(*engine);
     // With the local model as the company, the only Claude Code session not on it is kept on Anthropic (the final
@@ -129,6 +144,17 @@ mod tests {
         ] {
             assert_eq!(Tier::of_role(role), tier, "{role:?}");
         }
+    }
+
+    #[test]
+    fn a_name_that_is_no_tiers_is_the_programs_own_model() {
+        for program in EngineId::ALL {
+            for name in ["v100/qwen4", "anthropic/claude-opus-4-6", "gpt-5", "qwen3:8b"] {
+                assert_eq!(session_model(program, name).as_deref(), Some(name), "{program} {name}");
+            }
+        }
+        assert!(["opus", "sonnet", "haiku", "local"].iter().all(|n| is_tier_name(n)));
+        assert!(!is_tier_name("") && !is_tier_name("sonnet-4.5"));
     }
 
     #[test]

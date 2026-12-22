@@ -18,6 +18,34 @@ fn out_err(code: i32, stdout: &str, stderr: &str) -> RunOutput {
     }
 }
 
+// model lists
+
+#[test]
+fn opencode_models_are_one_per_line() {
+    let out = "opencode/big-pickle\nopencode/deepseek-v4.1-flash-free\n\nv100/qwen4-35b-a3b\nINFO something happened\nnoslash\n";
+    assert_eq!(
+        parse_opencode_models(out),
+        vec![
+            "opencode/big-pickle",
+            "opencode/deepseek-v4.1-flash-free",
+            "v100/qwen4-35b-a3b"
+        ]
+    );
+    assert!(parse_opencode_models("").is_empty());
+}
+
+#[test]
+fn pi_models_are_provider_and_model_from_each_row() {
+    let out = "provider  model             context  max-out  thinking  images\n\
+               local     muse-glimmer-1.5  196.6K   32.8K    no        no    \n\
+               local     sonnet            196.6K   32.8K    no        no    \n\n";
+    assert_eq!(parse_pi_models(out), vec!["local/muse-glimmer-1.5", "local/sonnet"]);
+    assert!(parse_pi_models("No models available. Set an API key.\n").is_empty());
+    assert!(parse_pi_models("").is_empty());
+    let with_a_note = "Loading...\nprovider model context\nanthropic claude-opus-4-6 200K\n";
+    assert_eq!(parse_pi_models(with_a_note), vec!["anthropic/claude-opus-4-6"]);
+}
+
 // first_line
 
 #[test]
@@ -251,6 +279,7 @@ fn checks(claude: SetupCheck, claude_signed_in: SetupCheck, cursor: SetupCheck) 
         opencode: None,
         smart_coder: None,
         docker: None,
+        models: Default::default(),
     }
 }
 

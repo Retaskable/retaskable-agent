@@ -93,3 +93,26 @@ fn a_handed_session_refuses_messages_in_the_ts_words() {
     );
     assert_eq!(Detail::Handed.as_str(), "expert_handed");
 }
+
+#[test]
+fn a_fresh_turn_carries_the_conversation_so_far_then_the_message() {
+    assert_eq!(with_conversation(&[], "hi"), "hi");
+    let talk = vec![format!("{PERSON}fix the login"), "Fixed it.\nAsks: commit?".to_string()];
+    let got = with_conversation(&talk, "yes, commit");
+    let person = got.find("The person: fix the login").unwrap();
+    let answer = got.find("You: Fixed it.\nAsks: commit?").unwrap();
+    let now = got.find("The person's message now:\n\nyes, commit").unwrap();
+    assert!(person < answer && answer < now, "{got}");
+    assert!(got.ends_with("yes, commit"));
+}
+
+#[test]
+fn a_long_conversation_keeps_its_newest_end() {
+    let talk = vec![
+        format!("{PERSON}{}", "old ".repeat(20_000)),
+        "newest answer".to_string(),
+    ];
+    let got = with_conversation(&talk, "go");
+    assert!(got.contains("…") && got.contains("You: newest answer") && !got.contains("The person: old"));
+    assert!(got.chars().count() < CONVERSATION_MAX + 500);
+}

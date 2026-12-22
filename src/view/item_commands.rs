@@ -186,6 +186,10 @@ pub enum ExpertAction {
         request: String,
         /// A Claude Code session of this computer to carry on (`continue`), by its id.
         continue_from: Option<String>,
+        /// The engine the session runs on for its life, and the model the person picked (`None`: the engine's
+        /// default), checked against what this computer lists (`expert::engines::pick`).
+        engine: crate::engines::EngineId,
+        model: Option<String>,
     },
     Say {
         item: String,

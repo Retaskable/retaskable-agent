@@ -1,5 +1,5 @@
 //! A project's expert sessions (docs/specs/expert-chat.md; Retaskable.com's `agent/src/expert/`): a person's chat with
-//! Claude in a lane of its own, started by `expert_start` and driven by `expert_say`, `expert_stop` and `expert_end`
+//! an engine in a lane of its own, started by `expert_start` and driven by `expert_say`, `expert_stop` and `expert_end`
 //! (`commands::expert` queues them). Each message runs one resumed turn through an [`ExpertHost`]; a message sent
 //! while a turn runs waits in the store's queue (`expert_queue`, FIFO) and is run as the next turn. A stopped turn
 //! keeps the queue. A session left idle for [`expert::IDLE`] parks: its branch is pushed and its lane freed, and the
@@ -26,7 +26,10 @@
 //! The session's work (what its branch changed, its commits, its pull requests) is read after each turn and carried in
 //! the snapshot as `expert.work` (`work.rs`).
 //!
-//! Not built here: engines other than Claude.
+//! A session runs on the engine and model picked at its start for its life (expert-chat.md, "Choosing the engine and
+//! model"), read back from its transcripts after a restart (`pick_up.rs`). On Claude Code each turn resumes the last and
+//! a message sent mid-turn steers it; on any other engine each turn is a fresh session carrying the conversation so far
+//! (`expert::with_conversation`), and a message sent mid-turn waits for the next turn.
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -44,7 +47,7 @@ use crate::backlog::budget::for_a_person;
 use crate::backlog::expert::{ExpertItem, ShipOwed};
 use crate::backlog::{ClaimNextAgent, Client};
 use crate::config::ProjectConfig;
-use crate::engines::Said;
+use crate::engines::{EngineId, Said};
 use crate::expert::claude_sessions::Continued;
 use crate::expert::history;
 use crate::expert::{self, Detail, Question, Reply};
@@ -75,9 +78,11 @@ pub struct ExpertJob {
     pub item: String,
     pub branch: String,
     pub lane: u32,
-    /// The engine session to resume; `None` is a first turn, which starts a session with the opening prompt.
+    /// The engine session to resume; `None` is a fresh session, which starts with the opening prompt (every turn on
+    /// an engine other than Claude Code).
     pub session_id: Option<String>,
-    /// The person's message, the first turn's prompt not included, with its pictures listed after it.
+    /// The person's message, the first turn's prompt not included, with its pictures listed after it (and, on an
+    /// engine other than Claude Code, the conversation so far ahead of it).
     pub message: String,
     /// What the person said in it, for the session's history; `None` when the turn is helpers' results.
     pub said: Option<Said>,
@@ -93,6 +98,9 @@ pub struct ExpertJob {
     pub sessions: Sessions,
     /// The open input the turn takes the person's messages on as it works (Claude only), when the host can.
     pub steer: Option<crate::engines::steer::Steer>,
+    /// The session's engine, and the model the person picked (`None`: the engine's default).
+    pub engine: EngineId,
+    pub model: Option<String>,
 }
 
 /// A session's change to open (`ship.rs`): its work, saved and pushed as the item's own branch, and its change.
@@ -162,6 +170,9 @@ pub trait ExpertHost: Send + Sync {
     fn helper(&self, job: HelperJob) -> BoxFuture<'static, crate::expert::helpers::Ended>;
     /// Cuts what runs in the lane and deletes the pushed branch, for a discard. Best effort.
     fn discard(&self, project: &ProjectConfig, lane: Option<u32>, branch: &str) -> BoxFuture<'static, ()>;
+    /// The engine and model session `item` started on, from its oldest transcript's meta line, for a session picked
+    /// up after a restart; `None` when there's none to read (it then runs on Claude Code's default).
+    fn started_on(&self, project: &ProjectConfig, item: &str) -> Option<(EngineId, Option<String>)>;
 }
 
 struct Turn {
@@ -175,6 +186,9 @@ struct Turn {
 
 struct Session {
     started_by: String,
+    /// The engine it runs on for its life, and the model the person picked (`None`: the engine's default).
+    engine: EngineId,
+    model: Option<String>,
     title: String,
     branch: String,
     lease: String,
@@ -216,7 +230,7 @@ struct Session {
     helping: Vec<helpers::Helper>,
     results: Vec<String>,
     tell_now: bool,
-    /// While set and in the future, the queue waits for Claude's usage limit to lift (`limit.rs`).
+    /// While set and in the future, the queue waits for its engine's usage limit to lift (`limit.rs`).
     limit_until: Option<Instant>,
 }
 
@@ -232,6 +246,8 @@ impl Session {
     ) -> Self {
         Self {
             started_by,
+            engine: EngineId::Claude,
+            model: None,
             title: title.to_string(),
             branch: expert::branch(id, title),
             lease,
@@ -554,8 +570,14 @@ impl ProjectLoop {
 
 async fn command(cx: &Cx<'_>, ex: &mut Experts, pool: &mut LanePool, cmd: &ExpertCommand) -> Result<Value, String> {
     match &cmd.action {
-        ExpertAction::Start { request, continue_from } => {
-            start(cx, ex, pool, &cmd.by, request, continue_from.as_deref()).await
+        ExpertAction::Start {
+            request,
+            continue_from,
+            engine,
+            model,
+        } => {
+            let on = (*engine, model.clone());
+            start(cx, ex, pool, &cmd.by, request, continue_from.as_deref(), on).await
         }
         ExpertAction::Say {
             item,
@@ -624,9 +646,13 @@ async fn start(
     by: &str,
     request: &str,
     continue_from: Option<&str>,
+    (engine, model): (EngineId, Option<String>),
 ) -> Result<Value, String> {
     if cx.no_experts {
         return Err("This computer takes no expert sessions: start it on your expert computer.".into());
+    }
+    if continue_from.is_some() && engine != EngineId::Claude {
+        return Err("A Claude Code session is carried on on Claude Code only.".into());
     }
     // Checked before anything is added: a Claude Code session that's gone is refused.
     let from = continue_from.map(|id| cx.host.continuing(id)).transpose()?;
@@ -692,6 +718,8 @@ async fn start(
     );
     session.lane = lane;
     session.queue = queue;
+    session.engine = engine;
+    session.model = model;
     if lane.is_some() {
         session.detail = Detail::Working;
     }
@@ -895,7 +923,7 @@ async fn start_turns(cx: &Cx<'_>, ex: &mut Experts, pool: &mut LanePool) {
                 continue;
             }
         };
-        s.talk.push(format!("The person: {}", m.text));
+        s.talk.push(format!("{}{}", expert::PERSON, m.text));
         let text = expert::with_images(&m.text, &saved.block());
         let message = if s.handover_from.is_some() && s.session_id.is_none() {
             carry::first_message(cx, s, text).await
@@ -922,13 +950,32 @@ fn begin_turn(
     row: Option<Queued>,
 ) {
     let stop = Arc::new(Notify::new());
-    let (steering, input) = steer::open();
+    let claude = s.engine == EngineId::Claude;
+    // Only a Claude turn takes messages as it works; on another engine a message sent now waits for the next turn.
+    let (steering, input) = if claude {
+        let (steering, input) = steer::open();
+        (Some(steering), Some(input))
+    } else {
+        (None, None)
+    };
+    // Only Claude Code resumes: any other engine starts each turn afresh, told the conversation so far (the person's
+    // message this turn reads is the newest line of it).
+    let message = if claude {
+        message
+    } else {
+        let earlier = if row.is_some() {
+            &s.talk[..s.talk.len().saturating_sub(1)]
+        } else {
+            &s.talk[..]
+        };
+        expert::with_conversation(earlier, &message)
+    };
     let job = ExpertJob {
         project: cx.project.clone(),
         item: id.to_string(),
         branch: s.branch.clone(),
         lane,
-        session_id: s.session_id.clone(),
+        session_id: s.session_id.clone().filter(|_| claude),
         message,
         said: row.as_ref().map(|r| Said {
             by: s.started_by.clone(),
@@ -939,17 +986,19 @@ fn begin_turn(
         from_branch: s.from_branch,
         stop: stop.clone(),
         sessions: cx.sessions.clone(),
-        steer: Some(input),
+        steer: input,
+        engine: s.engine,
+        model: s.model.clone(),
     };
     s.prepared = true;
     s.detail = Detail::Working;
     s.ask = None;
-    tracing::info!("{}: expert {id}: running a turn on lane {lane}", cx.id);
+    tracing::info!("{}: expert {id}: running a turn on lane {lane} ({})", cx.id, s.engine);
     s.turn = Some(Turn {
         task: tokio::spawn(cx.host.turn(job)),
         stop,
         ids: row.into_iter().map(|r| r.id).collect(),
-        steering: Some(steering),
+        steering,
     });
 }
 

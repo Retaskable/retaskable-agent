@@ -186,6 +186,17 @@ mod tests {
     }
 
     #[test]
+    fn a_model_that_is_no_tiers_goes_to_m_as_is() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut spec = super::super::engine::test_spec(dir.path(), "look");
+        spec.model = "anthropic/claude-opus-4-6".to_string();
+        assert_eq!(
+            opencode_args(&spec),
+            ["run", "--format", "json", "-m", "anthropic/claude-opus-4-6"]
+        );
+    }
+
+    #[test]
     fn args_are_json_events_with_the_plan_agent_only_for_a_reader_and_never_auto() {
         let dir = tempfile::tempdir().unwrap();
         let mut spec = super::super::engine::test_spec(dir.path(), "look");

@@ -33,4 +33,4 @@ pub use place::{Placement, cursor_model_for, place};
 pub use runner::{
     CouldNotStart, Said, TranscriptSink, Watch, engine_of, run_session, run_session_steered, run_session_tracked,
 };
-pub use transcripts::{StartedOn, Transcript, read_transcripts, started_on};
+pub use transcripts::{StartedOn, Transcript, first_started_on, read_transcripts, started_on};
