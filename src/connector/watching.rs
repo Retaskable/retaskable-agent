@@ -85,6 +85,8 @@ struct Tail {
     /// turn's plus its place: the same on every read, and later than the step before it.
     at: i64,
     steps: i64,
+    /// The engine the run's newest turn is on (its meta line), whose lines are read in its shape.
+    engine: crate::engines::engine::EngineId,
 }
 
 impl Tail {
@@ -95,6 +97,7 @@ impl Tail {
             read: 0,
             at: 0,
             steps: 0,
+            engine: crate::engines::engine::EngineId::Claude,
         }
     }
 
@@ -115,12 +118,13 @@ impl Tail {
             };
             if ev.get("type").and_then(Value::as_str) == Some("retaskable_meta") {
                 (self.at, self.steps) = (ev.get("at").and_then(Value::as_i64).unwrap_or(0), 0);
+                self.engine = history::engine_of_meta(&ev);
                 if first {
                     new.clear();
                 }
                 continue;
             }
-            for mut step in history::steps(&ev, self.at) {
+            for mut step in history::steps_on(self.engine, &ev, self.at) {
                 step.at = self.at + self.steps;
                 self.steps += 1;
                 new.push(Turn::event_json(&step));

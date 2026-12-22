@@ -300,3 +300,29 @@ fn a_turn_with_its_result_is_kept_though_the_snapshot_still_says_running() {
     lines.push(result);
     assert_eq!(turns(&lines), 2);
 }
+
+#[test]
+fn a_run_on_another_engine_is_read_in_that_engines_shape() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("s.jsonl");
+    let lines = [
+        json!({ "type": "retaskable_meta", "role": "implementer", "engine": "pi", "at": 5, "said": "go" }).to_string(),
+        json!({ "type": "message_update", "message": { "role": "assistant", "content": "h" } }).to_string(),
+        json!({ "type": "tool_execution_start", "toolName": "Read", "args": { "path": "src/mod.rs" } }).to_string(),
+        json!({ "type": "message_end", "message": { "role": "assistant", "content": "All done" } }).to_string(),
+    ];
+    std::fs::write(&file, lines.join("\n") + "\n").unwrap();
+    let turns = read_turns(&file);
+    assert_eq!(turns.len(), 1);
+    let texts: Vec<&str> = turns[0].events.iter().map(|e| e.text.as_str()).collect();
+    assert!(texts.iter().any(|t| t.contains("src/mod.rs")), "{texts:?}");
+    assert!(texts.contains(&"All done"), "{texts:?}");
+    // Claude's reader made nothing of these lines.
+    assert!(
+        steps(
+            &json!({ "type": "message_end", "message": { "role": "assistant", "content": "All done" } }),
+            0
+        )
+        .is_empty()
+    );
+}

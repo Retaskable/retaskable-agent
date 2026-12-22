@@ -22,6 +22,8 @@ pub(super) fn receive(
         }
         Some(kind @ ("watch" | "unwatch")) => {
             let session = msg.get("sessionId").and_then(Value::as_str)?;
+            // Logged, so a session whose steps don't show can be told apart from one nobody asked to watch.
+            log(format!("{kind} {session}"));
             if kind == "watch" {
                 watching.watch(session);
             } else {

@@ -6,7 +6,7 @@ use std::path::Path;
 use serde_json::{Value, json};
 
 use super::claude_sessions::{self, person_text};
-use crate::engines::engine::{EventKind, SessionEvent};
+use crate::engines::engine::{EngineId, EventKind, SessionEvent};
 use crate::engines::summarize::summarize;
 use crate::text::clip;
 
@@ -83,8 +83,11 @@ pub fn read_dir_turns(dir: &Path) -> Vec<Turn> {
 pub fn read_turns(file: &Path) -> Vec<Turn> {
     let mut turns: Vec<Turn> = Vec::new();
     let mut prompted = false;
+    // Each run names its engine on its meta line; its lines are read in that engine's own shape.
+    let mut engine = EngineId::Claude;
     for ev in json_lines(file) {
         if ev.get("type").and_then(Value::as_str) == Some("retaskable_meta") {
+            engine = engine_of_meta(&ev);
             let at = ev.get("at").and_then(Value::as_i64).unwrap_or(0);
             let text = |key: &str| ev.get(key).and_then(Value::as_str).map(str::to_string);
             turns.push(Turn {
@@ -124,10 +127,23 @@ pub fn read_turns(file: &Path) -> Vec<Turn> {
             }
             let turn = turns.last_mut().expect("a turn was just pushed");
             let at = turn.at;
-            turn.events.extend(steps(&ev, at));
+            turn.events.extend(steps_on(engine, &ev, at));
         }
     }
     turns
+}
+
+/// The engine a run's meta line names; Claude Code when it names none (an older run).
+pub fn engine_of_meta(meta: &Value) -> EngineId {
+    crate::engines::engine::engine_id_from_str(meta.get("engine").and_then(Value::as_str))
+}
+
+/// [`steps`] for a line of a run on `engine`: Claude Code's as before, any other engine's by its own `summarize`.
+pub fn steps_on(engine: EngineId, ev: &Value, at: i64) -> Vec<SessionEvent> {
+    if engine == EngineId::Claude {
+        return steps(ev, at);
+    }
+    crate::engines::transcripts::engine_for(engine).summarize(ev, at)
 }
 
 /// What one line of a session's run shows: its steps, and, where the turn ends, the answer it handed over, as the item's
