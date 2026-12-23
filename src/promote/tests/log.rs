@@ -252,3 +252,71 @@ async fn a_testflight_row_the_store_refuses_as_a_bad_request_is_pruned_too() {
     assert!(log.pending().is_empty());
     assert!(!dir.path().join(crate::testflight::LOG_FILE).exists());
 }
+
+/// A store answering `logs_get` with `rows` (newest first, each wrapped as `{ data }`), and recording what it was asked.
+async fn log_store(rows: Vec<Map<String, Value>>) -> (String, Seen) {
+    let seen = Seen::default();
+    let state = (seen.clone(), rows);
+    let app = Router::new()
+        .route(
+            "/v1/repos/{id}/ops",
+            post(
+                |State((seen, rows)): State<(Seen, Vec<Map<String, Value>>)>, Json(body): Json<Value>| async move {
+                    seen.0.lock().unwrap().push((body, false));
+                    let wrapped: Vec<Value> = rows.into_iter().map(|r| json!({ "data": r })).collect();
+                    Json(json!({ "value": wrapped }))
+                },
+            ),
+        )
+        .with_state(state);
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    tokio::spawn(async move {
+        axum::serve(listener, app).await.unwrap();
+    });
+    (format!("http://{addr}"), seen)
+}
+
+fn recent_tos(rows: &[Value]) -> Vec<&str> {
+    rows.iter().map(|r| r["to"].as_str().unwrap()).collect()
+}
+
+#[tokio::test]
+async fn recent_deploys_put_the_unsent_ones_ahead_of_the_stores_newest_first() {
+    let dir = tempfile::tempdir().unwrap();
+    let log = DeployLog::open(&dir.path().join(FILE));
+    log.add("deploy", row("p1"));
+    log.add("testflight", testflight_row(1));
+    log.add("deploy", row("p2"));
+    let (base, seen) = log_store(vec![row("s2"), row("s1")]).await;
+    let got = log.recent(&Client::new(&base), 5, "tok", 10).await;
+    assert_eq!(
+        recent_tos(&got),
+        ["p2", "p1", "s2", "s1"],
+        "a row of another kind is not a deploy"
+    );
+    let asked = seen.0.lock().unwrap();
+    assert_eq!(asked[0].0["op"], "logs_get");
+    assert_eq!(asked[0].0["args"], json!({ "kind": "deploy", "limit": 10 }));
+}
+
+#[tokio::test]
+async fn recent_deploys_do_not_repeat_a_row_the_store_already_has_and_stop_at_the_count() {
+    let dir = tempfile::tempdir().unwrap();
+    let log = DeployLog::open(&dir.path().join(FILE));
+    log.add("deploy", row("s1"));
+    log.add("deploy", row("p1"));
+    let (base, _seen) = log_store(vec![row("s2"), row("s1")]).await;
+    let client = Client::new(&base);
+    assert_eq!(recent_tos(&log.recent(&client, 5, "tok", 10).await), ["p1", "s2", "s1"]);
+    assert_eq!(recent_tos(&log.recent(&client, 5, "tok", 2).await), ["p1", "s2"]);
+}
+
+#[tokio::test]
+async fn recent_deploys_with_a_store_that_cannot_be_asked_are_the_unsent_ones() {
+    let dir = tempfile::tempdir().unwrap();
+    let log = DeployLog::open(&dir.path().join(FILE));
+    log.add("deploy", row("p1"));
+    let got = log.recent(&Client::new("http://127.0.0.1:1"), 5, "tok", 10).await;
+    assert_eq!(recent_tos(&got), ["p1"]);
+}
