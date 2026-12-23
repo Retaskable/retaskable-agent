@@ -26,7 +26,13 @@ impl Machine {
         let started = keeper.started;
         let data_dir = keeper.data_dir().to_path_buf();
         // Lanes nobody holds that have sat idle (every free one when urgent), in each project's worktrees folder.
-        let lanes = self.pool.idle_lanes(started, now, plan.lane_idle);
+        // Expert sessions' added lanes have no cap, so those an earlier run left are found by their folders.
+        let highest = watched
+            .iter()
+            .map(|wd| crate::lanes::highest_lane(wd))
+            .max()
+            .unwrap_or(0);
+        let lanes = self.pool.idle_lanes(highest, started, now, plan.lane_idle);
         let dirs: Vec<PathBuf> = watched
             .iter()
             .flat_map(|wd| lanes.iter().map(|k| crate::lanes::lane_path(wd, *k)))

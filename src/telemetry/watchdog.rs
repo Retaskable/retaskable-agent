@@ -188,7 +188,9 @@ fn idle_lanes(input: &Input, out: &mut Vec<Found>) {
     if input.paused || input.cant_start.is_some() {
         return;
     }
-    let held = input.pool.held_lanes().count() as u32;
+    // An expert session's added lane is none of the computer's own, so it leaves as many of those free.
+    let lanes = input.pool.rules().lanes;
+    let held = input.pool.held_lanes().filter(|&k| k <= lanes).count() as u32;
     let limit = input.pool.limit();
     let free = limit.saturating_sub(held);
     let work_ready = input

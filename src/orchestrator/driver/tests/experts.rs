@@ -752,20 +752,19 @@ async fn the_beat_touches_the_lease_and_reads_the_store_queue_back() {
     assert_eq!(x.jobs()[1].message, "from the site");
 }
 
-/// Another project's session holds this computer's added lane.
-fn hold_added(x: &mut Ex) -> crate::lane_pool::Holder {
+/// Another project's session is in the first added lane.
+fn hold_added(x: &mut Ex) -> u32 {
     let other = crate::lane_pool::Holder::Item {
         project: "p1".into(),
         item: "expert-other".into(),
     };
-    assert!(x.rig.machine.pool.claim_added(other.clone()).is_some());
-    other
+    x.rig.machine.pool.claim_added(other)
 }
 
 #[tokio::test]
-async fn with_the_added_lane_held_a_start_waits_parked_and_runs_its_request_once_the_lane_is_free() {
+async fn with_another_session_open_a_start_takes_the_next_added_lane_and_so_does_a_parked_one() {
     let mut x = ex_lanes(1).await;
-    let other = hold_added(&mut x);
+    assert_eq!(hold_added(&mut x), 2);
     x.start("s1", "Fix it");
     let a = x.answer("s1").await;
     assert_eq!(
@@ -773,34 +772,20 @@ async fn with_the_added_lane_held_a_start_waits_parked_and_runs_its_request_once
         (Some("ack"), Some(ID)),
         "{a}"
     );
-    assert_eq!(x.st.count("add"), 1);
-    x.quiet().await;
-    assert_eq!((x.detail(ID).as_deref(), x.lane_of(ID)), (Some("expert_parked"), None));
-    assert!(x.jobs().is_empty(), "nothing runs while the lane is held");
-    assert_eq!(x.st.count("expert_queue_add"), 1, "the request is kept");
-    let said: Vec<String> = (x.st.args("report").iter())
-        .filter_map(|n| n["note"].as_str().map(String::from))
-        .collect();
-    assert_eq!(
-        said,
-        [
-            "Another expert session has this computer's added lane: this one waits, parked, and starts on your request once that one is parked or finished."
-        ]
-    );
-    // A message is refused while the lane is held.
+    x.until("its turn", |x| x.jobs().len() == 1).await;
+    assert_eq!(x.jobs()[0].message, "Fix it");
+    assert_eq!(x.lane_of(ID), Some(3), "a lane of its own, the other session kept");
+    x.until("idle", |x| x.detail(ID).as_deref() == Some("expert_idle"))
+        .await;
+    x.end("e1", ID, "park");
+    x.answer("e1").await;
+    assert_eq!(x.lane_of(ID), None);
+    // A message to the parked session is taken, not refused, with the other still open.
     x.say("m1", ID, "again", false);
     let a = x.answer("m1").await;
-    assert_eq!(
-        a["reason"],
-        "Another expert session has this computer's added lane: park or finish it first."
-    );
-    // Once it is free, the first turn runs the request it started with, on a fresh branch from the base.
-    assert!(x.rig.machine.pool.release(x.rig.machine.pool.added_lane(), &other));
-    x.until("its turn", |x| x.jobs().len() == 1).await;
-    let job = &x.jobs()[0];
-    assert_eq!(job.message, "Fix it");
-    assert!(job.prepare && !job.from_branch);
-    assert_eq!(x.lane_of(ID), Some(2));
+    assert_eq!(a["type"], "ack", "{a}");
+    x.until("its next turn", |x| x.jobs().len() == 2).await;
+    assert_eq!((x.jobs()[1].message.contains("again"), x.lane_of(ID)), (true, Some(3)));
 }
 
 #[tokio::test]
@@ -817,7 +802,12 @@ async fn a_session_starts_in_the_added_lane_beside_the_lanes_and_gives_it_back_o
     x.until("idle", |x| x.detail(ID).as_deref() == Some("expert_idle"))
         .await;
     assert_eq!(x.lane_of(ID), Some(2), "one more than the computer's lanes");
-    assert_eq!(x.rig.live.snapshot().added_lane, None, "and it is held now");
+    x.quiet().await;
+    assert_eq!(
+        x.rig.live.snapshot().added_lane,
+        Some(3),
+        "the sheet is told the next one"
+    );
     let work = crate::lane_pool::Want {
         project: "p0".into(),
         item: "other".into(),
@@ -828,7 +818,7 @@ async fn a_session_starts_in_the_added_lane_beside_the_lanes_and_gives_it_back_o
     assert_eq!(x.rig.machine.pool.claim(&work), Some(1), "no lane sits out for it");
     x.end("e1", ID, "park");
     x.answer("e1").await;
-    assert!(x.rig.machine.pool.added_free());
+    assert_eq!(x.rig.machine.pool.added_lane(), 2);
 }
 
 #[tokio::test]
@@ -886,22 +876,24 @@ async fn in_runs_mode_an_expert_session_takes_a_lane_no_run_holds_and_its_turn_r
 }
 
 #[tokio::test]
-async fn in_runs_mode_an_expert_start_while_the_added_lane_is_held_starts_parked() {
+async fn in_runs_mode_an_expert_start_takes_its_own_lane_with_every_other_held() {
     let mut ex = ex_lanes(1).await;
     ex.rig.go_runs();
     let run = Holder::Run {
         project: "p0".into(),
         piece: "piece-1".into(),
     };
-    assert!(ex.rig.machine.pool.take(1, run.clone()), "every lane held by runs");
-    assert!(ex.rig.machine.pool.claim_added(run).is_some(), "and the added one");
+    assert!(ex.rig.machine.pool.take(1, run), "every lane held by runs");
+    assert_eq!(hold_added(&mut ex), 2, "and an added one by a session");
     ex.start("c1", "Fix it");
-    for _ in 0..5 {
+    for _ in 0..300 {
         ex.rig.runs_pass().await;
+        ex.drain();
+        if ex.heard.iter().any(|a| a["id"] == "c1") && !ex.jobs().is_empty() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
     }
-    ex.drain();
-    let answer = ex.heard.iter().find(|a| a["id"] == "c1").cloned().unwrap();
-    assert_eq!(answer["type"], "ack", "{answer}");
-    assert!(ex.jobs().is_empty());
-    assert_eq!(ex.detail(ID).as_deref(), Some("expert_parked"));
+    assert_eq!(ex.jobs().len(), 1);
+    assert_eq!(ex.lane_of(ID), Some(3));
 }

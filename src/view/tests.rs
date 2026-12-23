@@ -629,19 +629,13 @@ fn store_pause_states_compare_by_content() {
 }
 
 #[test]
-fn the_snapshot_names_the_added_lane_only_while_a_session_could_take_it() {
+fn the_snapshot_names_the_next_added_lane_once_it_is_known() {
     let v = reporting_view();
     v.live.register("a");
     let added = |v: &AgentView| v.snapshot("a", Path::new("."))["state"].get("addedLane").cloned();
-    assert_eq!(
-        added(&v),
-        None,
-        "not known yet, so the sheet says another session has it"
-    );
+    assert_eq!(added(&v), None, "not known yet");
     v.live.set_added_lane(Some(4));
     assert_eq!(added(&v), Some(json!(4)));
-    v.live.set_added_lane(None);
-    assert_eq!(added(&v), None, "a session holds it");
 }
 
 #[test]

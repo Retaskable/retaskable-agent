@@ -98,8 +98,8 @@ pub struct LiveState {
     pub projects: BTreeMap<String, ProjectLive>,
     /// How many sessions the shared pool allows at once (auto concurrency's number once it has stepped); 0 before a pass.
     pub concurrency: u32,
-    /// The lane an expert session would take (the added lane, `lanes + 1`) while no project here holds it: the Start
-    /// sheet warns about the cost while it's there, else says another session has it.
+    /// The added lane the next expert session would take, which the Start sheet names with a warning about the cost;
+    /// `None` before the first pass.
     pub added_lane: Option<u32>,
 }
 
@@ -209,7 +209,7 @@ impl LiveHandle {
         self.edit(|s| s.concurrency = concurrency);
     }
 
-    /// The added lane an expert session would take now, or `None` while a session or a run holds it.
+    /// The added lane an expert session would take now.
     pub fn set_added_lane(&self, lane: Option<u32>) {
         self.edit(|s| s.added_lane = lane);
     }

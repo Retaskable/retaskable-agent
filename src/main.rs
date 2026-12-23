@@ -544,10 +544,8 @@ async fn serve(args: ServeArgs<'_>, env: &Env) -> Result<()> {
         run_starters: if mode == orchestrator::driver::OrchestratorMode::Runs {
             // One plan or look at a time on this computer: both runners hold this slot.
             let plan_or_look = orchestrator::slot::Slot::default();
-            // While the local model is on, the computer runs one session at a time (07.2-local-model.md).
             retaskable_agent::engines::model_slots::set_global(
-                retaskable_agent::engines::model_slots::ModelSlots::new(cfg.machine.model_concurrency)
-                    .one_at_a_time(local.enabled()),
+                retaskable_agent::engines::model_slots::ModelSlots::new(cfg.machine.model_concurrency),
             );
             let roster = orchestrator::plan_run::Roster {
                 data_dir: dir.to_path_buf(),

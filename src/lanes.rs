@@ -215,6 +215,18 @@ pub fn lane_path(worktrees_dir: &Path, lane: u32) -> PathBuf {
     worktrees_dir.join(format!("lane-{lane}"))
 }
 
+/// The highest lane with a folder in `worktrees_dir`; 0 when it has none.
+pub fn highest_lane(worktrees_dir: &Path) -> u32 {
+    let Ok(entries) = std::fs::read_dir(worktrees_dir) else {
+        return 0;
+    };
+    entries
+        .flatten()
+        .filter_map(|e| lane_number(&e.path()))
+        .max()
+        .unwrap_or(0)
+}
+
 /// The `k` of a `lane-<k>` folder.
 pub fn lane_number(dir: &Path) -> Option<u32> {
     parse_lane_name(dir.file_name()?.to_str()?)
@@ -823,6 +835,17 @@ mod tests {
             &root
         ));
         assert!(!is_under(Path::new("worktrees"), &root));
+    }
+
+    #[test]
+    fn the_highest_lane_is_read_from_the_folders() {
+        let root = tempfile::tempdir().unwrap();
+        assert_eq!(highest_lane(&root.path().join("missing")), 0);
+        assert_eq!(highest_lane(root.path()), 0);
+        for dir in ["lane-2", "lane-11", "draft-40"] {
+            std::fs::create_dir(root.path().join(dir)).unwrap();
+        }
+        assert_eq!(highest_lane(root.path()), 11);
     }
 
     #[test]

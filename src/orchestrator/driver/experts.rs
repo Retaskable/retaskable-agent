@@ -627,7 +627,7 @@ async fn command(cx: &Cx<'_>, ex: &mut Experts, pool: &mut LanePool, cmd: &Exper
         } => {
             pick_up::pick_up(cx, ex, item, &cmd.by, false).await?;
             let s = driven(ex, item, &cmd.by)?;
-            say(cx, pool, s, item, text, pictures, *now).await?;
+            say(cx, s, item, text, pictures, *now).await?;
             Ok(Value::Null)
         }
         ExpertAction::Stop { item } => {
@@ -650,7 +650,6 @@ async fn command(cx: &Cx<'_>, ex: &mut Experts, pool: &mut LanePool, cmd: &Exper
 /// Queues the person's message for the session; with `now` the running turn is cut and the message goes next.
 async fn say(
     cx: &Cx<'_>,
-    pool: &LanePool,
     s: &mut Session,
     item: &str,
     text: &str,
@@ -659,10 +658,6 @@ async fn say(
 ) -> Result<(), String> {
     if let Some(plan) = s.plan.as_ref().filter(|_| s.detail == Detail::Handed) {
         return Err(expert::handed_refusal(plan));
-    }
-    // A parked session takes the added lane first: with another session in it the message is refused, as it is there.
-    if s.lane.is_none() && !pool.added_free() {
-        return Err(expert::ADDED_LANE_TAKEN.into());
     }
     let row = (cx.queue.add(item, text, &s.started_by, pictures, true).await).map_err(|e| format!("{e}"))?;
     s.queue.push(row.clone());
@@ -702,7 +697,7 @@ async fn start(
         .and_then(|f| carry::open_session(cx, ex, by, &f.session_id))
     {
         let s = driven(ex, &open, by)?;
-        say(cx, pool, s, &open, request, &[], false).await?;
+        say(cx, s, &open, request, &[], false).await?;
         return Ok(json!({ "itemId": open }));
     }
     let title = from
@@ -729,22 +724,16 @@ async fn start(
         }
     }
     let (id, added) = added.ok_or("Couldn't find a free id for the session.")?;
-    // The added lane (one a computer): with another session in it this one waits, parked, with its request queued, and
-    // its first turn runs that request once the lane is free (`start_turns`).
+    // A lane of its own, past the computer's: there is no cap on them, so a session never waits for one.
     let lane = pool.claim_added(cx.holder(&id));
     let mut queue = Vec::new();
     match cx.queue.add(&id, request, by, &[], false).await {
         Ok(first) => queue.push(first),
         Err(e) => {
-            if let Some(lane) = lane {
-                pool.release(lane, &cx.holder(&id));
-            }
+            pool.release(lane, &cx.holder(&id));
             let _ = cx.drop_item(&id, &added.token).await;
             return Err(format!("{e}"));
         }
-    }
-    if lane.is_none() {
-        cx.note(&id, &added.token, expert::WAITS_FOR_ADDED_LANE).await;
     }
     let mut session = Session::new(
         by.to_string(),
@@ -754,13 +743,11 @@ async fn start(
         added.item,
         request.to_string(),
     );
-    session.lane = lane;
+    session.lane = Some(lane);
     session.queue = queue;
     session.engine = engine;
     session.model = model;
-    if lane.is_some() {
-        session.detail = Detail::Working;
-    }
+    session.detail = Detail::Working;
     if let Some(from) = &from {
         carry::carry_on(cx, &mut session, &id, from).await;
     }
@@ -929,13 +916,7 @@ async fn start_turns(cx: &Cx<'_>, ex: &mut Experts, pool: &mut LanePool) {
         }
         let lane = match s.lane {
             Some(lane) => lane,
-            None => match pool.claim_added(cx.holder(id)) {
-                Some(lane) => {
-                    s.lane = Some(lane);
-                    lane
-                }
-                None => continue,
-            },
+            None => *s.lane.insert(pool.claim_added(cx.holder(id))),
         };
         let mut got = None;
         while !s.queue.is_empty() {

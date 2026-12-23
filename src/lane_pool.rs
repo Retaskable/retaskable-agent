@@ -139,26 +139,20 @@ impl LanePool {
         self.rules.scaling.is_some() && k > self.limit() && !self.rules.other_engine_lanes.contains(&k)
     }
 
-    /// The added lane (docs/specs/expert-chat.md "The added lane"): lane `lanes + 1`, for an expert session, kept
-    /// beside the others so its build stays warm. The computer has at most one.
+    /// The added lane the next expert session takes (docs/specs/expert-chat.md "the added lane"): the lowest free one
+    /// past the computer's own `lanes`. There is no cap on them, so there always is one.
     pub fn added_lane(&self) -> u32 {
-        self.rules.lanes + 1
+        (self.rules.lanes + 1..)
+            .find(|k| !self.held.contains_key(k))
+            .expect("a lane past those held")
     }
 
-    /// Whether the added lane is free: no session, Play or run of any project here holds it.
-    pub fn added_free(&self) -> bool {
-        !self.held.contains_key(&self.added_lane())
-    }
-
-    /// Takes the added lane for `holder`, or `None` when it is held. It runs alongside every other lane, so no lane
-    /// sits out for it and `free_lane` doesn't count it.
-    pub fn claim_added(&mut self, holder: Holder) -> Option<u32> {
-        if !self.added_free() {
-            return None;
-        }
+    /// Takes an added lane for `holder`. It runs alongside every other lane, so no lane sits out for it and
+    /// `free_lane` doesn't count it.
+    pub fn claim_added(&mut self, holder: Holder) -> u32 {
         let k = self.added_lane();
         self.held.insert(k, holder);
-        Some(k)
+        k
     }
 
     /// `freeLane`: a free lane, `prefer` if it's free (an item's last lane), otherwise the first. With a chore lane,
@@ -170,12 +164,8 @@ impl LanePool {
         let open = |k: u32| !self.held.contains_key(&k) && may(k);
         let limit = self.limit();
         let exempt = |k: u32| r.other_engine_lanes.contains(&k);
-        // The added lane runs alongside the others: it is no lane that is busy, and none sits out for it.
-        let busy = self
-            .held
-            .keys()
-            .filter(|k| !exempt(**k) && **k != self.added_lane())
-            .count() as u32;
+        // The added lanes run alongside the others: none is a lane that is busy, and none sits out for them.
+        let busy = self.held.keys().filter(|k| !exempt(**k) && **k <= r.lanes).count() as u32;
         let full = busy >= limit;
         if full && r.other_engine_lanes.is_empty() {
             return None;
@@ -267,8 +257,8 @@ impl LanePool {
         Some(k)
     }
 
-    /// Takes lane `k` for `holder` (a Play in an item's lane, or new work in a lane `free_lane` offered; the added
-    /// lane too, for a session's shipped item the loop takes back). False, and nothing changes, when it's out of
+    /// Takes lane `k` for `holder` (a Play in an item's lane, or new work in a lane `free_lane` offered; an added
+    /// lane up to the lowest free one too, for a session's shipped item the loop takes back). False, and nothing changes, when it's out of
     /// range or someone holds it already: one holder per lane, always.
     pub fn take(&mut self, k: u32, holder: Holder) -> bool {
         if k == 0 || k > self.added_lane() || self.held.contains_key(&k) {
@@ -288,15 +278,17 @@ impl LanePool {
         false
     }
 
-    /// The lanes (the added one too) nobody holds that have been idle for at least `cap` as of `now`. A lane not given
-    /// back since this agent started counts as idle since `since_start`. Never a held lane.
+    /// The lanes nobody holds that have been idle for at least `cap` as of `now`: the computer's own, and the added
+    /// ones up to the next to be taken or `highest`, the highest there is a folder for. A lane not given back since
+    /// this agent started counts as idle since `since_start`. Never a held lane.
     pub fn idle_lanes(
         &self,
+        highest: u32,
         since_start: std::time::Instant,
         now: std::time::Instant,
         cap: std::time::Duration,
     ) -> Vec<u32> {
-        (1..=self.added_lane())
+        (1..=self.added_lane().max(highest))
             .filter(|k| !self.held.contains_key(k))
             .filter(|k| now.saturating_duration_since(self.freed_at.get(k).copied().unwrap_or(since_start)) >= cap)
             .collect()
