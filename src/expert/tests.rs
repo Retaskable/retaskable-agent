@@ -86,6 +86,18 @@ fn a_long_conversation_is_cut_from_the_oldest_end_to_fit() {
 }
 
 #[test]
+fn a_handoff_request_is_cut_in_utf16_units_as_the_store_counts_it() {
+    let talk = vec!["😀".repeat(12_000), "newest words".to_string()];
+    let r = handoff_request("T", "ada", "b", &talk);
+    assert!(
+        r.encode_utf16().count() <= DRAFT_REQUEST_MAX,
+        "{}",
+        r.encode_utf16().count()
+    );
+    assert!(r.contains("\n\n…") && r.ends_with("newest words"));
+}
+
+#[test]
 fn a_handed_session_refuses_messages_in_the_ts_words() {
     assert_eq!(
         handed_refusal("draft-1"),
