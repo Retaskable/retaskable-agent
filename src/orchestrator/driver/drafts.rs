@@ -601,7 +601,7 @@ async fn work(ctx: Ctx, draft: ClaimedDraft, session_id: String, resume: bool) -
                 DraftReport {
                     summary: Some(result.summary.clone()),
                     questions: Some(questions),
-                    question_context: Some(json!(crate::text::truncate(&result.summary, 8000))),
+                    question_context: Some(json!(question_context(&result.summary))),
                     ..Default::default()
                 },
             )
@@ -1004,5 +1004,23 @@ mod step_kind_tests {
             json!({"id": "a", "stepKind": "flag"})
         );
         assert_eq!(kinded(json!({"id": "a"}), &None), json!({"id": "a"}));
+    }
+}
+
+/// The drafter's summary as the store keeps it in a draft's details: at most 8000 UTF-16 units (an emoji is two), as
+/// the store counts (agent/06.2-implementer.md, "What a `questions` end sends").
+fn question_context(summary: &str) -> String {
+    crate::text::truncate_utf16(summary, 8000)
+}
+
+#[cfg(test)]
+mod question_context_tests {
+    use super::question_context;
+
+    #[test]
+    fn the_context_is_cut_in_utf16_units_as_the_store_counts_them() {
+        let cut = question_context(&"😀".repeat(5000));
+        assert_eq!(cut.encode_utf16().count(), 8000);
+        assert_eq!(question_context("short"), "short");
     }
 }
