@@ -349,3 +349,78 @@ fn outcome_name(outcome: &RunOutcome) -> &'static str {
         RunOutcome::Limited { .. } => "limited",
     }
 }
+
+#[cfg(test)]
+mod change_tests {
+    use super::*;
+    use serde_json::json;
+
+    const URL: &str = "https://github.com/o/r/pull/42";
+
+    fn piece(value: serde_json::Value) -> RunPiece {
+        serde_json::from_value(value).unwrap()
+    }
+
+    #[test]
+    fn a_change_is_read_from_a_url_a_number_or_a_record() {
+        let by_url = Change::of_value(&json!(URL));
+        assert_eq!((by_url.pr, by_url.url.as_deref()), (Some(42), Some(URL)));
+        let trailing = Change::of_value(&json!(format!("{URL}/")));
+        assert_eq!(trailing.pr, Some(42));
+        let by_number = Change::of_value(&json!(7));
+        assert_eq!((by_number.pr, by_number.url), (Some(7), None));
+        let by_text = Change::of_value(&json!(" 8 "));
+        assert_eq!((by_text.pr, by_text.url), (Some(8), None));
+        let record = Change::of_value(&json!({ "number": 9, "url": URL }));
+        assert_eq!((record.pr, record.url), (Some(9), None));
+        let record_url = Change::of_value(&json!({ "url": URL }));
+        assert_eq!((record_url.pr, record_url.url.as_deref()), (Some(42), Some(URL)));
+    }
+
+    #[test]
+    fn a_change_with_nothing_usable_is_empty() {
+        for v in [json!(null), json!(""), json!("  "), json!({}), json!(true), json!([1])] {
+            assert_eq!(Change::of_value(&v), Change::default(), "{v}");
+        }
+        let words = Change::of_value(&json!("not-a-number"));
+        assert_eq!(words.pr, None);
+    }
+
+    #[test]
+    fn a_piece_gives_its_recorded_change_or_the_pr_fields_it_carries() {
+        assert_eq!(Change::of_piece(&piece(json!({ "change": URL }))).pr, Some(42));
+        assert_eq!(Change::of_piece(&piece(json!({ "prNumber": 5 }))).pr, Some(5));
+        assert_eq!(
+            Change::of_piece(&piece(json!({ "change": "", "prUrl": URL }))).pr,
+            Some(42)
+        );
+        assert_eq!(Change::of_piece(&piece(json!({}))), Change::default());
+    }
+
+    #[test]
+    fn a_result_overrides_what_was_known_but_never_with_nothing() {
+        let known = Change {
+            pr: Some(1),
+            url: Some("https://x/pull/1".into()),
+        };
+        let kept = known.clone().with_result(&json!({ "prUrl": "", "prNumber": "x" }));
+        assert_eq!(kept, known);
+        let none = known.clone().with_result(&json!({}));
+        assert_eq!(none, known);
+        let over = known.with_result(&json!({ "prNumber": 2, "prUrl": "https://x/pull/2" }));
+        assert_eq!((over.pr, over.url.as_deref()), (Some(2), Some("https://x/pull/2")));
+        let fresh = Change::default().with_result(&json!({ "prNumber": 3 }));
+        assert_eq!((fresh.pr, fresh.url), (Some(3), None));
+    }
+
+    #[test]
+    fn a_chore_kind_is_named_only_by_a_string_kind() {
+        assert_eq!(
+            chore_kind(&piece(json!({ "chore": { "kind": "tests" } }))).as_deref(),
+            Some("tests")
+        );
+        assert_eq!(chore_kind(&piece(json!({ "chore": { "kind": 3 } }))), None);
+        assert_eq!(chore_kind(&piece(json!({ "chore": {} }))), None);
+        assert_eq!(chore_kind(&piece(json!({}))), None);
+    }
+}
