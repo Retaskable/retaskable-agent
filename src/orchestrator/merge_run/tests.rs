@@ -73,6 +73,9 @@ fn fake_gh(dir: &Path) -> PathBuf {
 d=$(dirname "$0")
 echo "$*" >> "$d/calls.log"
 case "$*" in
+  "pr view "*) if [ -f "$d/down" ] && [ "$(cat "$d/down")" -gt 0 ]; then echo $(( $(cat "$d/down") - 1 )) > "$d/down"; echo "error connecting to api.github.com" >&2; exit 1; fi;;
+esac
+case "$*" in
   *mergeCommit*) echo '{"mergeCommit":{"oid":"abc1234567890abcdef1234567890abcdef12345"}}';;
   *statusCheckRollup*) cat "$d/checks" 2>/dev/null || echo '{"statusCheckRollup":[]}'; if [ -f "$d/checks.next" ]; then mv "$d/checks.next" "$d/checks"; fi;;
   "pr view "*) [ -f "$d/slow" ] && sleep 1; cat "$d/view"; if [ -f "$d/view.next" ]; then mv "$d/view.next" "$d/view"; fi;;
@@ -659,7 +662,8 @@ async fn a_head_whose_ci_failed_is_never_merged_and_ends_red_with_the_failing_ch
     assert_eq!(
         MergeOutcome::of_run(&end.outcome, &end.result),
         MergeOutcome::CiFailed {
-            checks: json!(["ci/agent/pr/ci", "lint"])
+            checks: json!(["ci/agent/pr/ci", "lint"]),
+            reason: "CI failed: ci/agent/pr/ci, lint.".into()
         }
     );
 }
@@ -727,4 +731,21 @@ async fn checks_that_show_up_late_on_a_project_requiring_ci_then_merge() {
         ..quick()
     };
     assert_eq!(rig.run_with(delays).await.outcome, RunOutcome::Merged);
+}
+
+#[tokio::test]
+async fn a_code_host_out_of_reach_for_a_moment_is_asked_again() {
+    let mut rig = rig().await;
+    set(rig.dir.path(), "checks", GREEN);
+    set(rig.dir.path(), "down", "3");
+    assert_eq!(rig.run().await.outcome, RunOutcome::Merged);
+    assert_eq!(merges(&rig).len(), 1);
+}
+
+#[tokio::test]
+async fn one_that_stays_out_of_reach_needs_a_person() {
+    let mut rig = rig().await;
+    set(rig.dir.path(), "down", "99");
+    assert!(matches!(rig.run().await.outcome, RunOutcome::Failed(why) if why.contains("error connecting")));
+    assert!(merges(&rig).is_empty());
 }

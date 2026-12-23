@@ -122,7 +122,10 @@ fn every_outcome_has_its_wire_name() {
     let names: Vec<_> = [
         MergeOutcome::Merged { merge_commit: None },
         MergeOutcome::HandedOff,
-        MergeOutcome::CiFailed { checks: json!([]) },
+        MergeOutcome::CiFailed {
+            checks: json!([]),
+            reason: String::new(),
+        },
         MergeOutcome::SentBack { reason: "r".into() },
         MergeOutcome::NeedsPerson { reason: "r".into() },
         MergeOutcome::Closed,

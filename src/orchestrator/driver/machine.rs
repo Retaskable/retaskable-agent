@@ -407,6 +407,7 @@ impl Machine {
             self.main_pr_passes(&on, stopping).await;
         }
         self.expert_passes(&on, stopping, &mut slots).await;
+        self.drive_passes(&paused, stopping).await;
         let watching: Vec<bool> = (self.projects.iter().zip(&on))
             .map(|(lp, &on)| on && (self.claims(lp) || lp.backlog_items.is_some()))
             .collect();

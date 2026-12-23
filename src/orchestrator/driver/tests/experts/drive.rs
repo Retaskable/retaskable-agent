@@ -1,5 +1,6 @@
 //! Direct Drive tickets (`driver/experts/drive.rs`): each turn a run of the ticket's piece, moved on by itself.
 use super::*;
+use crate::backlog::runs::RunKind;
 use crate::expert::{Mode, Verdict};
 
 const TICKET: &str = "drive-fix-it";
@@ -277,7 +278,9 @@ async fn a_message_to_a_change_being_merged_waits_and_one_to_a_finished_ticket_i
 async fn a_ticket_handed_over_pushes_its_work_and_goes() {
     let mut x = drive().await;
     sent(&mut x).await;
-    *x.st.take_refused.lock().unwrap() = Some("drive-fix-it isn't a Direct Drive ticket");
+    // The store's row no longer says whose session it is.
+    *x.st.saved.lock().unwrap() =
+        vec![json!({ "id": TICKET, "title": "Fix it", "status": "building", "rank": 1, "pieces": [{ "n": 1 }] })];
     x.until("the session's end", |x| x.expert(TICKET).is_none()).await;
     assert_eq!((x.host.parks.lock().unwrap().len(), x.lane_of(TICKET)), (1, None));
 }
@@ -404,4 +407,223 @@ async fn a_restart_has_its_own_tickets_again_and_takes_a_fix_that_is_due() {
         "the open commit is known again"
     );
     assert!(x.expert("drive-elsewhere").is_none() && x.expert("drive-merged").is_none());
+}
+
+/// A computer that takes only sessions, whose change is open; what was started by a run starter is kept.
+async fn held_and_sent() -> (Ex, Arc<Mutex<Vec<(RunKind, String)>>>) {
+    struct Kept(Arc<Mutex<Vec<(RunKind, String)>>>);
+    impl RunStarter for Kept {
+        fn kinds(&self) -> Vec<RunKind> {
+            vec![RunKind::Watch, RunKind::Merge]
+        }
+        fn start(&self, r: RunRequest) -> Result<(), String> {
+            self.0.lock().unwrap().push((r.kind, r.token));
+            Ok(())
+        }
+    }
+    let mut x = drive().await;
+    x.rig.go_runs();
+    let started: Arc<Mutex<Vec<_>>> = Arc::default();
+    x.rig.machine.run_starters =
+        crate::orchestrator::driver::run_starters::RunStarters(vec![Arc::new(Kept(started.clone()))]);
+    x.rig.machine.links.expert_only = crate::expert_only::LiveExpertOnly::from(true);
+    begin(&x, "s1", "Fix it", crate::engines::EngineId::Claude);
+    until_runs(&mut x, "its run's end", |x| !ends(x).is_empty()).await;
+    (x, started)
+}
+
+async fn until_runs(x: &mut Ex, what: &str, ok: impl Fn(&Ex) -> bool) {
+    for _ in 0..300 {
+        x.rig.runs_pass().await;
+        x.drain();
+        if ok(x) {
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    panic!("never: {what}");
+}
+
+fn turn_for(item: &str) -> Value {
+    json!({ "turn": { "token": "turn-1", "leaseMs": 90_000, "entry": { "item": item, "piece": "1" },
+        "taken": { "token": "turn-1", "kind": "merge", "item": { "id": item, "title": "Fix it" }, "piece": { "id": format!("{item}#1"), "n": 1, "title": "Fix it", "prNumber": 9 } } } })
+}
+
+#[tokio::test]
+async fn a_computer_that_takes_only_sessions_watches_and_merges_its_own_tickets_and_nothing_else() {
+    let (mut x, started) = held_and_sent().await;
+    x.rig.runs_quiet().await;
+    assert_eq!(
+        (x.st.count("run_take"), x.st.count("merge_next")),
+        (0, 0),
+        "nothing is asked for until something is due"
+    );
+    *x.st.piece.lock().unwrap() = Some(json!({ "state": "in_ci" }));
+    until_runs(&mut x, "its watch", |_| !started.lock().unwrap().is_empty()).await;
+    x.rig.runs_quiet().await;
+    let asked = x.st.args("run_take");
+    assert_eq!(asked.len(), 1, "a watch taken isn't asked for again");
+    assert!(asked[0]["piece"] == "drive-fix-it#1" && asked[0].get("kinds").is_none());
+    *x.st.turn.lock().unwrap() = Some(turn_for(TICKET));
+    *x.st.piece.lock().unwrap() = Some(json!({ "state": "ready", "next": { "kind": "merge" } }));
+    until_runs(&mut x, "its merge", |_| started.lock().unwrap().len() == 2).await;
+    assert_eq!(
+        *started.lock().unwrap(),
+        [
+            (RunKind::Watch, "watch-1".to_string()),
+            (RunKind::Merge, "turn-1".to_string())
+        ]
+    );
+}
+
+#[tokio::test]
+async fn a_turn_for_someone_elses_change_is_given_back() {
+    let (mut x, started) = held_and_sent().await;
+    *x.st.turn.lock().unwrap() = Some(turn_for("other"));
+    *x.st.piece.lock().unwrap() = Some(json!({ "state": "ready", "next": { "kind": "merge" } }));
+    until_runs(&mut x, "the turn back", |x| x.st.count("merge_result") == 1).await;
+    x.rig.runs_quiet().await;
+    assert_eq!(x.st.args("merge_result")[0]["outcome"], "released");
+    assert_eq!(
+        (x.st.count("merge_next"), started.lock().unwrap().len()),
+        (1, 0),
+        "not asked again at once"
+    );
+}
+
+#[tokio::test]
+async fn a_merged_ticket_lets_its_session_go_with_nobody_writing_to_it() {
+    let mut x = drive().await;
+    sent(&mut x).await;
+    x.quiet().await;
+    assert!(
+        x.expert(TICKET).is_some(),
+        "an answer that doesn't name it ends nothing"
+    );
+    *x.st.saved.lock().unwrap() = vec![
+        json!({ "id": TICKET, "title": "Fix it", "status": "on_main", "rank": 1, "pieces": [{ "n": 1, "state": "merged" }], "directDrive": { "startedBy": "ada" } }),
+    ];
+    x.until("the session's end", |x| x.expert(TICKET).is_none()).await;
+    assert_eq!(x.lane_of(TICKET), None);
+    assert!(x.host.discards.lock().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn a_turn_that_breaks_off_is_tried_once_more_and_told_why() {
+    let mut x = drive().await;
+    x.host.breaks.store(1, Ordering::SeqCst);
+    sent(&mut x).await;
+    assert_eq!(
+        (outcomes(&x), modes(&x)),
+        (
+            vec!["pr_opened".to_string()],
+            vec![Mode::Drive, Mode::Drive, Mode::Review]
+        )
+    );
+    let again = &x.jobs()[1].message;
+    assert!(again.contains("no result") && again.contains("Fix it"), "{again}");
+    // Twice in a row is for its person.
+    x.host.breaks.store(2, Ordering::SeqCst);
+    x.say("m1", TICKET, "and the footer", false);
+    x.until("the second end", |x| ends(x).len() == 2).await;
+    assert_eq!((outcomes(&x)[1].as_str(), x.jobs().len()), ("stuck", 5));
+}
+
+#[tokio::test]
+async fn a_review_that_breaks_off_is_a_review_again() {
+    let mut x = drive().await;
+    x.host.hold.store(true, Ordering::SeqCst);
+    begin(&x, "s1", "Fix it", crate::engines::EngineId::Claude);
+    x.answer("s1").await;
+    x.until("the first turn", |x| x.jobs().len() == 1).await;
+    x.host.hold.store(false, Ordering::SeqCst);
+    x.host.go.notify_one();
+    x.until("the first turn's end", |x| {
+        x.detail(TICKET).as_deref() != Some("expert_running")
+    })
+    .await;
+    x.host.breaks.store(1, Ordering::SeqCst);
+    x.until("its run's end", |x| !ends(x).is_empty()).await;
+    assert_eq!(modes(&x), [Mode::Drive, Mode::Review, Mode::Review]);
+    assert_eq!(outcomes(&x), ["pr_opened"]);
+}
+
+#[tokio::test]
+async fn stop_takes_an_open_change_back_and_a_go_on_sends_it_as_it_is() {
+    let mut x = drive().await;
+    sent(&mut x).await;
+    x.send("t1", "ada", ExpertAction::Stop { item: TICKET.into() });
+    assert_eq!(x.answer("t1").await["type"], "ack");
+    assert_eq!(outcomes(&x), ["pr_opened", "interrupted"]);
+    assert_eq!(told(&x, "Stopped"), 1);
+    x.quiet().await;
+    assert_eq!(x.jobs().len(), 2, "nothing goes on by itself");
+    // A question about it changes nothing, and it goes on waiting.
+    x.host.ready.lock().unwrap().push_back(unchanged());
+    x.say("m1", TICKET, "What did you change?", false);
+    x.until("the answer", |x| ends(x).len() == 3).await;
+    x.host.ready.lock().unwrap().push_back(unchanged());
+    x.host.send_on.store(true, Ordering::SeqCst);
+    x.say("m2", TICKET, "OK, merge it", false);
+    x.until("it goes on", |x| ends(x).len() == 4).await;
+    assert_eq!(outcomes(&x)[2..], ["rested", "pr_opened"]);
+    assert!(!modes(&x)[2..].contains(&Mode::Review), "reviewed already");
+}
+
+#[tokio::test]
+async fn stop_says_so_when_the_merge_has_begun() {
+    let mut x = drive().await;
+    sent(&mut x).await;
+    *x.st.take_refused.lock().unwrap() = Some("drive-fix-it is being merged");
+    x.send("t1", "ada", ExpertAction::Stop { item: TICKET.into() });
+    let a = x.answer("t1").await;
+    assert!(
+        a["type"] == "nack" && a["reason"].as_str().unwrap().contains("being merged"),
+        "{a}"
+    );
+}
+
+#[tokio::test]
+async fn a_stopped_ticket_stays_stopped_after_a_restart() {
+    let mut x = drive().await;
+    let dir = tempfile::tempdir().unwrap();
+    x.rig.machine.projects[0].data_dir = Some(dir.path().to_path_buf());
+    sent(&mut x).await;
+    x.send("t1", "ada", ExpertAction::Stop { item: TICKET.into() });
+    assert_eq!(x.answer("t1").await["type"], "ack");
+    let machine = x.rig.machine.links.machine.clone();
+    *x.st.saved.lock().unwrap() = vec![
+        json!({ "id": TICKET, "title": "Fix it", "status": "building", "rank": 1, "pieces": [{ "n": 1, "prUrl": "u", "headSha": "c0ffee" }], "directDrive": { "startedBy": "ada", "agentId": "a", "machine": machine } }),
+    ];
+    *x.st.due.lock().unwrap() = Some("CI: boom".into());
+    x.rig.machine.projects[0].experts = Default::default();
+    x.rig.machine.projects[0].experts.beat_every = Duration::ZERO;
+    x.until("it is had again", |x| x.expert(TICKET).is_some()).await;
+    x.quiet().await;
+    assert_eq!(x.jobs().len(), 2, "the fix that is due waits for the person");
+    x.say("m1", TICKET, "go on", false);
+    x.until("its run's end", |x| ends(x).len() == 3).await;
+    assert!(x.jobs()[2].message.contains("CI: boom"));
+}
+
+#[tokio::test]
+async fn a_change_that_cant_be_opened_for_a_moment_is_tried_again_before_it_is_stuck() {
+    let mut x = drive().await;
+    *x.host.ship_refused.lock().unwrap() = Some("gh pr list failed: error connecting to api.github.com".into());
+    begin(&x, "s1", "Fix it", crate::engines::EngineId::Claude);
+    x.until("a second try", |x| x.host.shipped.lock().unwrap().len() >= 2)
+        .await;
+    *x.host.ship_refused.lock().unwrap() = None;
+    x.until("its run's end", |x| !ends(x).is_empty()).await;
+    assert_eq!(
+        (outcomes(&x), told(&x, "trying again")),
+        (vec!["pr_opened".to_string()], 1)
+    );
+    // One that never opens is for its person.
+    *x.host.ship_refused.lock().unwrap() = Some("no such repo".into());
+    let before = x.host.shipped.lock().unwrap().len();
+    x.say("m1", TICKET, "and the footer", false);
+    x.until("the second end", |x| ends(x).len() == 2).await;
+    assert_eq!(outcomes(&x)[1], "stuck");
+    assert_eq!(x.host.shipped.lock().unwrap().len() - before, 5);
 }

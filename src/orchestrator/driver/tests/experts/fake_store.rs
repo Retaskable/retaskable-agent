@@ -25,6 +25,9 @@ pub(super) struct St {
     /// Direct Drive: what a fix that is due is to put right (taken once), why `drive_take` is refused while set, and whether
     /// `run_done` is down.
     pub(super) due: Mutex<Option<String>>,
+    /// The state of every ticket's piece as the store lists it, and what `merge_next` hands out (once).
+    pub(super) piece: Mutex<Option<Value>>,
+    pub(super) turn: Mutex<Option<Value>>,
     pub(super) take_refused: Mutex<Option<&'static str>>,
     pub(super) done_down: AtomicBool,
     /// The runs `run_beat` says to stop.
@@ -54,7 +57,26 @@ impl St {
                 let Some(ids) = args["ids"].as_array().cloned() else {
                     return ok(saved.iter().cloned().collect());
                 };
-                ok(saved.iter().filter(|i| ids.contains(&i["id"])).cloned().collect())
+                let mut found: Vec<Value> = saved.iter().filter(|i| ids.contains(&i["id"])).cloned().collect();
+                let known = self.taken_ids.lock().unwrap();
+                for id in ids.iter().filter_map(Value::as_str).filter(|id| known.contains(*id)) {
+                    if !found.iter().any(|i| i["id"] == id) {
+                        found.push(json!({ "id": id, "title": "Fix it", "status": "building", "rank": 1, "pieces": [{ "n": 1 }], "directDrive": { "startedBy": "ada" } }));
+                    }
+                }
+                let next = if self.due.lock().unwrap().is_some() {
+                    Some(json!({ "n": 1, "state": "ready", "next": { "kind": "fix", "what": "x" } }))
+                } else {
+                    self.piece.lock().unwrap().clone()
+                };
+                if let Some(next) = next {
+                    for i in &mut found {
+                        for (k, v) in next.as_object().unwrap() {
+                            i["pieces"][0][k] = v.clone();
+                        }
+                    }
+                }
+                ok(Value::Array(found))
             }
             "claim" if self.held_elsewhere.load(Ordering::SeqCst) => conflict(),
             "claim" => {
@@ -67,6 +89,13 @@ impl St {
                     .cloned();
                 ok(json!({ "item": found, "token": "lease-again" }))
             }
+            "run_take" => {
+                *self.piece.lock().unwrap() = None;
+                ok(
+                    json!({ "token": "watch-1", "kind": "watch", "item": { "id": "drive-fix-it", "title": "Fix it" }, "piece": { "id": "drive-fix-it-piece-1", "n": 1, "title": "Fix it", "prNumber": 9 } }),
+                )
+            }
+            "merge_next" => ok(self.turn.lock().unwrap().take().unwrap_or(Value::Null)),
             "drive_start" => {
                 let id = args["item"]["id"].as_str().unwrap_or("").to_string();
                 if !self.taken_ids.lock().unwrap().insert(id.clone()) {

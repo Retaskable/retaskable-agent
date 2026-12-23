@@ -104,7 +104,7 @@ pub enum MergeOutcome {
     Merged { merge_commit: Option<String> },
     Updated { head: String, approved_intact: bool },
     HandedOff,
-    CiFailed { checks: Value },
+    CiFailed { checks: Value, reason: String },
     SentBack { reason: String },
     NeedsPerson { reason: String },
     Closed,
@@ -132,6 +132,7 @@ impl MergeOutcome {
             // The head's CI is red: the store sends the piece to a fix (a merge run's own check before landing).
             RunOutcome::Red => Self::CiFailed {
                 checks: result.get("checks").cloned().unwrap_or_else(|| json!([])),
+                reason: text(result.get("what")),
             },
             RunOutcome::Failed(why) => Self::NeedsPerson { reason: why.clone() },
             RunOutcome::Questions => Self::NeedsPerson {
@@ -148,7 +149,13 @@ impl MergeOutcome {
                 json!({ "outcome": "updated", "head": head, "approvedIntact": approved_intact })
             }
             Self::HandedOff => json!({ "outcome": "handed_off" }),
-            Self::CiFailed { checks } => json!({ "outcome": "ci_failed", "checks": checks }),
+            Self::CiFailed { checks, reason } => {
+                let mut wire = json!({ "outcome": "ci_failed", "checks": checks });
+                if !reason.is_empty() {
+                    wire["reason"] = json!(reason_fit(reason));
+                }
+                wire
+            }
             Self::SentBack { reason } => json!({ "outcome": "sent_back", "reason": reason_fit(reason) }),
             Self::NeedsPerson { reason } => json!({ "outcome": "needs_person", "reason": reason_fit(reason) }),
             Self::Closed => json!({ "outcome": "closed" }),

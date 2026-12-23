@@ -54,7 +54,35 @@ pub struct SavedDrive {
     pub pieces: Vec<Value>,
 }
 
+/// What a ticket's open change waits for next, when nothing is running on it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Due {
+    /// Its checks to be watched.
+    Watch,
+    Merge,
+    /// Its own session, for failed checks or a conflict.
+    Fix,
+}
+
 impl SavedDrive {
+    /// The next step of its change, when it is one a computer has to take.
+    pub fn due(&self) -> Option<Due> {
+        let piece = self
+            .pieces
+            .iter()
+            .find(|p| p["state"] != "merged" && p["state"] != "dropped")?;
+        if !piece["run"].is_null() {
+            return None;
+        }
+        let next = &piece["next"];
+        match (piece["state"].as_str()?, next["kind"].as_str()) {
+            ("in_ci", _) => Some(Due::Watch),
+            ("ready", Some("merge")) => Some(Due::Merge),
+            ("ready", Some("fix")) if next["what"].as_str().is_some_and(|w| !w.is_empty()) => Some(Due::Fix),
+            _ => None,
+        }
+    }
+
     /// The commit the ticket's change was last opened at, when one is open.
     pub fn sent_head(&self) -> Option<String> {
         let piece = self.pieces.iter().rfind(|p| p["prUrl"].is_string())?;
@@ -113,14 +141,14 @@ impl Client {
         }
     }
 
-    /// The tickets named, or every ticket when `id` is `None`, with whose session each one is.
+    /// The tickets named, or every ticket when `ids` is `None`, with whose session each one is.
     pub async fn drive_saved(
         &self,
         repo_id: u64,
         token: Option<&str>,
-        id: Option<&str>,
+        ids: Option<&[&str]>,
     ) -> Result<Vec<SavedDrive>, BacklogError> {
-        let args = id.map_or_else(|| json!({}), |id| json!({ "ids": [id] }));
+        let args = ids.map_or_else(|| json!({}), |ids| json!({ "ids": ids }));
         self.op(repo_id, token, "list", args, "Direct Drive tickets").await
     }
 }

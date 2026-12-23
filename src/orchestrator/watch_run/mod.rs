@@ -179,9 +179,11 @@ async fn watch(
         },
     };
     let coverage = {
-        let (repo, base) = (repo.clone(), format!("origin/{}", config.base_branch));
+        // The workflows are read where the base is known here; their `branches:` name the branch itself.
+        let (repo, base) = (repo.clone(), config.base_branch.clone());
+        let at = format!("origin/{base}");
         tokio::task::spawn_blocking(move || {
-            covering(&read_workflows(&repo, &base), &base, has_ci_file(&repo, &base)).answer
+            covering(&read_workflows(&repo, &at), &base, has_ci_file(&repo, &at)).answer
         })
         .await
         .unwrap_or_default()

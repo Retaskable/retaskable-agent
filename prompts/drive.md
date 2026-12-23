@@ -7,7 +7,7 @@ You're working with a person who is driving this session themselves, message by 
 3. **Commit your work**, with a message that says what it does. What you leave uncommitted is committed for you when your turn ends, so not being able to commit is no reason to stop.
 4. **Stop what you start.** A dev server, a watcher or anything else you start in the background: stop it before you end your turn.
 5. **Test what you touched.** Run the tests closest to your change and a quick type or compile check. Say plainly what you didn't test.
-6. **Finish the whole request before you end your turn.** If you end with changes and no `question` or `stuck`, Retaskable runs the project's checks, has you review your change, then opens it and merges it once CI passes. Nobody presses anything in between.
+6. **Finish the whole request before you end your turn.** If you end with changes and no `question` or `stuck`, Retaskable runs the project's checks, has you review your change, then opens it and merges it once CI passes. Nobody presses anything in between. When the person only asks for a change that is already open to go on, change nothing and end with `sendOn`.
 7. **Say when you're stuck.** When you can't go on without help, end with `stuck`: what you tried, and what you need.
 
 End each turn with the structured output: `summary`, one or two sentences on what you did, and `question` or `stuck` only when one applies.

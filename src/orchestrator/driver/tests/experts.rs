@@ -71,6 +71,10 @@ struct Host {
     steer_turn: Mutex<Option<String>>,
     /// Turns end at the usage limit while set.
     limited: AtomicBool,
+    /// How many of the next turns break off with no answer.
+    breaks: AtomicU32,
+    /// The next turn says the open change goes on as it is.
+    send_on: AtomicBool,
     /// The helpers the next turn asks for.
     asks: Mutex<Vec<crate::expert::helpers::Asked>>,
     /// The draft specs the next turn asks to file.
@@ -105,6 +109,10 @@ impl ExpertHost for Host {
         let helpers = std::mem::take(&mut *self.asks.lock().unwrap());
         let specs = std::mem::take(&mut *self.specs.lock().unwrap());
         let limited = self.limited.load(Ordering::SeqCst);
+        let broke = (self
+            .breaks
+            .try_update(Ordering::SeqCst, Ordering::SeqCst, |n| n.checked_sub(1)))
+        .is_ok();
         let verdict = (job.mode == crate::expert::Mode::Review).then(|| {
             self.verdicts
                 .lock()
@@ -113,6 +121,7 @@ impl ExpertHost for Host {
                 .unwrap_or(crate::expert::Verdict::Approve)
         });
         let stuck = self.stuck.lock().unwrap().take();
+        let send_on = self.send_on.swap(false, Ordering::SeqCst);
         let steering = self.steering.load(Ordering::SeqCst);
         let (takes, closed) = (
             self.steer_takes.load(Ordering::SeqCst),
@@ -151,6 +160,9 @@ impl ExpertHost for Host {
                     () = job.stop.notified() => return TurnEnd::Stopped,
                 }
             }
+            if broke {
+                return TurnEnd::Failed("OpenCode exited with code 0 and no result.".into());
+            }
             if limited {
                 return TurnEnd::Limited("You've hit your limit".into());
             }
@@ -163,6 +175,7 @@ impl ExpertHost for Host {
                     helpers,
                     specs,
                     stuck,
+                    send_on,
                     verdict,
                 },
             }

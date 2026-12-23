@@ -819,3 +819,27 @@ async fn a_session_s_pwd_is_its_own_folder_not_the_agents() {
     let written = std::fs::read_to_string(&sink_path).unwrap();
     assert_eq!(written.lines().nth(1), lane.to_str(), "{written}");
 }
+
+/// smart-coder's judge refuses a review's `finish` and it goes on: its answer stands and it is stopped before it edits.
+#[cfg(not(windows))]
+#[tokio::test]
+async fn a_session_whose_answer_is_taken_early_is_ended_before_it_changes_more() {
+    let dir = tempfile::tempdir().unwrap();
+    let wrote = serde_json::json!({"tool": "create_file", "path": ".retaskable-result.json", "content": "{\"verdict\": \"approve\"}"});
+    let turn = serde_json::json!({"type": "ModelTurn", "raw": wrote.to_string()});
+    let refused = serde_json::json!({"type": "ToolResult", "summary": "finish refused: not done"});
+    std::fs::write(dir.path().join("out"), format!("{turn}\n{refused}\n")).unwrap();
+    let args = [
+        "-c".to_string(),
+        "cat out; sleep 2; echo more > edited; sleep 60".to_string(),
+    ];
+    let schema =
+        serde_json::json!({"type": "object", "properties": {"verdict": {"type": "string"}}, "required": ["verdict"]});
+    let reader = super::super::smart_coder::SmartCoderReader::new(schema, dir.path(), false);
+    let start = std::time::Instant::now();
+    let result = run_spawn(Path::new("sh"), &args, dir.path(), None, None, Box::new(reader)).await;
+    assert!(result.ok, "{:?}", result.error);
+    assert!(start.elapsed() < Duration::from_secs(10));
+    tokio::time::sleep(Duration::from_millis(2500)).await;
+    assert!(!dir.path().join("edited").exists());
+}

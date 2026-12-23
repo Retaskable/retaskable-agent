@@ -2,6 +2,7 @@
 //! `run_passes`): the chat's asks, expert sessions, a person's Build this and drafts. What decides where they run is [`Machine::acts`], and
 //! what they count against `concurrency` is [`Machine::sessions`].
 use std::panic::AssertUnwindSafe;
+use std::time::Instant;
 
 use futures_util::FutureExt;
 
@@ -95,6 +96,29 @@ impl Machine {
             if let Err(panic) = AssertUnwindSafe(pass).catch_unwind().await {
                 tracing::error!("orchestrator: an expert command panicked: {}", panic_message(&*panic));
             }
+        }
+    }
+
+    /// The watches and merges of this computer's own Direct Drive tickets, on each project it takes no other work for
+    /// (`held`). The others ask for them with the rest of their runs. The store's own pause still holds them.
+    pub(super) async fn drive_passes(&mut self, held: &[bool], stopping: bool) {
+        if stopping || self.experts.is_none() {
+            return;
+        }
+        for (lp, _) in self.projects.iter_mut().zip(held).filter(|(_, held)| **held) {
+            if lp.mode != super::mode::OrchestratorMode::Runs {
+                continue;
+            }
+            let shared = Shared {
+                links: &self.links,
+                local: &self.local,
+                own_failure: &mut self.own_failure,
+                claude_signed_out_until: &mut self.claude_signed_out_until,
+                engine_limits: &mut self.engine_limits,
+                stopping,
+            };
+            lp.see_drives_through(&mut self.pool, &self.run_starters, &shared, Instant::now())
+                .await;
         }
     }
 

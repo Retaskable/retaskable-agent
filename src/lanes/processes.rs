@@ -7,7 +7,8 @@ use anyhow::{Context, Result};
 
 use super::norm_path;
 
-/// Stops every process whose program or command line is inside `dir`, with its children. A session
+/// Stops every process whose program or command line is inside `dir`, with its children, and (on Linux) every one working
+/// in `dir` that whatever started it has left behind; a shell a person has open there has a parent and stays. A session
 /// can leave a server running (`wrangler dev`, `vite`) that outlives it and, on Windows, holds
 /// files the clean can't remove. Returns how many it stopped.
 pub fn kill_processes_in(dir: &Path) -> Result<usize> {
@@ -57,7 +58,22 @@ pub(crate) fn processes_in(dir: &Path) -> Result<Vec<u32>> {
             pids.push(pid);
         }
     }
+    pids.extend(left_working_in(&resolved_root).into_iter().filter(|p| *p != self_pid));
+    pids.sort_unstable();
+    pids.dedup();
     Ok(pids)
+}
+
+/// The orphans whose working folder is `dir` or inside it. Their command lines may not name it (`sh -c "sleep 60; ..."`).
+fn left_working_in(dir: &Path) -> Vec<u32> {
+    if !cfg!(target_os = "linux") {
+        return Vec::new();
+    }
+    (process_parent_pairs().into_iter())
+        .filter(|(_, parent)| *parent == 1)
+        .filter(|(pid, _)| std::fs::read_link(format!("/proc/{pid}/cwd")).is_ok_and(|at| at.starts_with(dir)))
+        .map(|(pid, _)| pid)
+        .collect()
 }
 
 /// Normalizes `path` to compare against a `ps`/CIM command line: drops a Windows `\\?\` prefix,
@@ -170,4 +186,55 @@ pub(crate) fn descendants_of(pid: u32) -> Vec<u32> {
         }
     }
     out
+}
+
+#[cfg(all(test, target_os = "linux"))]
+mod tests {
+    use std::time::{Duration, Instant};
+
+    use super::*;
+
+    /// Starts `sleep <secs>` working in `dir`; `left`: by a shell that has gone since.
+    fn sleeper(dir: &Path, secs: &str, left: bool) -> std::process::Child {
+        let line = if left {
+            format!("setsid sleep {secs} &")
+        } else {
+            format!("exec sleep {secs}")
+        };
+        let mut child = crate::spawn::command("sh")
+            .args(["-c", &line])
+            .current_dir(dir)
+            .spawn()
+            .unwrap();
+        if left {
+            child.wait().unwrap();
+        }
+        child
+    }
+
+    fn pid_of(args: &str) -> Option<u32> {
+        let all = crate::proc_table::all().unwrap();
+        all.iter().find(|p| p.args == args && p.state != 'Z').map(|p| p.pid)
+    }
+
+    #[test]
+    fn what_was_left_working_in_a_lane_is_stopped_and_a_persons_own_is_not() {
+        let dir = tempfile::tempdir().unwrap();
+        let (_, mut own) = (sleeper(dir.path(), "62.25", true), sleeper(dir.path(), "62.75", false));
+        let start = Instant::now();
+        // Adopted by 1 only once its shell is gone; under a subreaper (a user's systemd) it never is.
+        while pid_of("sleep 62.25").is_none() || pid_of("sleep 62.75").is_none() {
+            assert!(start.elapsed() < Duration::from_secs(5), "they never started");
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        let left = pid_of("sleep 62.25").unwrap();
+        let adopted = process_parent_pairs().contains(&(left, 1));
+        kill_processes_in(dir.path()).unwrap();
+        std::thread::sleep(Duration::from_millis(200));
+        assert_eq!(pid_of("sleep 62.25").is_none(), adopted);
+        assert!(pid_of("sleep 62.75").is_some());
+        let _ = kill_tree(left);
+        own.kill().unwrap();
+        own.wait().unwrap();
+    }
 }

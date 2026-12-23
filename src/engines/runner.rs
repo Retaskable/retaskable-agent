@@ -308,6 +308,11 @@ async fn spawn_and_read(
                 steered.result(&r);
             }
             result = Some(r);
+            if reader.cut_short() {
+                let tree = tree.clone();
+                let _ = tokio::task::spawn_blocking(move || tree.kill_and_wait(KILL_LIMIT)).await;
+                break;
+            }
             if let Some(wait) = spec.end_after_result {
                 ends_at.get_or_insert_with(|| tokio::time::Instant::now() + wait);
             }

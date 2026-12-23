@@ -305,6 +305,8 @@ pub(super) struct Experts {
     opened: Option<String>,
     /// The Direct Drive tickets a restart dropped were had again (`drive::restore`).
     restored: bool,
+    /// When the open changes were last read (`drive::read_out`).
+    out_at: Option<Instant>,
     beat_at: Option<Instant>,
     /// How long a session idles before it parks.
     pub(super) idle: Duration,
@@ -333,6 +335,7 @@ impl Default for Experts {
             owed: BTreeMap::new(),
             opened: None,
             restored: false,
+            out_at: None,
             beat_at: None,
             idle: expert::IDLE,
             beat_every: Duration::from_millis(BEAT_MS),
@@ -455,7 +458,7 @@ fn session_row(item: &str, lane: Option<u32>, started_ms: u64, by: &Value) -> Va
 }
 
 fn driven<'a>(ex: &'a mut Experts, item: &str, by: &str) -> Result<&'a mut Session, String> {
-    let s = (ex.sessions.get_mut(item)).ok_or_else(|| format!("There's no expert session {item} here."))?;
+    let s = (ex.sessions.get_mut(item)).ok_or_else(|| format!("There's no session {item} here."))?;
     match expert::driver_refusal(&s.started_by, by) {
         Some(why) => Err(why),
         None => Ok(s),
@@ -624,6 +627,7 @@ impl ProjectLoop {
             steer::poll(&cx, id, s).await;
         }
         beat(&cx, &mut ex).await;
+        drive::read_out(&cx, &mut ex).await;
         start_turns(&cx, &mut ex, pool).await;
         park_idle(&cx, &mut ex, pool).await;
         for shipped in std::mem::take(&mut ex.shipped) {
@@ -669,7 +673,11 @@ async fn command(cx: &Cx<'_>, ex: &mut Experts, pool: &mut LanePool, cmd: &Exper
         }
         ExpertAction::Stop { item } => {
             let s = driven(ex, item, &cmd.by)?;
+            drive::stop_change(cx, item, s).await?;
             s.stopped = true;
+            if s.drive.is_some() {
+                drive::keep(cx, item, s, None);
+            }
             if let Some(t) = &s.turn {
                 t.stop.notify_one();
             }
@@ -927,7 +935,10 @@ async fn finish(cx: &Cx<'_>, item: &str, s: &mut Session, ids: Vec<String>, end:
             if s.session_id.is_none() {
                 s.prepared = false;
             }
-            cx.note(item, &s.lease, &format!("The turn failed: {why}")).await;
+            // The agent is stopping and took the engine with it: the next start carries a ticket's turn on.
+            if s.drive.is_none() || !crate::runs::winding_down() {
+                cx.note(item, &s.lease, &format!("The turn failed: {why}")).await;
+            }
             if limited {
                 limit::hold(cx, item, s).await;
             }
@@ -1028,6 +1039,9 @@ fn begin_turn(
 ) {
     let stop = Arc::new(Notify::new());
     let claude = s.engine == EngineId::Claude;
+    if let Some(d) = &mut s.drive {
+        d.told.clone_from(&message);
+    }
     // Only a Claude turn takes messages as it works; on another engine a message sent now waits for the next turn.
     let (steering, input) = if claude {
         let (steering, input) = steer::open();

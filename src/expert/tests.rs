@@ -46,6 +46,7 @@ fn a_result_is_a_summary_and_a_question_only_when_it_has_words() {
             specs: vec![],
             stuck: None,
             verdict: None,
+            send_on: false,
         }
     );
     let r = parse(&json!({
@@ -67,6 +68,7 @@ fn a_result_is_a_summary_and_a_question_only_when_it_has_words() {
             specs: vec![],
             stuck: None,
             verdict: None,
+            send_on: false,
         }),
         "Which?\nAsks: Pick"
     );

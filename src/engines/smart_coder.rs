@@ -167,11 +167,30 @@ pub struct SmartCoderReader {
     reported: Option<String>,
     last_text: String,
     stopped: Option<String>,
+    /// How often `finish` has been refused with an answer already reported, and at which one the answer is taken.
+    refused: u32,
+    take_at: Option<u32>,
+    cut_short: bool,
+}
+
+/// At which refused `finish` a session's answer is taken as it is. smart-coder's own judge asks whether the task was
+/// built, which a review never does; a Direct Drive turn is checked and reviewed after it. Any other session goes on until
+/// smart-coder lets it finish.
+fn take_at(schema: &Value) -> Option<u32> {
+    let has = |name: &str| schema["properties"].get(name).is_some();
+    match (has("verdict"), has("stuck")) {
+        (true, _) => Some(1),
+        (_, true) => Some(2),
+        _ => None,
+    }
 }
 
 impl SmartCoderReader {
     pub fn new(schema: Value, cwd: &Path, readonly: bool) -> Self {
         Self {
+            take_at: take_at(&schema),
+            refused: 0,
+            cut_short: false,
             schema,
             result_file: (!readonly).then(|| cwd.join(RESULT_FILE)),
             reported: None,
@@ -202,6 +221,19 @@ impl EngineReader for SmartCoderReader {
                 }
                 None
             }
+            "ToolResult" if str_of(&event, "summary").starts_with("finish refused") => {
+                let text = self.reported.clone()?;
+                self.refused += 1;
+                if self.take_at.is_none_or(|n| self.refused < n) {
+                    return None;
+                }
+                let result = final_text_result(&self.schema, &text, None, known_session_id);
+                if !result.ok {
+                    return None;
+                }
+                self.cut_short = true;
+                Some(result)
+            }
             "Stopped" => {
                 self.stopped = stop_text(event.get("reason").unwrap_or(&Value::Null));
                 None
@@ -226,6 +258,10 @@ impl EngineReader for SmartCoderReader {
             }
             _ => None,
         }
+    }
+
+    fn cut_short(&self) -> bool {
+        self.cut_short
     }
 
     fn no_result(&self, exit_code: Option<i32>, stderr: &str, known_session_id: &str) -> SessionResult {
@@ -558,5 +594,20 @@ mod tests {
         let mut reader = engine.reader(&spec);
         reader.line(&writes("create_file", RESULT_FILE, "{}"), "k");
         assert!(reader.line(&agent_said("done"), "k").unwrap().ok);
+    }
+
+    #[test]
+    fn an_answer_its_judge_refuses_is_taken_from_a_review_at_once_and_from_a_drive_turn_the_second_time() {
+        let refused = json!({"type": "ToolResult", "summary": "finish refused \u{2014} the judge said it is not done"})
+            .to_string();
+        for (field, after) in [("verdict", Some(1)), ("stuck", Some(2)), ("other", None)] {
+            let schema = json!({"type": "object", "properties": {"ok": {"type": "boolean"}, field: {"type": "string"}}, "required": ["ok"]});
+            let mut r = SmartCoderReader::new(schema, Path::new("unused"), true);
+            assert!(r.line(&refused, "s").is_none(), "nothing reported yet");
+            r.line(&writes("create_file", RESULT_FILE, r#"{"ok": true}"#), "s");
+            let taken = (1..=4).find(|_| r.line(&refused, "s").is_some_and(|got| got.ok));
+            assert_eq!(taken, after, "{field}");
+            assert_eq!(r.cut_short(), after.is_some(), "{field}");
+        }
     }
 }

@@ -20,7 +20,7 @@ pub(super) async fn pick_up(
         return Ok(false);
     }
     if item.starts_with(expert::DRIVE_PREFIX) {
-        let saved = (cx.client.drive_saved(cx.repo, Some(cx.token), Some(item)).await)
+        let saved = (cx.client.drive_saved(cx.repo, Some(cx.token), Some(&[item])).await)
             .map_err(|e| format!("Couldn't read the session from the backlog store: {e}"))?;
         let Some(found) = saved.into_iter().find(|f| f.item.id == item) else {
             return Ok(false);

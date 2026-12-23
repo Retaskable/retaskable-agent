@@ -17,7 +17,7 @@ pub(crate) fn repo_with_ci(dir: &Path) -> PathBuf {
     std::fs::create_dir_all(repo.join(".github/workflows")).unwrap();
     std::fs::write(
         repo.join(".github/workflows/ci.yml"),
-        "on:\n  pull_request:\njobs:\n  t:\n    runs-on: x\n",
+        "on:\n  pull_request:\n    branches: [main]\njobs:\n  t:\n    runs-on: x\n",
     )
     .unwrap();
     for args in [

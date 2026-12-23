@@ -412,36 +412,47 @@ mod platform {
 
         pub(super) fn kill_and_wait(&self, limit: Duration) -> bool {
             let start = Instant::now();
-            signal(self.0, libc::SIGTERM);
-            if wait_until_gone(self.0, start, limit / 2) {
+            // An engine runs its shell commands in groups of their own, which a signal to its group doesn't reach: they
+            // are found by parent while the engine is still there to be one.
+            let mut under = crate::lanes::descendants_of(self.0);
+            signal(self.0, &under, libc::SIGTERM);
+            if wait_until_gone(self.0, &under, start, limit / 2) {
                 return true;
             }
-            signal(self.0, libc::SIGKILL);
-            wait_until_gone(self.0, start, limit)
+            let more = crate::lanes::descendants_of(self.0);
+            under.extend(more);
+            signal(self.0, &under, libc::SIGKILL);
+            wait_until_gone(self.0, &under, start, limit)
         }
     }
 
-    fn signal(pgid: u32, signal: i32) {
+    fn signal(pgid: u32, under: &[u32], signal: i32) {
         if let Ok(pgid) = i32::try_from(pgid) {
             let _ = crate::proc_table::signal(-pgid, signal);
         }
+        for pid in under.iter().filter_map(|p| i32::try_from(*p).ok()) {
+            let _ = crate::proc_table::signal(pid, signal);
+        }
     }
 
-    /// Whether anything in `pgid` is still actually running. A killed process whose parent never
+    /// Whether anything in `pgid`, or one of `under`, is still actually running. A killed process whose parent never
     /// reaps it (nothing here waits on the grandchildren the direct child spawned, nor, while
     /// this is polling, on the direct child itself) lingers as a zombie: still in the process
     /// table with `pgid` intact, so `kill -0` on the group keeps succeeding forever even once
     /// every process in it is dead. A zombie can't run anything, so it's excluded here by
     /// checking each process's state instead of just whether the group still resolves to one.
-    fn group_alive(pgid: u32) -> bool {
+    fn alive(pgid: u32, under: &[u32]) -> bool {
         crate::proc_table::all()
-            .map(|all| all.iter().any(|p| p.pgid == pgid && p.state != 'Z'))
+            .map(|all| {
+                all.iter()
+                    .any(|p| (p.pgid == pgid || under.contains(&p.pid)) && p.state != 'Z')
+            })
             .unwrap_or(false)
     }
 
-    fn wait_until_gone(pgid: u32, start: Instant, budget: Duration) -> bool {
+    fn wait_until_gone(pgid: u32, under: &[u32], start: Instant, budget: Duration) -> bool {
         loop {
-            if !group_alive(pgid) {
+            if !alive(pgid, under) {
                 return true;
             }
             if start.elapsed() >= budget {
@@ -460,6 +471,30 @@ mod tests {
     use super::*;
 
     use crate::test_support::wait_for_first_tick;
+
+    /// As an engine's shell tool does: the command gets a process group of its own.
+    #[cfg(target_os = "linux")]
+    #[tokio::test]
+    async fn kill_and_wait_takes_a_command_in_a_group_of_its_own() {
+        let mut command = tokio::process::Command::new("sh");
+        command
+            .args(["-c", "setsid sleep 61.5 & echo started; wait"])
+            .stdout(Stdio::piped());
+        ProcessTree::prepare(&mut command);
+        let child = command.spawn().unwrap();
+        let tree = ProcessTree::join(&child).unwrap();
+        let running = || {
+            let all = crate::proc_table::all().unwrap();
+            all.iter().any(|p| p.args == "sleep 61.5" && p.state != 'Z')
+        };
+        let start = Instant::now();
+        while !running() {
+            assert!(start.elapsed() < Duration::from_secs(5), "it never started");
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        assert!(tree.kill_and_wait(Duration::from_secs(5)));
+        assert!(!running());
+    }
 
     #[tokio::test]
     async fn kill_and_wait_takes_the_whole_tree_including_a_grandchild_within_the_limit() {

@@ -7,7 +7,7 @@
 //! Every end of a run is kept until the store has taken it (`owed`), so a store that can't be reached loses nothing.
 use super::*;
 use crate::backlog::BacklogError;
-use crate::backlog::drive::{DriveRun, DriveStart};
+use crate::backlog::drive::{DriveRun, DriveStart, Due};
 use crate::backlog::runs::RunDoneError;
 use crate::expert::{Mode, Verdict};
 use serde::{Deserialize, Serialize};
@@ -17,6 +17,15 @@ use std::path::PathBuf;
 const ROUNDS: u32 = 3;
 /// The least between two tries at telling the store a run ended.
 const OWED_EVERY: Duration = Duration::from_secs(5);
+/// The waits before opening a change is tried again: the code host may only be out of reach for a moment.
+const REOPEN: [Duration; 4] = [
+    Duration::from_secs(10),
+    Duration::from_secs(30),
+    Duration::from_secs(60),
+    Duration::from_secs(120),
+];
+/// How often the open changes are read, for a step that is due.
+const READ_EVERY: Duration = Duration::from_secs(10);
 /// The most of a piece's timeline note, and of what a stuck or asking session says, the store takes.
 const NOTE_MAX: usize = 500;
 const WHAT_MAX: usize = 4000;
@@ -54,8 +63,16 @@ pub(super) struct Drive {
     reviewing: bool,
     rounds: u32,
     step: Option<Step>,
+    /// Opening the change failed: when it is tried again, and how often it has been.
+    reopen: Option<Instant>,
+    reopened: usize,
+    /// What the turn was told, and whether it is already the second try at it.
+    pub(super) told: String,
+    again: bool,
     /// The checks' result the review is on.
     ready: Option<Ready>,
+    /// The person asked for the open change to go on as it is.
+    send_on: bool,
     /// A change is open, so a fix may come due; and the head it was opened at.
     sent: bool,
     sent_head: Option<String>,
@@ -67,6 +84,8 @@ pub(super) struct Drive {
     carry_on: bool,
     owed: Option<(String, Value)>,
     owed_at: Option<Instant>,
+    /// What its open change waits for, as the store last said.
+    pub(super) out: Option<Due>,
     asked_due: Option<Instant>,
     /// What the cut-off turn was about, when a restart cut it.
     was: Option<String>,
@@ -113,7 +132,7 @@ impl Drive {
 
     /// Between a turn and the next: checks running, the change being opened, or an end the store hasn't taken.
     fn busy(&self) -> bool {
-        self.step.is_some() || self.owed.is_some()
+        self.step.is_some() || self.owed.is_some() || self.reopen.is_some()
     }
 
     /// The store ended the run: what is still going on for it is thrown away.
@@ -121,6 +140,7 @@ impl Drive {
         self.token = None;
         self.owed = None;
         self.reviewing = false;
+        self.reopen = None;
         self.abort();
     }
 
@@ -144,17 +164,25 @@ struct Kept {
     request: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     doing: Option<String>,
+    /// That turn is a fix nobody asked for in words.
+    #[serde(default)]
+    due: bool,
+    /// The person pressed Stop and hasn't written since.
+    #[serde(default)]
+    stopped: bool,
 }
 
 fn kept_at(cx: &Cx<'_>, id: &str) -> Option<PathBuf> {
     Some(cx.kept.as_ref()?.join(format!("{id}.json")))
 }
 
-fn keep(cx: &Cx<'_>, id: &str, s: &Session, doing: Option<&str>) {
+pub(super) fn keep(cx: &Cx<'_>, id: &str, s: &Session, doing: Option<&str>) {
     let Some(path) = kept_at(cx, id) else { return };
     let kept = Kept {
         request: s.request.clone(),
         doing: doing.map(String::from),
+        due: s.drive.as_ref().is_some_and(|d| d.due),
+        stopped: s.stopped,
     };
     let wrote = (path.parent().map_or(Ok(()), std::fs::create_dir_all))
         .and_then(|()| std::fs::write(&path, serde_json::to_vec(&kept).unwrap_or_default()));
@@ -311,7 +339,7 @@ pub(super) fn take_in(
         .and_then(|b| serde_json::from_slice(&b).ok())
         .unwrap_or_else(|| Kept {
             request: title.clone(),
-            doing: None,
+            ..Kept::default()
         });
     let mut s = Session::new(started_by, &id, &title, String::new(), item, kept.request);
     if let Some((engine, model)) = cx.host.started_on(cx.project, &id) {
@@ -320,7 +348,11 @@ pub(super) fn take_in(
     }
     s.from_branch = true;
     s.picked_up = true;
-    s.drive = Some(Drive::again(kept.doing, head));
+    s.drive = Some(Drive {
+        due: kept.due,
+        ..Drive::again(kept.doing, head)
+    });
+    s.stopped = kept.stopped;
     tracing::info!("{}: Direct Drive {id}: had again", cx.id);
     ex.sessions.insert(id, s);
 }
@@ -330,7 +362,7 @@ pub(super) fn take_in(
 pub(super) async fn may_start(cx: &Cx<'_>, id: &str, s: &mut Session, pool: &mut LanePool) -> bool {
     let held_back = s.stopped || limit::held(s);
     let Some(d) = &mut s.drive else { return true };
-    if d.busy() || d.over.is_some() || !cx.drives {
+    if d.busy() || d.over.is_some() || !cx.drives || crate::runs::winding_down() {
         return false;
     }
     if held_back {
@@ -355,6 +387,7 @@ pub(super) async fn may_start(cx: &Cx<'_>, id: &str, s: &mut Session, pool: &mut
     d.reviewing = false;
     d.due = false;
     d.rounds = 0;
+    d.again = false;
     let asked = s.queue[0].text.clone();
     if d.token.is_some() {
         keep(cx, id, s, Some(&asked));
@@ -385,16 +418,17 @@ pub(super) async fn may_start(cx: &Cx<'_>, id: &str, s: &mut Session, pool: &mut
     }
 }
 
-/// With nothing said: a turn cut by the usage limit goes on, or a fix the open change needs is taken (asked for at most
-/// once every `beat_every`).
+/// With nothing said: a turn that was cut goes on, or a fix the open change needs is taken.
 async fn go_on(cx: &Cx<'_>, id: &str, s: &mut Session, pool: &mut LanePool) {
     let Some(d) = &mut s.drive else { return };
     let carry_on = d.carry_on;
-    let lately = d.asked_due.is_some_and(|t| t.elapsed() < cx.beat_every);
-    if d.token.is_some() || lately || !(carry_on || d.sent) {
+    // A refused try to carry on waits; a fix is only asked for when the store said one is due.
+    let lately = carry_on && d.asked_due.is_some_and(|t| t.elapsed() < cx.beat_every);
+    if d.token.is_some() || lately || !(carry_on || d.out == Some(Due::Fix)) {
         return;
     }
     d.asked_due = Some(Instant::now());
+    d.out = None;
     let run: DriveRun = match cx
         .client
         .drive_take(cx.repo, Some(cx.token), id, carry_on, &cx.agent)
@@ -416,9 +450,13 @@ async fn go_on(cx: &Cx<'_>, id: &str, s: &mut Session, pool: &mut LanePool) {
     d.carry_on = false;
     d.reviewing = false;
     d.rounds = 0;
-    d.due = !carry_on;
+    d.again = false;
+    // A fix that was cut off is still one.
+    d.due |= !carry_on;
+    // What is kept for the next restart is what the turn is about, not that it was cut off.
+    let about = d.was.take();
     let text = match (carry_on, what) {
-        (true, _) => match d.was.take() {
+        (true, _) => match &about {
             Some(was) => format!("Your last turn was cut off. Carry on from where it was. It was about:\n\n{was}"),
             None => "Your last turn was cut off by the usage limit. Carry on from where you were.".to_string(),
         },
@@ -436,7 +474,7 @@ async fn go_on(cx: &Cx<'_>, id: &str, s: &mut Session, pool: &mut LanePool) {
     } else {
         text
     };
-    keep(cx, id, s, Some(&text));
+    keep(cx, id, s, Some(about.as_deref().unwrap_or(&text)));
     turn(cx, id, s, pool, text);
 }
 
@@ -457,6 +495,29 @@ pub(super) fn with_also(s: &mut Session, message: String) -> String {
     }
 }
 
+/// Stop on a ticket whose change is out: it is taken back from its checks or the merge queue, so nothing merges until the
+/// person writes again. Refused in words when it is too late.
+pub(super) async fn stop_change(cx: &Cx<'_>, id: &str, s: &mut Session) -> Result<(), String> {
+    let Some(d) = &mut s.drive else { return Ok(()) };
+    if d.token.is_some() || !d.sent || s.stopped {
+        return Ok(());
+    }
+    match cx.client.drive_take(cx.repo, Some(cx.token), id, true, &cx.agent).await {
+        Ok(run) => {
+            // What it was to put right is told with the next message.
+            d.also = run.what();
+            d.token = Some(run.token);
+            d.out = None;
+        }
+        Err(e) if e.is_conflict() => return Err(format!("Too late to stop it: {e}")),
+        Err(e) => return Err(format!("Couldn't stop it: {e}")),
+    }
+    end(cx, id, s, "interrupted", json!({})).await;
+    cx.note(id, &s.lease, "Stopped: its open change waits for your next message")
+        .await;
+    Ok(())
+}
+
 /// A turn is over: what the ticket does next.
 pub(super) async fn finished(cx: &Cx<'_>, id: &str, s: &mut Session, ended: Ended) {
     let Some(d) = &mut s.drive else { return };
@@ -468,8 +529,26 @@ pub(super) async fn finished(cx: &Cx<'_>, id: &str, s: &mut Session, ended: Ende
     match ended {
         Ended::Stopped | Ended::Limited => end(cx, id, s, "interrupted", json!({})).await,
         // Why is in the history already, as for any turn that failed.
+        // The agent is stopping and took the engine with it: the next start carries the turn on.
+        Ended::Failed(_) if crate::runs::winding_down() => {}
+        // An engine that broke off (it quit, or asked for a permission nobody is there to give) gets one more try.
+        Ended::Failed(why) if !s.stopped && s.queue.is_empty() && !std::mem::replace(&mut d.again, true) => {
+            let told = std::mem::take(&mut d.told);
+            cx.note(id, &s.lease, "Trying once more").await;
+            if reviewed {
+                return review(cx, id, s).await;
+            }
+            let Some(lane) = s.lane else { return };
+            let text = format!(
+                "Your last turn broke off before you answered: {why}\n\nWork without whatever stopped it, and finish. The \
+                 turn was about:\n\n{told}"
+            );
+            begin_turn(cx, id, s, lane, text, Pictures::default(), None);
+        }
         Ended::Failed(why) => wait_for_person(cx, id, s, &format!("The turn failed: {why}")).await,
         Ended::Done(reply) => {
+            d.again = false;
+            d.send_on = reply.send_on && !reviewed;
             if s.stopped {
                 return end(cx, id, s, "interrupted", json!({})).await;
             }
@@ -608,6 +687,8 @@ async fn settle(cx: &Cx<'_>, id: &str, d: &mut Drive) {
         .drive_done(cx.repo, Some(cx.token), &token, &outcome, &result)
         .await
     {
+        // Its checks are what comes next: no need to be told so.
+        Ok(()) if outcome == "pr_opened" => d.out = Some(Due::Watch),
         Ok(()) => {}
         Err(RunDoneError::Stale) => tracing::warn!("{}: Direct Drive {id}: its run had ended already", cx.id),
         Err(RunDoneError::Other(e)) if e.code() == Some("bad_request") => {
@@ -648,6 +729,13 @@ pub(super) async fn poll(cx: &Cx<'_>, ex: &mut Experts, pool: &mut LanePool) {
     for (id, s) in &mut ex.sessions {
         let Some(d) = &mut s.drive else { continue };
         settle(cx, id, d).await;
+        if d.reopen.is_some_and(|t| s.stopped || Instant::now() >= t) {
+            d.reopen = None;
+            if !s.stopped {
+                open(cx, s);
+            }
+            continue;
+        }
         let done = match &d.step {
             Some(Step::Ready(t)) => t.is_finished(),
             Some(Step::Open(t)) => t.is_finished(),
@@ -684,6 +772,10 @@ async fn checked(cx: &Cx<'_>, id: &str, s: &mut Session, r: Result<Ready, String
         return;
     }
     let Some(d) = &mut s.drive else { return };
+    if !ready.changed && d.sent && std::mem::take(&mut d.send_on) {
+        d.ready = Some(ready);
+        return open(cx, s);
+    }
     if !ready.changed {
         if d.due {
             return stuck(
@@ -699,10 +791,17 @@ async fn checked(cx: &Cx<'_>, id: &str, s: &mut Session, r: Result<Ready, String
     if let Some(failures) = &ready.failures {
         return send_back(cx, id, s, failures).await;
     }
+    d.ready = Some(ready);
+    review(cx, id, s).await;
+}
+
+/// Has the session review its change, as the checks left it.
+async fn review(cx: &Cx<'_>, id: &str, s: &mut Session) {
     let base = format!("origin/{}", cx.project.base_branch);
+    let Some(d) = &mut s.drive else { return };
+    let Some(ready) = &d.ready else { return };
     match expert::review_prompt(&s.request, &base, &ready.stat, &ready.diff, &ready.checks) {
         Ok(text) => {
-            d.ready = Some(ready);
             d.reviewing = true;
             let Some(lane) = s.lane else { return };
             begin_turn(cx, id, s, lane, text, Pictures::default(), None);
@@ -713,7 +812,24 @@ async fn checked(cx: &Cx<'_>, id: &str, s: &mut Session, r: Result<Ready, String
 
 async fn opened(cx: &Cx<'_>, id: &str, s: &mut Session, r: Result<Opened, String>) {
     match r {
-        Err(why) => stuck(cx, id, s, &format!("The change couldn't be opened: {why}")).await,
+        Err(why) => {
+            let Some(d) = &mut s.drive else { return };
+            let Some(wait) = REOPEN.get(d.reopened).filter(|_| !s.stopped) else {
+                d.reopened = 0;
+                return stuck(cx, id, s, &format!("The change couldn't be opened: {why}")).await;
+            };
+            d.reopen = Some(Instant::now() + (*wait).min(cx.beat_every));
+            d.reopened += 1;
+            s.detail = Detail::Working;
+            if d.reopened == 1 {
+                cx.note(
+                    id,
+                    &s.lease,
+                    &format!("The change couldn't be opened yet, trying again: {why}"),
+                )
+                .await;
+            }
+        }
         Ok(o) => {
             let head = o
                 .head
@@ -724,13 +840,69 @@ async fn opened(cx: &Cx<'_>, id: &str, s: &mut Session, r: Result<Opened, String
                 result["approved"] = json!(head);
             }
             if let Some(d) = &mut s.drive {
+                d.reopened = 0;
                 d.sent = true;
                 d.sent_head = head;
-                // Its checks have only just begun: nothing is due for a while.
-                d.asked_due = Some(Instant::now());
             }
             end(cx, id, s, "pr_opened", result).await;
         }
+    }
+}
+
+/// Reads what each open change waits for (every [`READ_EVERY`]), and whether its ticket is over.
+pub(super) async fn read_out(cx: &Cx<'_>, ex: &mut Experts) {
+    if ex.out_at.is_some_and(|t| t.elapsed() < READ_EVERY.min(cx.beat_every)) {
+        return;
+    }
+    let ids: Vec<&str> = (ex.sessions.iter())
+        .filter(|(_, s)| (s.drive.as_ref()).is_some_and(|d| d.sent && d.token.is_none() && d.over.is_none()))
+        .map(|(id, _)| id.as_str())
+        .collect();
+    if ids.is_empty() {
+        return;
+    }
+    let read = cx.client.drive_saved(cx.repo, Some(cx.token), Some(&ids)).await;
+    let ids: Vec<String> = ids.into_iter().map(String::from).collect();
+    ex.out_at = Some(Instant::now());
+    let saved = match read {
+        Ok(saved) => saved,
+        Err(e) => {
+            tracing::warn!("{}: couldn't read the open Direct Drive changes: {e}", cx.id);
+            return;
+        }
+    };
+    for id in ids {
+        let Some(d) = ex.sessions.get_mut(&id).and_then(|s| s.drive.as_mut()) else {
+            continue;
+        };
+        let found = saved.iter().find(|f| f.item.id == id);
+        d.out = found.and_then(crate::backlog::drive::SavedDrive::due);
+        d.over = match found {
+            Some(f) if f.item.status != crate::backlog::ItemStatus::Building => Some(Over::Finished),
+            Some(f) if f.direct_drive.is_none() => Some(Over::HandedOver),
+            // One the store didn't name is left alone: only its word ends a session.
+            _ => None,
+        };
+    }
+}
+
+impl Experts {
+    /// A watch or merge of `piece` ended here: if its ticket is one of these, what comes next is read on the next pass.
+    /// Whether it is.
+    pub(in crate::orchestrator::driver) fn drive_moved(&mut self, piece: &str) -> bool {
+        let ours = (self.sessions.iter()).any(|(id, s)| s.drive.is_some() && piece == format!("{id}-piece-1"));
+        if ours {
+            self.out_at = None;
+        }
+        ours
+    }
+
+    /// The open changes of this computer's tickets that wait to be watched or merged. Each is given once: it is due again
+    /// only when the store next says so.
+    pub(in crate::orchestrator::driver) fn take_drives_due(&mut self, due: Due) -> Vec<String> {
+        (self.sessions.iter_mut())
+            .filter_map(|(id, s)| s.drive.as_mut()?.out.take_if(|o| *o == due).map(|_| id.clone()))
+            .collect()
     }
 }
 

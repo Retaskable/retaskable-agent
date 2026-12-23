@@ -280,6 +280,7 @@ pub fn schema(mode: Mode) -> Value {
     props.remove("specs");
     if mode == Mode::Drive {
         props.insert("stuck".into(), json!({ "type": "string", "description": "Only when you can't go on without help: what you tried, and what you need." }));
+        props.insert("sendOn".into(), json!({ "type": "boolean", "description": "true only when the person asks for your open change to go on (merge) and you changed nothing this turn." }));
         return schema;
     }
     props.insert("verdict".into(), json!({ "type": "string", "enum": ["approve", "fix", "question"], "description": "approve: it can go live now. fix: something must change first. question: only the person can settle it." }));
@@ -404,6 +405,8 @@ pub struct Reply {
     pub specs: Vec<String>,
     /// A Direct Drive turn that can't go on: what it tried and needs.
     pub stuck: Option<String>,
+    /// The person asked for the open change to go on as it is.
+    pub send_on: bool,
     /// What a Direct Drive session's review of its change says.
     pub verdict: Option<Verdict>,
 }
@@ -440,6 +443,7 @@ pub fn parse(structured: &Value) -> Reply {
         .filter(|w| !w.is_empty());
     Reply {
         verdict: verdict(structured, &summary),
+        send_on: structured.get("sendOn").and_then(Value::as_bool).unwrap_or(false),
         stuck,
         summary,
         ask,
