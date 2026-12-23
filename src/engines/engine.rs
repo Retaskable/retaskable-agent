@@ -322,7 +322,7 @@ pub fn exited_without_result(
         .unwrap_or_else(|| "unknown".to_string());
     let error = format!(
         "{name} exited with code {code} and no result. {}",
-        crate::text::tail(stderr.trim(), 1500)
+        crate::text::tail(crate::text::plain(stderr).trim(), 1500)
     );
     SessionResult {
         ok: false,
@@ -369,6 +369,11 @@ pub trait EngineReader: Send {
     /// Feeds one line of the engine's output. Returns `Some(result)` once the session is done;
     /// every other line returns `None`, having updated tracked state as a side effect.
     fn line(&mut self, line: &str, known_session_id: &str) -> Option<SessionResult>;
+    /// The result just given stands although the process means to go on: it is ended at once, before it changes
+    /// anything more (smart-coder, whose own judge refused to let it finish).
+    fn cut_short(&self) -> bool {
+        false
+    }
     /// The process exited with no result reported at all (a crash, or killed before it could
     /// finish): report that as a failure, with `known_session_id` as the result's id.
     fn no_result(&self, exit_code: Option<i32>, stderr: &str, known_session_id: &str) -> SessionResult;

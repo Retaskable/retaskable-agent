@@ -26,29 +26,9 @@ const GH_LOGIN: [&str; 7] = [
 pub const PASTE_AT_COMPUTER: &str = "Paste the code into the box on your computer.";
 pub const TIMED_OUT: &str = "The sign-in timed out. Press Sign in to start again.";
 
-/// `text` without ANSI escape sequences.
-fn plain(text: &str) -> String {
-    let mut out = String::new();
-    let mut chars = text.chars().peekable();
-    while let Some(c) = chars.next() {
-        if c == '\x1b' && chars.peek() == Some(&'[') {
-            chars.next();
-            while let Some(&n) = chars.peek() {
-                chars.next();
-                if n.is_ascii_alphabetic() {
-                    break;
-                }
-            }
-        } else {
-            out.push(c);
-        }
-    }
-    out
-}
-
 /// gh's "First copy your one-time code: ABCD-1234".
 pub fn device_code(text: &str) -> Option<String> {
-    let text = plain(text);
+    let text = crate::text::plain(text);
     let at = text.find("one-time code:")? + "one-time code:".len();
     let word: String = crate::text::truncate(text[at..].trim_start(), 9);
     let (a, b) = word.split_once('-')?;
@@ -58,7 +38,7 @@ pub fn device_code(text: &str) -> Option<String> {
 
 /// The first sign-in link Claude Code prints, only on Anthropic's own hosts, so the page never links anywhere else.
 pub fn claude_link(text: &str) -> Option<String> {
-    let text = plain(text);
+    let text = crate::text::plain(text);
     for (at, _) in text.match_indices("https://") {
         let href: String = text[at..]
             .chars()
@@ -78,7 +58,7 @@ pub fn claude_link(text: &str) -> Option<String> {
 
 /// `/paste (the |your )?(\w+ )?code/i`: Claude Code asking to have the code pasted back.
 pub(super) fn asks_for_code(text: &str) -> bool {
-    let t = plain(text).to_lowercase();
+    let t = crate::text::plain(text).to_lowercase();
     t.match_indices("paste ").any(|(at, _)| {
         let mut rest = &t[at + "paste ".len()..];
         for article in ["the ", "your "] {
@@ -243,7 +223,7 @@ impl Setup {
             for r in readers {
                 let _ = r.join();
             }
-            let text = plain(&crate::sync::lock(&said));
+            let text = crate::text::plain(&crate::sync::lock(&said));
             me.finish_sign_in(&tool, code, timed_out, &text);
         });
         Ok(())

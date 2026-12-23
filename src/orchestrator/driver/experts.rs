@@ -60,6 +60,7 @@ use crate::view::{ExpertAction, ExpertCommand};
 
 mod backlog;
 mod carry;
+mod drive;
 mod helpers;
 mod limit;
 mod pick_up;
@@ -69,6 +70,7 @@ mod specs;
 mod steer;
 mod work;
 
+pub use drive::{Ready, ReadyJob};
 pub use helpers::HelperJob;
 pub use work::WorkRead;
 
@@ -101,6 +103,8 @@ pub struct ExpertJob {
     /// The session's engine, and the model the person picked (`None`: the engine's default).
     pub engine: EngineId,
     pub model: Option<String>,
+    /// What the turn is told and answers: an expert's, a Direct Drive ticket's, or its review of its change.
+    pub mode: expert::Mode,
 }
 
 /// A session's change to open (`ship.rs`): its work, saved and pushed as the item's own branch, and its change.
@@ -156,6 +160,8 @@ pub trait ExpertHost: Send + Sync {
     /// Saves what the lane left uncommitted, pushes its work as `job.target` and opens the change, or finds the one
     /// already open for it. An `Err` says why, and leaves the session as it was.
     fn ship(&self, job: ShipJob) -> BoxFuture<'static, Result<Opened, String>>;
+    /// Commits what a Direct Drive turn left in its lane and, when there is a change to send on, runs the project's checks.
+    fn ready(&self, job: ReadyJob) -> BoxFuture<'static, Result<Ready, String>>;
     /// Reads the session's work: its lane's git (when it has a lane) and its pull requests, for `branch` and the
     /// `helpers` lane helpers' branches. A part the machine can't read is left out.
     fn work(
@@ -234,6 +240,8 @@ struct Session {
     tell_now: bool,
     /// While set and in the future, the queue waits for its engine's usage limit to lift (`limit.rs`).
     limit_until: Option<Instant>,
+    /// Set on a Direct Drive ticket's session: its run, in place of a lease (`drive.rs`).
+    drive: Option<drive::Drive>,
 }
 
 impl Session {
@@ -279,6 +287,7 @@ impl Session {
             results: Vec::new(),
             tell_now: false,
             limit_until: None,
+            drive: None,
         }
     }
 }
@@ -294,6 +303,10 @@ pub(super) struct Experts {
     /// command running now.
     pub(in crate::orchestrator::driver) owed: BTreeMap<String, ShipOwed>,
     opened: Option<String>,
+    /// The Direct Drive tickets a restart dropped were had again (`drive::restore`).
+    restored: bool,
+    /// When the open changes were last read (`drive::read_out`).
+    out_at: Option<Instant>,
     beat_at: Option<Instant>,
     /// How long a session idles before it parks.
     pub(super) idle: Duration,
@@ -321,6 +334,8 @@ impl Default for Experts {
             shipped: Vec::new(),
             owed: BTreeMap::new(),
             opened: None,
+            restored: false,
+            out_at: None,
             beat_at: None,
             idle: expert::IDLE,
             beat_every: Duration::from_millis(BEAT_MS),
@@ -343,6 +358,11 @@ struct Cx<'a> {
     /// Which engines are at their usage limit, and until when.
     limits: crate::orchestrator::fresh_start::EngineLimits,
     limit_floor: Option<Duration>,
+    beat_every: Duration,
+    /// The start's `runs_drop` went through, so a Direct Drive turn may begin.
+    drives: bool,
+    /// Where what each Direct Drive ticket is doing is kept for a restart (`drive.rs`).
+    kept: Option<std::path::PathBuf>,
     /// Whether this project's item loop can take a shipped item over (`claim` mode).
     ships: bool,
     /// The store socket said the queue changed (`facts_changed` naming `expert_queue`): the beat is due now.
@@ -374,6 +394,10 @@ impl Cx<'_> {
         if text.trim().is_empty() {
             return;
         }
+        // Only a Direct Drive ticket has no lease.
+        if lease.is_empty() {
+            return drive::note(self, id, text).await;
+        }
         if let Err(e) = self.client.report(self.repo, Some(self.token), id, lease, text).await {
             tracing::warn!("{}: expert {id}: the history line didn't reach the store: {e}", self.id);
         }
@@ -382,10 +406,12 @@ impl Cx<'_> {
     /// Lets the item go and skips it, for good (`HostedWork.skip`).
     async fn drop_item(&self, id: &str, lease: &str) -> Result<(), String> {
         let t = Some(self.token);
-        self.client
-            .release(self.repo, t, id, lease)
-            .await
-            .map_err(|e| format!("The backlog store wouldn't let {id} go: {e}"))?;
+        if !lease.is_empty() {
+            self.client
+                .release(self.repo, t, id, lease)
+                .await
+                .map_err(|e| format!("The backlog store wouldn't let {id} go: {e}"))?;
+        }
         match self.client.skip(self.repo, t, id).await {
             Err(e) if !e.is_conflict() => Err(format!("The backlog store wouldn't skip {id}: {e}")),
             _ => Ok(()),
@@ -432,7 +458,7 @@ fn session_row(item: &str, lane: Option<u32>, started_ms: u64, by: &Value) -> Va
 }
 
 fn driven<'a>(ex: &'a mut Experts, item: &str, by: &str) -> Result<&'a mut Session, String> {
-    let s = (ex.sessions.get_mut(item)).ok_or_else(|| format!("There's no expert session {item} here."))?;
+    let s = (ex.sessions.get_mut(item)).ok_or_else(|| format!("There's no session {item} here."))?;
     match expert::driver_refusal(&s.started_by, by) {
         Some(why) => Err(why),
         None => Ok(s),
@@ -520,8 +546,13 @@ impl ProjectLoop {
         shared: &Shared<'_>,
     ) {
         let out = &shared.links.item_commands;
-        if cmds.is_empty() && self.experts.sessions.is_empty() && self.experts.owed.is_empty() {
+        if cmds.is_empty() && self.experts.restored && self.experts.sessions.is_empty() && self.experts.owed.is_empty()
+        {
             return;
+        }
+        // A Direct Drive turn is a run, and the start's `runs_drop` ends every run of this computer: none begins before it.
+        if !shared.stopping && self.mode == super::mode::OrchestratorMode::Runs && !self.run_loop.dropped {
+            let _ = self.run_access(shared, Instant::now()).await;
         }
         let answer = |cmd: &ExpertCommand, r: Result<Value, String>| {
             let msg = match r {
@@ -542,6 +573,7 @@ impl ProjectLoop {
             }
             return;
         };
+        let drives = self.mode != super::mode::OrchestratorMode::Runs || self.run_loop.dropped;
         let mut ex = std::mem::take(&mut self.experts);
         let queue = ex
             .queue
@@ -566,11 +598,15 @@ impl ProjectLoop {
             queue,
             limits: shared.engine_limits.clone(),
             limit_floor: ex.limit_floor,
+            beat_every: ex.beat_every,
+            drives,
+            kept: (self.data_dir.as_ref()).map(|d| crate::paths::project_dir(d, &self.id).join("drives")),
             ships: self.takes_tasks,
             woke: shared.links.work.take(&self.id, crate::work_signal::Wake::ExpertQueue),
             no_experts: shared.links.expert_only.no_experts(),
         };
         let mut saved = ex.owed.clone();
+        drive::restore(&cx, &mut ex).await;
         ship_runs::retry(&cx, &mut ex, pool).await;
         ship_runs::save(&mut self.store, &ex, &mut saved);
         for cmd in &cmds {
@@ -584,12 +620,14 @@ impl ProjectLoop {
             answer(cmd, r);
         }
         reap(&cx, &mut ex).await;
+        drive::poll(&cx, &mut ex, pool).await;
         work::poll(&cx, &mut ex).await;
         helpers::poll(&cx, &mut ex, pool).await;
         for (id, s) in &mut ex.sessions {
             steer::poll(&cx, id, s).await;
         }
         beat(&cx, &mut ex).await;
+        drive::read_out(&cx, &mut ex).await;
         start_turns(&cx, &mut ex, pool).await;
         park_idle(&cx, &mut ex, pool).await;
         for shipped in std::mem::take(&mut ex.shipped) {
@@ -619,6 +657,9 @@ async fn command(cx: &Cx<'_>, ex: &mut Experts, pool: &mut LanePool, cmd: &Exper
             let on = (*engine, model.clone());
             start(cx, ex, pool, &cmd.by, request, continue_from.as_deref(), on).await
         }
+        ExpertAction::Drive { request, engine, model } => {
+            drive::start(cx, ex, pool, &cmd.by, request, (*engine, model.clone())).await
+        }
         ExpertAction::Say {
             item,
             text,
@@ -632,7 +673,11 @@ async fn command(cx: &Cx<'_>, ex: &mut Experts, pool: &mut LanePool, cmd: &Exper
         }
         ExpertAction::Stop { item } => {
             let s = driven(ex, item, &cmd.by)?;
+            drive::stop_change(cx, item, s).await?;
             s.stopped = true;
+            if s.drive.is_some() {
+                drive::keep(cx, item, s, None);
+            }
             if let Some(t) = &s.turn {
                 t.stop.notify_one();
             }
@@ -770,6 +815,15 @@ async fn end(
         return Ok(Value::Null);
     }
     let s = driven(ex, item, by)?;
+    if s.drive.is_some() && outcome != "discard" {
+        return Err("A Direct Drive ticket goes on by itself: drop it, or send it a message.".into());
+    }
+    if let Some(d) = &mut s.drive {
+        if d.opening() {
+            return Err("Its change is being opened: try again in a moment.".into());
+        }
+        d.lose();
+    }
     stop_turn(cx, item, s).await;
     helpers::stop_all(cx, pool, item, s).await;
     if outcome == "ship" && !cx.ships {
@@ -797,6 +851,7 @@ async fn end(
     if let Some(lane) = s.lane {
         pool.release(lane, &cx.holder(item));
     }
+    drive::forget(cx, item);
     ex.sessions.remove(item);
     Ok(Value::Null)
 }
@@ -843,6 +898,10 @@ async fn finish(cx: &Cx<'_>, item: &str, s: &mut Session, ids: Vec<String>, end:
     s.consumed.extend(ids);
     work::read_after_turn(cx, s);
     let limited = matches!(end, TurnEnd::Limited(_));
+    let ended = s.drive.is_some().then(|| drive::Ended::of(&end));
+    if let (Some(d), true) = (&mut s.drive, limited) {
+        d.cut();
+    }
     s.idle_since = Instant::now();
     s.detail = Detail::Idle;
     s.ask = None;
@@ -876,11 +935,17 @@ async fn finish(cx: &Cx<'_>, item: &str, s: &mut Session, ids: Vec<String>, end:
             if s.session_id.is_none() {
                 s.prepared = false;
             }
-            cx.note(item, &s.lease, &format!("The turn failed: {why}")).await;
+            // The agent is stopping and took the engine with it: the next start carries a ticket's turn on.
+            if s.drive.is_none() || !crate::runs::winding_down() {
+                cx.note(item, &s.lease, &format!("The turn failed: {why}")).await;
+            }
             if limited {
                 limit::hold(cx, item, s).await;
             }
         }
+    }
+    if let Some(ended) = ended {
+        drive::finished(cx, item, s, ended).await;
     }
 }
 
@@ -904,6 +969,9 @@ async fn reap(cx: &Cx<'_>, ex: &mut Experts) {
 async fn start_turns(cx: &Cx<'_>, ex: &mut Experts, pool: &mut LanePool) {
     for (id, s) in &mut ex.sessions {
         if s.turn.is_some() || s.detail == Detail::Handed {
+            continue;
+        }
+        if s.drive.is_some() && !drive::may_start(cx, id, s, pool).await {
             continue;
         }
         if s.queue.is_empty() {
@@ -954,6 +1022,7 @@ async fn start_turns(cx: &Cx<'_>, ex: &mut Experts, pool: &mut LanePool) {
             text
         };
         let message = helpers::with_results(s, message);
+        let message = drive::with_also(s, message);
         begin_turn(cx, id, s, lane, message, saved, Some(m));
     }
 }
@@ -970,6 +1039,9 @@ fn begin_turn(
 ) {
     let stop = Arc::new(Notify::new());
     let claude = s.engine == EngineId::Claude;
+    if let Some(d) = &mut s.drive {
+        d.told.clone_from(&message);
+    }
     // Only a Claude turn takes messages as it works; on another engine a message sent now waits for the next turn.
     let (steering, input) = if claude {
         let (steering, input) = steer::open();
@@ -987,7 +1059,12 @@ fn begin_turn(
         } else {
             &s.talk[..]
         };
-        expert::with_conversation(earlier, &message)
+        let now = if row.is_some() {
+            expert::THEIR_MESSAGE
+        } else {
+            "What to do now"
+        };
+        expert::with_conversation(earlier, now, &message)
     };
     let job = ExpertJob {
         project: cx.project.clone(),
@@ -1008,6 +1085,7 @@ fn begin_turn(
         steer: input,
         engine: s.engine,
         model: s.model.clone(),
+        mode: s.drive.as_ref().map_or(expert::Mode::Expert, drive::Drive::mode),
     };
     s.prepared = true;
     s.detail = Detail::Working;
@@ -1040,6 +1118,8 @@ async fn park_idle(cx: &Cx<'_>, ex: &mut Experts, pool: &mut LanePool) {
     let idle = ex.idle;
     for (id, s) in &mut ex.sessions {
         let waiting = s.turn.is_none() && s.queue.is_empty() && matches!(s.detail, Detail::Idle | Detail::Asking);
+        // A ticket whose run hasn't ended keeps its lane.
+        let waiting = waiting && s.drive.as_ref().is_none_or(|d| d.token().is_none());
         if waiting && s.lane.is_some() && s.idle_since.elapsed() >= idle {
             tracing::info!("{}: expert {id}: idle, parking", cx.id);
             if let Err(e) = park(cx, pool, id, s).await {
@@ -1067,7 +1147,10 @@ async fn beat(cx: &Cx<'_>, ex: &mut Experts) {
             cx.queue.beat().await;
         }
     }
-    for (id, s) in ex.sessions.iter().filter(|_| due) {
+    if due {
+        drive::beat(cx, ex).await;
+    }
+    for (id, s) in ex.sessions.iter().filter(|(_, s)| due && s.drive.is_none()) {
         if let Err(e) = cx.client.lease_beat(cx.repo, Some(cx.token), id, &s.lease).await {
             tracing::warn!("{}: expert {id}: the lease beat didn't reach the store: {e}", cx.id);
         }

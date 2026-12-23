@@ -20,6 +20,30 @@ use crate::prompt::render_prompt;
 
 /// `prompts/expert.md`.
 const TEMPLATE: &str = include_str!("../../prompts/expert.md");
+/// `prompts/drive.md` and `prompts/drive-review.md`: a Direct Drive ticket's session, and its review of its own change.
+const DRIVE_TEMPLATE: &str = include_str!("../../prompts/drive.md");
+const REVIEW_TEMPLATE: &str = include_str!("../../prompts/drive-review.md");
+
+/// How a Direct Drive ticket's id begins.
+pub const DRIVE_PREFIX: &str = "drive-";
+
+/// What a turn is told and how it answers.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Mode {
+    #[default]
+    Expert,
+    Drive,
+    /// The session's review of its own change before it goes on.
+    Review,
+}
+
+/// What a Direct Drive session's review of its change says.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Verdict {
+    Approve,
+    /// What to put right first.
+    Fix(String),
+}
 
 /// The `detail` the store keeps on an expert session's item once its change is open: the item then goes on as any
 /// item does, and this computer, which still holds its lease, finds it again after a restart.
@@ -90,6 +114,12 @@ pub fn id_for(title: &str, n: u32) -> String {
     if n <= 1 { base } else { format!("{base}-{n}") }
 }
 
+/// The id a Direct Drive ticket of `title` tries on its `n`th attempt.
+pub fn drive_id_for(title: &str, n: u32) -> String {
+    let base = format!("{DRIVE_PREFIX}{}", slug(title));
+    if n <= 1 { base } else { format!("{base}-{n}") }
+}
+
 /// Whether an item of the store is an expert session: the loop leaves those to this module.
 pub fn is_expert(id: &str, kind: Option<&str>) -> bool {
     kind == Some("expert") || id.starts_with("expert-")
@@ -97,7 +127,7 @@ pub fn is_expert(id: &str, kind: Option<&str>) -> bool {
 
 /// Whether `id` has the shape `id_for` gives: safe as a folder name, so a person's `itemId` never reaches another path.
 pub fn is_session_id(id: &str) -> bool {
-    id.strip_prefix("expert-").is_some_and(|s| {
+    (id.strip_prefix("expert-").or_else(|| id.strip_prefix(DRIVE_PREFIX))).is_some_and(|s| {
         !s.is_empty()
             && s.bytes()
                 .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
@@ -116,9 +146,9 @@ pub fn branch(id: &str, title: &str) -> String {
 }
 
 /// What a fresh session is told before the person's first message.
-pub fn first_prompt(branch: &str, base_branch: &str, message: &str) -> Result<String> {
+pub fn first_prompt(mode: Mode, branch: &str, base_branch: &str, message: &str) -> Result<String> {
     let head = render_prompt(
-        TEMPLATE,
+        if mode == Mode::Expert { TEMPLATE } else { DRIVE_TEMPLATE },
         &[
             ("branch", branch.to_string()),
             ("baseBranch", base_branch.to_string()),
@@ -131,8 +161,49 @@ pub fn first_prompt(branch: &str, base_branch: &str, message: &str) -> Result<St
     Ok(format!("{head}\n\n{message}"))
 }
 
+/// The longest diff a review is shown; a longer one it reads itself. Shown because an engine may not be allowed to run git
+/// (smart-coder asks before a command, and nobody is there to answer).
+const REVIEW_DIFF_MAX: usize = 30_000;
+
+/// What a Direct Drive session is told to review its change by: the first `request` (an engine that keeps no session has lost
+/// it after a restart), the diff's range from `base`, its size, the checks' results
+/// and what the scouts of a ticket's review look for (`prompts/scouts.json`), so both reviews share one list.
+pub fn review_prompt(request: &str, base: &str, stat: &str, diff: &str, checks: &str) -> Result<String> {
+    let concerns = (crate::scouts::concerns()?.into_iter())
+        .map(|(focus, instructions)| format!("- **{focus}**: {instructions}"))
+        .collect::<Vec<_>>()
+        .join("\n");
+    let or_none = |s: &str| {
+        if s.trim().is_empty() {
+            "None.".to_string()
+        } else {
+            s.trim().to_string()
+        }
+    };
+    render_prompt(
+        REVIEW_TEMPLATE,
+        &[
+            ("request", request.trim().to_string()),
+            ("range", format!("{base}...HEAD")),
+            ("diffStat", or_none(stat)),
+            (
+                "diff",
+                if diff.chars().count() > REVIEW_DIFF_MAX {
+                    "It is too long to show here: read it with the command above.".to_string()
+                } else {
+                    format!("The whole diff:\n\n````diff\n{}\n````", diff.trim_end())
+                },
+            ),
+            ("checks", or_none(checks)),
+            ("concerns", concerns),
+        ],
+    )
+}
+
 /// How a person's message starts in the session's conversation (`talk`); every other line there is an answer.
 pub const PERSON: &str = "The person: ";
+/// What a fresh turn's prompt calls the message after the conversation, when the person wrote it.
+pub const THEIR_MESSAGE: &str = "The person's message now";
 /// The most characters of the conversation a fresh turn on an engine other than Claude Code carries, newest kept.
 pub const CONVERSATION_MAX: usize = 40_000;
 
@@ -140,7 +211,7 @@ pub const CONVERSATION_MAX: usize = 40_000;
 /// every turn is a fresh session, so the conversation so far (`earlier`, oldest first: the person's lines and the
 /// answers) goes ahead of `message`, cut from the oldest end at [`CONVERSATION_MAX`]. Nothing earlier: the message as
 /// it is. The caller puts [`first_prompt`] around it.
-pub fn with_conversation(earlier: &[String], message: &str) -> String {
+pub fn with_conversation(earlier: &[String], now: &str, message: &str) -> String {
     if earlier.is_empty() {
         return message.to_string();
     }
@@ -163,7 +234,7 @@ pub fn with_conversation(earlier: &[String], message: &str) -> String {
     };
     format!(
         "Each turn of this session starts afresh, so here is the conversation so far, oldest first. Your earlier \
-         turns' work is in this folder and on this branch.\n\n{talk}\n\nThe person's message now:\n\n{message}"
+         turns' work is in this folder and on this branch.\n\n{talk}\n\n{now}:\n\n{message}"
     )
 }
 
@@ -199,7 +270,68 @@ pub fn handoff_request(title: &str, started_by: &str, branch: &str, talk: &[Stri
 }
 
 /// The structured result each turn ends with.
-pub fn schema() -> Value {
+pub fn schema(mode: Mode) -> Value {
+    let mut schema = expert_schema();
+    if mode == Mode::Expert {
+        return schema;
+    }
+    let props = schema["properties"].as_object_mut().expect("the schema has properties");
+    props.remove("helpers");
+    props.remove("specs");
+    if mode == Mode::Drive {
+        props.insert("stuck".into(), json!({ "type": "string", "description": "Only when you can't go on without help: what you tried, and what you need." }));
+        props.insert("sendOn".into(), json!({ "type": "boolean", "description": "true only when the person asks for your open change to go on (merge) and you changed nothing this turn." }));
+        return schema;
+    }
+    props.insert("verdict".into(), json!({ "type": "string", "enum": ["approve", "fix", "question"], "description": "approve: it can go live now. fix: something must change first. question: only the person can settle it." }));
+    props.insert("problems".into(), json!({
+        "type": "array",
+        "description": "For fix: each thing to put right.",
+        "items": {
+            "type": "object",
+            "properties": { "file": { "type": "string" }, "line": { "type": "integer" }, "problem": { "type": "string" } },
+            "required": ["problem"],
+            "additionalProperties": false
+        }
+    }));
+    schema["required"] = json!(["summary", "verdict"]);
+    schema
+}
+
+/// A review's verdict: a `fix` names its problems, or its summary when it listed none.
+fn verdict(structured: &Value, summary: &str) -> Option<Verdict> {
+    match structured.get("verdict")?.as_str()? {
+        "approve" => Some(Verdict::Approve),
+        "fix" => {
+            let problems: Vec<String> = (structured
+                .get("problems")
+                .and_then(Value::as_array)
+                .into_iter()
+                .flatten())
+            .filter_map(|p| {
+                let what = p.get("problem")?.as_str()?.trim();
+                let at = match (
+                    p.get("file").and_then(Value::as_str),
+                    p.get("line").and_then(Value::as_u64),
+                ) {
+                    (Some(f), Some(l)) => format!("`{f}:{l}`: "),
+                    (Some(f), None) => format!("`{f}`: "),
+                    _ => String::new(),
+                };
+                (!what.is_empty()).then(|| format!("- {at}{what}"))
+            })
+            .collect();
+            Some(Verdict::Fix(if problems.is_empty() {
+                summary.to_string()
+            } else {
+                problems.join("\n")
+            }))
+        }
+        _ => None,
+    }
+}
+
+fn expert_schema() -> Value {
     json!({
         "type": "object",
         "properties": {
@@ -271,6 +403,12 @@ pub struct Reply {
     pub helpers: Vec<helpers::Asked>,
     /// The draft specs it asked to file (section 5a), each a request.
     pub specs: Vec<String>,
+    /// A Direct Drive turn that can't go on: what it tried and needs.
+    pub stuck: Option<String>,
+    /// The person asked for the open change to go on as it is.
+    pub send_on: bool,
+    /// What a Direct Drive session's review of its change says.
+    pub verdict: Option<Verdict>,
 }
 
 /// Reads a turn's structured result (`askOf` and the summary of `settle`): the summary cut to size, and a question
@@ -300,7 +438,13 @@ pub fn parse(structured: &Value) -> Reply {
             options,
         })
     });
+    let stuck = (structured.get("stuck").and_then(Value::as_str))
+        .map(|w| truncate(w.trim(), ANSWER_MAX))
+        .filter(|w| !w.is_empty());
     Reply {
+        verdict: verdict(structured, &summary),
+        send_on: structured.get("sendOn").and_then(Value::as_bool).unwrap_or(false),
+        stuck,
         summary,
         ask,
         helpers: helpers::asked(structured),

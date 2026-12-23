@@ -97,8 +97,28 @@ fn action(cmd: &Command, listed: &dyn Fn() -> Option<Vec<ExpertEngine>>) -> Resu
                 model,
             })
         }
-        "expert_say" => {
-            let text = text_of(cmd, "text").ok_or("expert_say needs text of 1 to 4000 characters.")?;
+        "drive_start" => {
+            let request = text_of(cmd, "request").ok_or("drive_start needs a request of 1 to 4000 characters.")?;
+            let listed = listed();
+            let (engine, model) = engine_pick(
+                listed.as_deref(),
+                name_of(cmd, "engine")?,
+                name_of(cmd, "model")?,
+                false,
+            )?;
+            Ok(ExpertAction::Drive {
+                request: request.to_string(),
+                engine,
+                model,
+            })
+        }
+        "drive_drop" => Ok(ExpertAction::End {
+            item: item_of(cmd)?,
+            outcome: "discard".into(),
+        }),
+        "expert_say" | "drive_say" => {
+            let text =
+                text_of(cmd, "text").ok_or_else(|| format!("{} needs text of 1 to 4000 characters.", cmd.name))?;
             let pictures = picture_ids(cmd)?;
             Ok(ExpertAction::Say {
                 item: item_of(cmd)?,
@@ -107,7 +127,7 @@ fn action(cmd: &Command, listed: &dyn Fn() -> Option<Vec<ExpertEngine>>) -> Resu
                 now: cmd.args.get("now").and_then(Value::as_bool) == Some(true),
             })
         }
-        "expert_stop" => Ok(ExpertAction::Stop { item: item_of(cmd)? }),
+        "expert_stop" | "drive_stop" => Ok(ExpertAction::Stop { item: item_of(cmd)? }),
         "expert_helper" => {
             let task = text_of(cmd, "task").ok_or("expert_helper needs a task of 1 to 4000 characters.")?;
             let lane = match cmd.args.get("mode").and_then(Value::as_str) {

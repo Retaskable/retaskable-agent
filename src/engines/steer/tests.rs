@@ -31,7 +31,7 @@ fn stub(dir: &Path, steps: &[String]) -> std::path::PathBuf {
 
 async fn run(dir: &Path, bin: &Path, steer: Steer) -> SessionResult {
     let spec = test_spec(dir, "start here");
-    run_session_steered(&ClaudeEngine, bin, &spec, "known", None, Watch::default(), steer)
+    run_session_steered(&ClaudeEngine, bin, &spec, "known", None, Watch::default(), None, steer)
         .await
         .unwrap()
 }

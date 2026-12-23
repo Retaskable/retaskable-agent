@@ -29,7 +29,7 @@ fn ids_and_branches_are_named_from_the_title() {
 
 #[test]
 fn a_fresh_session_is_told_its_branch_and_the_message() {
-    let p = first_prompt("retaskable/x", "main", "Do it").unwrap();
+    let p = first_prompt(Mode::Expert, "retaskable/x", "main", "Do it").unwrap();
     assert!(p.contains("retaskable/x") && p.contains("`main`") && p.contains("2–4 suggested"));
     assert!(p.ends_with("Do it"));
 }
@@ -44,6 +44,9 @@ fn a_result_is_a_summary_and_a_question_only_when_it_has_words() {
             ask: None,
             helpers: vec![],
             specs: vec![],
+            stuck: None,
+            verdict: None,
+            send_on: false,
         }
     );
     let r = parse(&json!({
@@ -63,6 +66,9 @@ fn a_result_is_a_summary_and_a_question_only_when_it_has_words() {
             ask: Some(q),
             helpers: vec![],
             specs: vec![],
+            stuck: None,
+            verdict: None,
+            send_on: false,
         }),
         "Which?\nAsks: Pick"
     );
@@ -108,9 +114,9 @@ fn a_handed_session_refuses_messages_in_the_ts_words() {
 
 #[test]
 fn a_fresh_turn_carries_the_conversation_so_far_then_the_message() {
-    assert_eq!(with_conversation(&[], "hi"), "hi");
+    assert_eq!(with_conversation(&[], THEIR_MESSAGE, "hi"), "hi");
     let talk = vec![format!("{PERSON}fix the login"), "Fixed it.\nAsks: commit?".to_string()];
-    let got = with_conversation(&talk, "yes, commit");
+    let got = with_conversation(&talk, THEIR_MESSAGE, "yes, commit");
     let person = got.find("The person: fix the login").unwrap();
     let answer = got.find("You: Fixed it.\nAsks: commit?").unwrap();
     let now = got.find("The person's message now:\n\nyes, commit").unwrap();
@@ -124,7 +130,57 @@ fn a_long_conversation_keeps_its_newest_end() {
         format!("{PERSON}{}", "old ".repeat(20_000)),
         "newest answer".to_string(),
     ];
-    let got = with_conversation(&talk, "go");
+    let got = with_conversation(&talk, THEIR_MESSAGE, "go");
     assert!(got.contains("…") && got.contains("You: newest answer") && !got.contains("The person: old"));
     assert!(got.chars().count() < CONVERSATION_MAX + 500);
+}
+
+#[test]
+fn a_direct_drive_turn_may_be_stuck_and_its_review_has_a_verdict() {
+    let drive = schema(Mode::Drive);
+    assert!(drive["properties"]["stuck"].is_object() && drive["properties"].get("helpers").is_none());
+    assert_eq!(schema(Mode::Review)["required"], json!(["summary", "verdict"]));
+    assert!(schema(Mode::Expert)["properties"].get("stuck").is_none());
+    let r = parse(&json!({ "summary": "s", "stuck": " no database " }));
+    assert_eq!((r.stuck.as_deref(), r.verdict), (Some("no database"), None));
+    assert_eq!(
+        parse(&json!({ "summary": "s", "verdict": "approve" })).verdict,
+        Some(Verdict::Approve)
+    );
+    let fix = json!({ "summary": "s", "verdict": "fix", "problems": [{ "file": "a.rs", "line": 3, "problem": "off by one" }, { "problem": "no test" }] });
+    assert_eq!(
+        parse(&fix).verdict,
+        Some(Verdict::Fix("- `a.rs:3`: off by one\n- no test".into()))
+    );
+    let unlisted = json!({ "summary": "the summary says why", "verdict": "fix" });
+    assert_eq!(
+        parse(&unlisted).verdict,
+        Some(Verdict::Fix("the summary says why".into()))
+    );
+    assert_eq!(parse(&json!({ "summary": "s", "verdict": "question" })).verdict, None);
+}
+
+#[test]
+fn the_direct_drive_prompts_fill_in() {
+    let first = first_prompt(Mode::Drive, "retaskable/drive-x", "main", "Fix it").unwrap();
+    assert!(
+        first.contains("`retaskable/drive-x`") && first.ends_with("Fix it") && !first.contains("{{"),
+        "{first}"
+    );
+    let review = review_prompt("Fix the header", "origin/main", "", "+new line", "tests: passed").unwrap();
+    assert!(
+        review.contains("git diff origin/main...HEAD")
+            && review.contains("**correctness**")
+            && review.contains("Fix the header")
+            && !review.contains("{{"),
+        "{review}"
+    );
+    assert!(review.contains("+new line"));
+    let long = review_prompt("r", "origin/main", "", &"x".repeat(REVIEW_DIFF_MAX + 1), "").unwrap();
+    assert!(long.contains("too long to show") && !long.contains("xxx"));
+    assert_eq!(
+        (drive_id_for("Fix it", 1), drive_id_for("Fix it", 2)),
+        ("drive-fix-it".into(), "drive-fix-it-2".into())
+    );
+    assert!(is_session_id("drive-fix-it") && !is_session_id("drive-../x"));
 }

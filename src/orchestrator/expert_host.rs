@@ -6,21 +6,21 @@
 //! park. The person's model, else the Fast tier (Sonnet on Claude Code), with no dollar cap (the person is in the
 //! loop). The session's process tree registers with `process_tree`, so a restart or Quit cuts it; `stop` cuts it too
 //! and what the lane left running.
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use anyhow::{Context, Result};
 use futures_util::future::BoxFuture;
 
-use super::driver::{ExpertHost, ExpertJob, HelperJob, Opened, ShipJob, TurnEnd, WorkRead};
+use super::driver::{ExpertHost, ExpertJob, HelperJob, Opened, Ready, ReadyJob, ShipJob, TurnEnd, WorkRead};
 use super::session::watch_for;
 use crate::config::{CursorModels, Engine, ProjectConfig};
 use crate::engines::claude::sandbox_enabled;
 use crate::engines::cursor::with_project;
 use crate::engines::engine::CursorOptions;
 use crate::engines::{
-    EngineId, Placement, Role, SessionSpec, SessionStart, TranscriptSink, engine_of, place, run_session,
-    run_session_steered, run_session_tracked, start_engine,
+    EngineId, Placement, Role, SessionSpec, SessionStart, TranscriptSink, engine_of, place, run_session_steered,
+    run_session_tracked, start_engine,
 };
 use crate::env::Env;
 use crate::expert::claude_sessions::Continued;
@@ -120,6 +120,58 @@ async fn prepare(job: &ExpertJob) -> Result<PathBuf> {
     .await?
 }
 
+/// A Direct Drive ticket's open change may have had the base merged in by the computer that merges it: the lane takes that
+/// first, when it only adds to what the lane has. Best effort: a branch never pushed has nothing to take.
+async fn catch_up(dir: &Path, branch: &str, base: &str) {
+    let (dir, branch, base) = (dir.to_path_buf(), branch.to_string(), base.to_string());
+    let _ = tokio::task::spawn_blocking(move || -> Result<()> {
+        // What the review compares with, and what a conflict is put right against.
+        git(&command, &dir, &["fetch", "origin", &base])?;
+        git(&command, &dir, &["fetch", "origin", &branch])?;
+        git(&command, &dir, &["merge", "--ff-only", "FETCH_HEAD"])?;
+        Ok(())
+    })
+    .await;
+}
+
+/// Commits what the lane has uncommitted, and runs the project's checks when there is a change to send on.
+fn ready_in(dir: &Path, project: &ProjectConfig, since: Option<&str>) -> Result<Ready> {
+    git(&command, dir, &["add", "-A"])?;
+    let _ = git(
+        &command,
+        dir,
+        &["commit", "--quiet", "-m", "Direct Drive: work in progress"],
+    );
+    let base = format!("origin/{}", project.base_branch);
+    let head = git(&command, dir, &["rev-parse", "HEAD"])?.trim().to_string();
+    let ahead = git(&command, dir, &["rev-list", "--count", &format!("{base}..HEAD")])?;
+    let stat = git(&command, dir, &["diff", "--stat", &format!("{base}...HEAD")])?;
+    let changed = ahead.trim() != "0" && !stat.trim().is_empty() && since != Some(head.as_str());
+    let mut ready = Ready {
+        head,
+        changed,
+        stat,
+        ..Default::default()
+    };
+    if !changed {
+        return Ok(ready);
+    }
+    ready.diff = git(&command, dir, &["diff", &format!("{base}...HEAD")])?;
+    let stage = crate::checks::run(dir, &project.base_branch, &project.checks, &project.backlog_path)?;
+    ready.checks = crate::checks::checks_summary(&stage.checks);
+    let failed = stage.blocking_failures();
+    if !failed.is_empty() {
+        let each: Vec<String> = (failed.iter())
+            .map(|c| format!("`{}` (`{}`) failed:\n\n{}", c.name, c.command, c.output_tail))
+            .collect();
+        ready.failures = Some(format!(
+            "The project's checks failed on your change. Put this right:\n\n{}",
+            each.join("\n\n")
+        ));
+    }
+    Ok(ready)
+}
+
 async fn run_turn(host: &ClaudeExperts, mut job: ExpertJob) -> Result<TurnEnd> {
     let project = &job.project;
     let on = job.engine;
@@ -127,7 +179,11 @@ async fn run_turn(host: &ClaudeExperts, mut job: ExpertJob) -> Result<TurnEnd> {
     let cwd = if job.prepare {
         prepare(&job).await?
     } else {
-        lanes::lane_path(&worktrees(project), job.lane)
+        let dir = lanes::lane_path(&worktrees(project), job.lane);
+        if job.mode == expert::Mode::Drive {
+            catch_up(&dir, &job.branch, &project.base_branch).await;
+        }
+        dir
     };
     // Only Claude Code resumes; the driver never asks another engine to.
     let resume = job.session_id.clone().filter(|_| on == EngineId::Claude);
@@ -135,7 +191,7 @@ async fn run_turn(host: &ClaudeExperts, mut job: ExpertJob) -> Result<TurnEnd> {
         Some(id) => (job.message.clone(), SessionStart::Resume(id.clone()), id.clone()),
         None => {
             let id = new_session_id();
-            let prompt = expert::first_prompt(&job.branch, &project.base_branch, &job.message)?;
+            let prompt = expert::first_prompt(job.mode, &job.branch, &project.base_branch, &job.message)?;
             (prompt, SessionStart::Fresh(id.clone()), id)
         }
     };
@@ -143,7 +199,7 @@ async fn run_turn(host: &ClaudeExperts, mut job: ExpertJob) -> Result<TurnEnd> {
         engine: Some(on),
         model: turn_model(job.model.as_deref()),
         prompt,
-        schema: expert::schema(),
+        schema: expert::schema(job.mode),
         cwd: cwd.clone(),
         max_turns: Some(MAX_TURNS),
         budget_usd: 0.0,
@@ -169,20 +225,40 @@ async fn run_turn(host: &ClaudeExperts, mut job: ExpertJob) -> Result<TurnEnd> {
         .register_spec(&project_id, &job.item, None, Role::Implementer, &spec);
     // With an open input the turn takes the person's messages as it works (`engines::steer`): Claude Code only.
     let steer = job.steer.take().filter(|_| on == EngineId::Claude);
+    let (tx, mut rx) = tokio::sync::oneshot::channel();
     let session = async {
         match steer {
             Some(steer) => {
-                run_session_steered(engine.as_ref(), &placed.bin, &spec, &id, Some(&sink), quiet, steer).await
+                run_session_steered(
+                    engine.as_ref(),
+                    &placed.bin,
+                    &spec,
+                    &id,
+                    Some(&sink),
+                    quiet,
+                    Some(tx),
+                    steer,
+                )
+                .await
             }
-            None => run_session(engine.as_ref(), &placed.bin, &spec, &id, Some(&sink), quiet).await,
+            None => run_session_tracked(engine.as_ref(), &placed.bin, &spec, &id, Some(&sink), quiet, Some(tx)).await,
         }
     };
     let run = listed.scope(session);
     let r = tokio::select! {
         r = run => r?,
         () = job.stop.notified() => {
+            // The engine by its own process: its command line needn't name the lane, which is how the rest is found.
+            let tree = rx.try_recv().ok();
             let dir = cwd.clone();
-            let _ = tokio::task::spawn_blocking(move || lanes::kill_processes_in(&dir)).await;
+            let _ = tokio::task::spawn_blocking(move || {
+                if let Some(tree) = tree {
+                    tree.cut();
+                    tree.kill_and_wait(crate::process_tree::KILL_LIMIT);
+                }
+                lanes::kill_processes_in(&dir)
+            })
+            .await;
             return Ok(TurnEnd::Stopped);
         }
     };
@@ -410,6 +486,12 @@ impl ExpertHost for ClaudeExperts {
                 if job.branch != job.target {
                     let _ = git(&command, &dir, &["push", "origin", "--delete", &job.branch]);
                 }
+                // A Direct Drive change opens from the session's own branch, and its CI may start now (ci-when-ready.md).
+                if job.branch == job.target
+                    && let Err(e) = crate::ci_pass::host::ensure_ready_label(&job.project, gh.clone(), published.number)
+                {
+                    tracing::warn!("{}: the ci-ready label didn't go on: {e:#}", job.branch);
+                }
                 // The commit the change is at, for the store's check.
                 let head = git(&command, &dir, &["rev-parse", "HEAD"])
                     .ok()
@@ -424,6 +506,17 @@ impl ExpertHost for ClaudeExperts {
             match shipped {
                 Ok(Ok(p)) => Ok(p),
                 Ok(Err(e)) => Err(format!("{e:#}")),
+                Err(e) => Err(format!("{e}")),
+            }
+        })
+    }
+
+    fn ready(&self, job: ReadyJob) -> BoxFuture<'static, Result<Ready, String>> {
+        Box::pin(async move {
+            let dir = lanes::lane_path(&worktrees(&job.project), job.lane);
+            let done = tokio::task::spawn_blocking(move || ready_in(&dir, &job.project, job.since.as_deref())).await;
+            match done {
+                Ok(r) => r.map_err(|e| format!("{e:#}")),
                 Err(e) => Err(format!("{e}")),
             }
         })

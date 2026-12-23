@@ -2,6 +2,8 @@
 
 Status: v0.1, draft (2026-10-30). Ports Retaskable.com's [expert-chat.md](https://github.com/Retaskable/Retaskable.com/blob/main/docs/specs/expert-chat.md) sections 2, 3 and 8 (build order step 12, "The Rust port") to this agent, and carries over [personal-chat.md](https://github.com/Retaskable/Retaskable.com/blob/main/docs/specs/personal-chat.md)'s note that the conversation is, as of this port, still the item's own history — personal-chat's own move of it to a person's chat store (its section 3.6) is a later step on the TypeScript side this port doesn't follow yet. Builds on [agent/05-item-lifecycle.md](agent/05-item-lifecycle.md), [agent/06-sessions.md](agent/06-sessions.md), [agent/07.4-stopping-and-restarting.md](agent/07.4-stopping-and-restarting.md), [agent/07.5-what-a-claim-and-a-give-back-send.md](agent/07.5-what-a-claim-and-a-give-back-send.md), [pieces.md](pieces.md) and [engines.md](engines.md).
 
+To be replaced by [direct-drive.md](direct-drive.md), which runs on the same sessions, once the website no longer starts expert sessions.
+
 Theme: Chat
 
 Kind: new

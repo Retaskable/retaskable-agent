@@ -5,7 +5,9 @@ use crate::config::ProjectConfig;
 use crate::expert::claude_sessions::Continued;
 use crate::expert::{Question, Reply};
 use crate::implementer::publish::Published;
-use crate::orchestrator::driver::{ExpertHost, ExpertJob, HelperJob, Opened, ShipJob, TurnEnd, WorkRead};
+use crate::orchestrator::driver::{
+    ExpertHost, ExpertJob, HelperJob, Opened, Ready, ReadyJob, ShipJob, TurnEnd, WorkRead,
+};
 use crate::view::{ExpertAction, ExpertCommand};
 use std::collections::BTreeSet;
 use tokio::sync::Notify;
@@ -24,6 +26,7 @@ struct Ran {
     engine: crate::engines::EngineId,
     model: Option<String>,
     steerable: bool,
+    mode: crate::expert::Mode,
 }
 
 #[derive(Default)]
@@ -39,6 +42,12 @@ struct Host {
     shipped: Mutex<Vec<ShipJob>>,
     ship_refused: Mutex<Option<String>>,
     question: Mutex<Option<Question>>,
+    /// Direct Drive: what each `ready` answers in turn (a change with passing checks once they run out), the heads it was asked
+    /// since, what the reviews say (approve once they run out), and why the next turn is stuck.
+    ready: Mutex<std::collections::VecDeque<Ready>>,
+    since: Mutex<Vec<Option<String>>>,
+    verdicts: Mutex<std::collections::VecDeque<crate::expert::Verdict>>,
+    stuck: Mutex<Option<String>>,
     /// The Claude Code sessions of this computer, by id.
     claude: Mutex<std::collections::BTreeMap<String, Continued>>,
     /// Whether the branch of a continued session is carried on, or why not, and each `carry_on` asked: (name, folder).
@@ -62,6 +71,10 @@ struct Host {
     steer_turn: Mutex<Option<String>>,
     /// Turns end at the usage limit while set.
     limited: AtomicBool,
+    /// How many of the next turns break off with no answer.
+    breaks: AtomicU32,
+    /// The next turn says the open change goes on as it is.
+    send_on: AtomicBool,
     /// The helpers the next turn asks for.
     asks: Mutex<Vec<crate::expert::helpers::Asked>>,
     /// The draft specs the next turn asks to file.
@@ -89,12 +102,26 @@ impl ExpertHost for Host {
             engine: job.engine,
             model: job.model.clone(),
             steerable: job.steer.is_some(),
+            mode: job.mode,
         });
         let (hold, go) = (self.hold.load(Ordering::SeqCst), self.go.clone());
         let ask = self.question.lock().unwrap().take();
         let helpers = std::mem::take(&mut *self.asks.lock().unwrap());
         let specs = std::mem::take(&mut *self.specs.lock().unwrap());
         let limited = self.limited.load(Ordering::SeqCst);
+        let broke = (self
+            .breaks
+            .try_update(Ordering::SeqCst, Ordering::SeqCst, |n| n.checked_sub(1)))
+        .is_ok();
+        let verdict = (job.mode == crate::expert::Mode::Review).then(|| {
+            self.verdicts
+                .lock()
+                .unwrap()
+                .pop_front()
+                .unwrap_or(crate::expert::Verdict::Approve)
+        });
+        let stuck = self.stuck.lock().unwrap().take();
+        let send_on = self.send_on.swap(false, Ordering::SeqCst);
         let steering = self.steering.load(Ordering::SeqCst);
         let (takes, closed) = (
             self.steer_takes.load(Ordering::SeqCst),
@@ -133,6 +160,9 @@ impl ExpertHost for Host {
                     () = job.stop.notified() => return TurnEnd::Stopped,
                 }
             }
+            if broke {
+                return TurnEnd::Failed("OpenCode exited with code 0 and no result.".into());
+            }
             if limited {
                 return TurnEnd::Limited("You've hit your limit".into());
             }
@@ -144,6 +174,9 @@ impl ExpertHost for Host {
                     ask,
                     helpers,
                     specs,
+                    stuck,
+                    send_on,
+                    verdict,
                 },
             }
         }
@@ -192,6 +225,19 @@ impl ExpertHost for Host {
             }
         }
         .boxed()
+    }
+
+    fn ready(&self, job: ReadyJob) -> BoxFuture<'static, Result<Ready, String>> {
+        self.since.lock().unwrap().push(job.since);
+        let r = self.ready.lock().unwrap().pop_front().unwrap_or_else(|| Ready {
+            head: "b".repeat(40),
+            changed: true,
+            stat: "a.txt | 1 +".into(),
+            diff: "+a".into(),
+            checks: "tests: passed".into(),
+            failures: None,
+        });
+        async move { Ok(r) }.boxed()
     }
 
     fn helper(&self, job: HelperJob) -> BoxFuture<'static, crate::expert::helpers::Ended> {
@@ -391,6 +437,7 @@ mod fake_store;
 use fake_store::{St, store};
 mod at_once;
 mod carry;
+mod drive;
 mod engines;
 mod expert_only;
 mod helpers;

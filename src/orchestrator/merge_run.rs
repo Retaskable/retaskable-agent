@@ -139,6 +139,27 @@ pub(in crate::orchestrator) fn wants_update(stderr: &str) -> bool {
     e.contains("not up to date") || e.contains("out of date") || e.contains("behind")
 }
 
+/// How often a read of the change is tried again while the code host can't be reached, [`Job::ask_every`] apart.
+const OUT_OF_REACH_TRIES: u32 = 10;
+
+/// `gh` never got an answer from the code host.
+fn out_of_reach(stderr: &str) -> bool {
+    let e = stderr.to_lowercase();
+    [
+        "error connecting to",
+        "could not resolve host",
+        "connection refused",
+        "connection reset",
+        "timeout",
+        "timed out",
+        "http 502",
+        "http 503",
+        "http 504",
+    ]
+    .iter()
+    .any(|p| e.contains(p))
+}
+
 /// A `gh pr merge` refusal that says GitHub isn't ready to merge yet (retried on its own count), not that it
 /// didn't answer.
 pub(in crate::orchestrator) fn not_ready(stderr: &str) -> bool {
@@ -394,7 +415,7 @@ impl Job {
         } else if wants_update(&err) && self.may_update() && self.still_behind(branch).await {
             // The branch rules want it up to date, and it is: only then is the base merged in.
             self.update(lock, branch, piece).await
-        } else if not_ready(&err)
+        } else if (not_ready(&err) || out_of_reach(&err))
             && tries
                 < self
                     .request
@@ -532,7 +553,15 @@ impl Job {
     }
 
     async fn gh_json<T: serde::de::DeserializeOwned>(&self, args: &[&str]) -> Result<T, String> {
-        let (out, err, ok) = self.gh(args).await?;
+        let (mut out, mut err, mut ok) = self.gh(args).await?;
+        // The code host out of reach for a moment isn't an answer: a person is needed only when it stays so.
+        for _ in 0..OUT_OF_REACH_TRIES {
+            if ok || !out_of_reach(&err) || self.stopped() {
+                break;
+            }
+            tokio::time::sleep(self.ask_every()).await;
+            (out, err, ok) = self.gh(args).await?;
+        }
         if !ok {
             return Err(format!("gh {} failed: {}", args[..2].join(" "), err.trim()));
         }

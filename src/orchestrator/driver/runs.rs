@@ -15,6 +15,7 @@ use super::project::ProjectLoop;
 use super::ship_turn::is_ship;
 use super::{LanePlay, Links, Shared};
 use crate::backlog::Client;
+use crate::backlog::drive::Due;
 use crate::backlog::merge::{MergeNext, MergeOutcome, MergeTurn};
 use crate::backlog::runs::{
     BeatVerdict, ChoreCount, Run, RunDoneError, RunKind, RunOutcome, RunPiece, RunTakeAgent, RunTakeAnswer,
@@ -223,13 +224,18 @@ pub trait RunStarter: Send + Sync {
     }
 }
 
+/// How long a computer that only merges its own tickets waits when another change was first in the queue.
+const OTHERS_FIRST: Duration = Duration::from_secs(60);
+
 /// One project's run state: the live runs and what the loop has done so far.
 pub struct RunLoop {
     runs: Runs,
     /// The ends owed as the state file holds them (`owed.rs`).
     saved_ends: Vec<crate::runs::OwedEnd>,
     /// `runs_drop` went through, so asking is allowed.
-    dropped: bool,
+    pub(super) dropped: bool,
+    /// Until when no merge is asked for on a computer that only merges its own tickets: another change was first.
+    drives_wait: Option<Instant>,
     /// `merge_open` was answered after `runs_drop`.
     opened: bool,
     /// The store said it waits for something this computer lacks: no asking until `work_available`.
@@ -266,6 +272,7 @@ impl RunLoop {
             runs: Runs::new(project),
             saved_ends: Vec::new(),
             dropped: false,
+            drives_wait: None,
             opened: false,
             waiting: false,
             hold: Default::default(),
@@ -374,6 +381,10 @@ impl ProjectLoop {
             self.measure_run_ended(&end.token, &end.outcome, &end.result);
             // A run's end frees a lane, and may unblock a merge: ask again (TS `wanted = true`).
             self.run_loop.hold.work_may_be_free();
+            let live = self.run_loop.runs.live().iter().find(|r| r.token == end.token);
+            if live.is_some_and(|r| self.experts.drive_moved(&r.piece)) {
+                shared.links.work.kick_handle().notify_one();
+            }
             self.run_loop.runs.end(pool, &end.token, end.outcome, end.result, now);
         }
         if self
@@ -422,7 +433,7 @@ impl ProjectLoop {
 
     /// The repo and token the store is asked with, after `runs_drop` went through (once; if it fails nothing is
     /// taken). `None` when this project can't ask yet.
-    async fn run_access(&mut self, shared: &Shared<'_>, now: Instant) -> Option<(u64, String)> {
+    pub(super) async fn run_access(&mut self, shared: &Shared<'_>, now: Instant) -> Option<(u64, String)> {
         let repo = self.repo?;
         let token = match shared.links.store_token().await {
             Ok(Some(token)) => token,
@@ -448,6 +459,47 @@ impl ProjectLoop {
             }
         }
         Some((repo, token))
+    }
+
+    /// A computer that takes no work (it only runs sessions, or the project is paused on it) still sees its own Direct Drive
+    /// tickets through: it watches their checks and merges them, and nothing else. The store counts it as the owner of their
+    /// merges, so while it is online the other computers leave them to it.
+    pub(super) async fn see_drives_through(
+        &mut self,
+        pool: &mut LanePool,
+        starter: &dyn RunStarter,
+        shared: &Shared<'_>,
+        now: Instant,
+    ) {
+        let kinds = starter.kinds();
+        if kinds.contains(&RunKind::Watch) {
+            for id in self.experts.take_drives_due(Due::Watch) {
+                self.run_take_piece(pool, starter, shared, &format!("{id}#1"), now)
+                    .await;
+            }
+        }
+        let waits = self.run_loop.drives_wait.is_some_and(|t| now < t);
+        if waits || !kinds.contains(&RunKind::Merge) || self.run_loop.runs.merging() {
+            return;
+        }
+        let merges = self.experts.take_drives_due(Due::Merge);
+        if merges.is_empty() {
+            return;
+        }
+        let Some((repo, token)) = self.run_access(shared, now).await else {
+            return;
+        };
+        let start = self.start_rules(pool, shared, now);
+        let machine = shared.links.machine.clone();
+        self.ask_merge(
+            (repo, Some(&token)),
+            pool,
+            starter,
+            (&start, now),
+            (false, &machine),
+            Some(&merges),
+        )
+        .await;
     }
 
     /// Asks for one piece by name (`run_take { agent, piece }`), for a person's action on this computer, and starts
@@ -501,6 +553,7 @@ impl ProjectLoop {
                         starter,
                         (&start, now),
                         (last, &shared.links.machine),
+                        None,
                     )
                     .await
             {
@@ -611,6 +664,7 @@ impl ProjectLoop {
         starter: &dyn RunStarter,
         (start, now): (&StartRules, Instant),
         (last, machine): (bool, &str),
+        only: Option<&[String]>,
     ) -> bool {
         // A ship's turn is held: `merge_next` would answer it as this computer's own, so none is asked for.
         // An item's merge turn is held: `merge_next` would answer it too, pieceless, and it would be given back (TS `held()`).
@@ -632,6 +686,22 @@ impl ProjectLoop {
             }
             Ok(MergeNext::Waiting { place, ahead }) => {
                 (json!({ "waiting": { "place": place, "ahead": ahead } }), false)
+            }
+            // Someone else's change was first: not this computer's to merge, so its turn is given back, and ours is asked
+            // for again in a while.
+            Ok(MergeNext::Turn(turn))
+                if only.is_some_and(|ids| {
+                    (turn.entry.get("item").and_then(Value::as_str)).is_none_or(|i| !ids.iter().any(|id| id == i))
+                }) =>
+            {
+                if let Err(e) = (self.client)
+                    .merge_result(repo, token, &turn.token, &MergeOutcome::Released)
+                    .await
+                {
+                    self.store_error("merge_result", &e);
+                }
+                self.run_loop.drives_wait = Some(now + OTHERS_FIRST);
+                (json!({ "passed": { "item": turn.entry.get("item") } }), false)
             }
             Ok(MergeNext::Turn(turn)) => self.start_turn((repo, token), pool, starter, (start, now), *turn).await,
         };

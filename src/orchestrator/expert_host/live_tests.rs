@@ -36,6 +36,7 @@ fn job(project: &ProjectConfig, engine: EngineId, message: String, prepare: bool
         steer: None,
         engine,
         model: None,
+        mode: crate::expert::Mode::Expert,
     }
 }
 
@@ -79,7 +80,7 @@ async fn two_turns(engine: EngineId) {
 
     // Turn 2: another fresh session in the same lane, told the conversation the way the driver tells it.
     let talk = vec![format!("{}{FIRST}", expert::PERSON), expert::answer_line(&reply)];
-    let message = expert::with_conversation(&talk, SECOND);
+    let message = expert::with_conversation(&talk, crate::expert::THEIR_MESSAGE, SECOND);
     let end = host.turn(job(&project, engine, message, false)).await;
     let TurnEnd::Done { reply, .. } = end else {
         panic!(

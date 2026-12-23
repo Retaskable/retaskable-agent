@@ -77,7 +77,7 @@ async fn a_session_another_computer_holds_or_the_store_no_longer_has_is_refused(
         let was = std::mem::replace(&mut x.st.saved.lock().unwrap()[0][key], value);
         x.say(key, ID, "hi", false);
         let a = x.answer(key).await;
-        assert!(a["reason"].as_str().unwrap().contains("no expert session"), "{a}");
+        assert!(a["reason"].as_str().unwrap().contains("no session"), "{a}");
         x.st.saved.lock().unwrap()[0][key] = was;
     }
     assert_eq!(x.st.count("claim"), 1, "only the one refused");

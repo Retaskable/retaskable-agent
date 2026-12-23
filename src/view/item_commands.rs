@@ -182,6 +182,12 @@ impl Eq for Reply {}
 /// What an expert command (`expert_start`, `expert_say`, `expert_stop`, `expert_end`) asks of a session.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ExpertAction {
+    /// `drive_start`: a Direct Drive ticket and its session, on the engine and model picked.
+    Drive {
+        request: String,
+        engine: crate::engines::EngineId,
+        model: Option<String>,
+    },
     Start {
         request: String,
         /// A Claude Code session of this computer to carry on (`continue`), by its id.

@@ -20,6 +20,7 @@ pub mod decisions;
 pub mod deploy;
 pub mod draft_details;
 pub mod drafts;
+pub mod drive;
 pub mod expert;
 pub mod facts;
 pub mod failures;
