@@ -32,7 +32,7 @@ async fn run_jobs(rig: &Rig) {
 }
 
 fn command(name: &str, args: Value) -> Command {
-    let now = chrono_ms();
+    let now = crate::telemetry::now_ms();
     Command {
         id: "c1".into(),
         name: name.into(),
@@ -41,16 +41,6 @@ fn command(name: &str, args: Value) -> Command {
         issued_at: now,
         expires_at: now + 60_000,
     }
-}
-
-fn chrono_ms() -> i64 {
-    i64::try_from(
-        std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap()
-            .as_millis(),
-    )
-    .unwrap()
 }
 
 #[tokio::test]
