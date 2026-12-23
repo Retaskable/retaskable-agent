@@ -210,7 +210,7 @@ impl KeptFacts {
     /// Lists the Environments read's answer with its age, so the panel shows it at once (`keepEnvironments`); a view
     /// that is too big isn't kept.
     pub fn keep_environments(&self, view: &Value) {
-        let at = chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true);
+        let at = crate::telemetry::events::iso_utc_millis(crate::telemetry::events::now_ms());
         let kept = json!({ "at": at, "view": view });
         if size(&kept) <= ENVIRONMENTS_MAX - MARGIN {
             self.list(ENVIRONMENTS, kept);

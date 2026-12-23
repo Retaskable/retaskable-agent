@@ -424,7 +424,7 @@ async fn go(j: &Job, begun: Instant, host_api: Arc<Host>, heartbeat: std::time::
     let log_dir = crate::paths::project_dir(&j.data_dir, &j.repo.id()).join("ci-logs");
     let header = format!(
         "{} {me} {} {} {}",
-        chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true),
+        crate::telemetry::events::iso_utc_millis(crate::telemetry::events::now_ms()),
         plan.event,
         plan.ref_name(),
         j.key.head
