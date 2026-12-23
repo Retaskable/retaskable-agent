@@ -43,7 +43,7 @@ const OPTIONS_MAX: usize = 4;
 /// What a stopped turn's message begins with when the person's next one goes first.
 pub const MID_STEP: &str = "The person stopped you mid-step, so your last step may not have finished. Their message:";
 
-/// The most characters a plan's request holds (the store's `DRAFT_REQUEST_MAX`).
+/// The most UTF-16 units a plan's request holds (the store's `DRAFT_REQUEST_MAX`).
 pub const DRAFT_REQUEST_MAX: usize = 20_000;
 
 /// What the session is doing, as the item's `expert.detail` says it (`expert_working` and the others).
@@ -193,12 +193,12 @@ pub fn handoff_request(title: &str, started_by: &str, branch: &str, talk: &[Stri
         "{title}\n\nThis comes from an expert session {started_by} drove; plan what's left of it as a change to this item. Its work so far is pushed on `{branch}`: build on that branch rather than start again.\n\nThe conversation, oldest first:\n\n"
     );
     let talk = talk.join("\n\n");
-    let room = DRAFT_REQUEST_MAX.saturating_sub(head.chars().count());
-    let len = talk.chars().count();
-    if len <= room {
+    // The store counts a request in UTF-16 units, so an emoji is two.
+    let room = DRAFT_REQUEST_MAX.saturating_sub(head.encode_utf16().count());
+    if talk.encode_utf16().count() <= room {
         return head + &talk;
     }
-    let kept: String = talk.chars().skip(len - room.saturating_sub(1)).collect();
+    let kept = crate::text::tail_utf16(&talk, room.saturating_sub(1));
     format!("{head}…{kept}")
 }
 
