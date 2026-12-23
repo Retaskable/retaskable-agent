@@ -17,14 +17,12 @@ use crate::item_lifecycle::ItemState;
 use crate::orchestrator::steps::state_name;
 use crate::telemetry::{Event, event};
 
-use super::settle::SessionResult;
+use super::settle::{SessionResult, cap_note};
 
 /// What the store's history note starts with for the questions an item waits on (`QUESTIONS_NOTE`, `shared/personNotes.ts`).
 pub(super) const QUESTIONS_NOTE: &str = "Questions for a person: ";
 /// The note the answers go to the store as (`ANSWERED_NOTE`).
 const ANSWERED_NOTE: &str = "Answered by a person:\n";
-/// The store's cap on a history note.
-const MAX_NOTE_CHARS: usize = 4000;
 
 /// An answer waiting for a lane: the item and the person's answers (picture paths on the last one).
 pub(super) type PendingAnswer = (String, Vec<String>);
@@ -90,7 +88,7 @@ impl ProjectLoop {
     pub(super) fn questions_note(&self, item: &str) -> Option<String> {
         let record = self.records.get(item).filter(|r| !r.flow.questions.is_empty())?;
         let text = format!("{QUESTIONS_NOTE}{}", record.flow.questions.join(" / "));
-        Some(crate::text::truncate(&text, MAX_NOTE_CHARS))
+        Some(cap_note(&text))
     }
 
     /// Whether the item is waiting for a person's answer here.
@@ -221,7 +219,7 @@ impl ProjectLoop {
             self.leases.get(item).cloned(),
             shared.links.store_token().await,
         ) {
-            let note = crate::text::truncate(&answered_note(&questions, answers), MAX_NOTE_CHARS);
+            let note = cap_note(&answered_note(&questions, answers));
             if let Err(e) = self.client.report(repo, Some(&token), item, &lease, &note).await {
                 self.store_error("report", &e);
             }
