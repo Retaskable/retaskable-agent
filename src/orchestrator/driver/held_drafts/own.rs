@@ -110,3 +110,59 @@ impl ProjectLoop {
         self.held.own.looked(false);
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    fn draft(status: Option<&str>, detail: Option<&str>) -> Draft {
+        Draft {
+            status: status.map(Into::into),
+            detail: detail.map(Into::into),
+            ..Draft::default()
+        }
+    }
+
+    #[test]
+    fn only_a_plan_waiting_for_approval_is_let_go() {
+        assert!(let_go_state(&draft(Some("needs_person"), Some("awaiting_approval"))));
+        assert!(!let_go_state(&draft(Some("needs_person"), Some("question"))));
+        assert!(!let_go_state(&draft(Some("needs_person"), None)));
+        assert!(!let_go_state(&draft(Some("drafting"), Some("awaiting_approval"))));
+        assert!(!let_go_state(&draft(None, Some("awaiting_approval"))));
+    }
+
+    #[test]
+    fn a_row_is_ours_only_when_machine_and_environment_both_match() {
+        let held = json!({ "machine": "box", "environment": "prod" });
+        assert!(is_ours(Some(&held), "box", "prod"));
+        assert!(!is_ours(Some(&held), "other", "prod"));
+        assert!(!is_ours(Some(&held), "box", "staging"));
+        assert!(!is_ours(Some(&json!({ "machine": "box" })), "box", "prod"));
+        assert!(!is_ours(
+            Some(&json!({ "machine": 1, "environment": "prod" })),
+            "box",
+            "prod"
+        ));
+        assert!(!is_ours(Some(&json!("box")), "box", "prod"));
+        assert!(!is_ours(None, "box", "prod"));
+    }
+
+    #[test]
+    fn a_look_is_due_at_first_then_not_for_a_while() {
+        let look = Look::default();
+        assert!(look.due());
+        look.looked(false);
+        assert!(!look.due());
+    }
+
+    #[test]
+    fn only_the_first_failure_since_a_good_look_is_reported() {
+        let look = Look::default();
+        assert!(look.looked(true));
+        assert!(!look.looked(true));
+        assert!(!look.looked(false));
+        assert!(look.looked(true));
+    }
+}
