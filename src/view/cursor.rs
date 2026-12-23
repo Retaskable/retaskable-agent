@@ -12,11 +12,8 @@ impl AgentView {
         let today = machine.cursor_today_tokens()?;
         let (input, output) = machine.cursor_week_tokens()?;
         let mut cursor = json!({ "todayTokens": today, "weekInputTokens": input, "weekOutputTokens": output });
-        if let Some(at) = machine
-            .cursor_limit_at()
-            .and_then(chrono::DateTime::from_timestamp_millis)
-        {
-            cursor["limitHitAt"] = json!(at.to_rfc3339_opts(chrono::SecondsFormat::Millis, true));
+        if let Some(at) = machine.cursor_limit_at() {
+            cursor["limitHitAt"] = json!(crate::telemetry::events::iso_utc_millis(at));
         }
         Some(cursor)
     }

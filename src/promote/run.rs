@@ -132,9 +132,7 @@ impl Promoter {
 
     /// The deploy log row, but for its outcome: `{ at, login, environment, from, to, via? }`.
     fn entry(&self, login: &str, via: &Via, from: &str, to: &str) -> Map<String, Value> {
-        let at = chrono::DateTime::from_timestamp_millis((self.now_ms)() as i64)
-            .unwrap_or_default()
-            .to_rfc3339_opts(chrono::SecondsFormat::Millis, true);
+        let at = crate::telemetry::events::iso_utc_millis((self.now_ms)() as i64);
         let mut m = Map::new();
         for (k, v) in [
             ("at", json!(at)),
