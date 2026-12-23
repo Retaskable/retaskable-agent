@@ -1,0 +1,126 @@
+//! The store's Direct Drive ops (Retaskable.com's `shared/backlogDriveOps.ts`, docs/specs/direct-drive.md there): a
+//! ticket one session on this computer works on from start to finish. Its turns are runs of the ticket's piece, taken with
+//! `drive_start` and `drive_take` and ended with `run_done`.
+use serde::Deserialize;
+use serde_json::{Value, json};
+
+use super::runs::RunDoneError;
+use super::{BacklogError, ClaimNextAgent, Client};
+
+/// The run a turn holds: its token, and what a fix is to put right.
+#[derive(Debug, Clone, Deserialize)]
+pub struct DriveRun {
+    pub token: String,
+    #[serde(default)]
+    piece: Value,
+}
+
+impl DriveRun {
+    /// What the run is to put right (failed checks, a conflict), when it is a fix that says so.
+    pub fn what(&self) -> Option<String> {
+        let what = self.piece.get("next")?.get("what")?.as_str()?.trim();
+        (!what.is_empty()).then(|| what.to_string())
+    }
+}
+
+/// A ticket to start: its id and title, the person's request and the engine and model picked for its session.
+pub struct DriveStart<'a> {
+    pub id: &'a str,
+    pub title: &'a str,
+    pub request: &'a str,
+    pub started_by: &'a str,
+    pub engine: &'a str,
+    pub model: Option<&'a str>,
+}
+
+/// Whose session a saved ticket is, and what it runs on.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DirectDrive {
+    pub started_by: String,
+    #[serde(default)]
+    pub machine: String,
+}
+
+/// A Direct Drive ticket as the store keeps it.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SavedDrive {
+    #[serde(flatten)]
+    pub item: super::Item,
+    #[serde(default)]
+    pub direct_drive: Option<DirectDrive>,
+    #[serde(default)]
+    pub pieces: Vec<Value>,
+}
+
+impl SavedDrive {
+    /// The commit the ticket's change was last opened at, when one is open.
+    pub fn sent_head(&self) -> Option<String> {
+        let piece = self.pieces.iter().rfind(|p| p["prUrl"].is_string())?;
+        piece["headSha"].as_str().map(String::from)
+    }
+}
+
+impl Client {
+    /// `drive_start`: the ticket, in Building with its first run taken. A `conflict` is an id already taken.
+    pub async fn drive_start(
+        &self,
+        repo_id: u64,
+        token: Option<&str>,
+        start: &DriveStart<'_>,
+        agent: &ClaimNextAgent,
+    ) -> Result<DriveRun, BacklogError> {
+        let mut args = json!({
+            "agent": agent, "item": { "id": start.id, "title": start.title }, "startedBy": start.started_by,
+            "request": start.request, "engine": start.engine,
+        });
+        if let Some(model) = start.model {
+            args["model"] = json!(model);
+        }
+        self.op(repo_id, token, "drive_start", args, "Direct Drive ticket")
+            .await
+    }
+
+    /// `drive_take`: the session's next turn, for a message of its person's (`said`) or for a fix that is due. A `conflict`
+    /// says why there is none: nothing is due, the change is being merged, or the ticket is finished.
+    pub async fn drive_take(
+        &self,
+        repo_id: u64,
+        token: Option<&str>,
+        id: &str,
+        said: bool,
+        agent: &ClaimNextAgent,
+    ) -> Result<DriveRun, BacklogError> {
+        let args = json!({ "id": id, "agent": agent, "said": said });
+        self.op(repo_id, token, "drive_take", args, "Direct Drive turn").await
+    }
+
+    /// `run_done` for a Direct Drive turn, by the outcome's own word: `rested` and `stuck` are only these tickets'.
+    pub async fn drive_done(
+        &self,
+        repo_id: u64,
+        token: Option<&str>,
+        run_token: &str,
+        outcome: &str,
+        result: &Value,
+    ) -> Result<(), RunDoneError> {
+        let args = json!({ "token": run_token, "outcome": outcome, "result": result });
+        match self.send(repo_id, token, "run_done", args).await {
+            Ok(_) => Ok(()),
+            Err(e) if e.code() == Some("stale_run") => Err(RunDoneError::Stale),
+            Err(e) => Err(RunDoneError::Other(e)),
+        }
+    }
+
+    /// The tickets named, or every ticket when `id` is `None`, with whose session each one is.
+    pub async fn drive_saved(
+        &self,
+        repo_id: u64,
+        token: Option<&str>,
+        id: Option<&str>,
+    ) -> Result<Vec<SavedDrive>, BacklogError> {
+        let args = id.map_or_else(|| json!({}), |id| json!({ "ids": [id] }));
+        self.op(repo_id, token, "list", args, "Direct Drive tickets").await
+    }
+}

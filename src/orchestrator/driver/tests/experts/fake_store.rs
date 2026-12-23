@@ -22,6 +22,13 @@ pub(super) struct St {
     pub(super) ship_reply_lost: AtomicBool,
     /// The session items `list { ids }` finds, and whether another computer holds them.
     pub(super) saved: Mutex<Vec<Value>>,
+    /// Direct Drive: what a fix that is due is to put right (taken once), why `drive_take` is refused while set, and whether
+    /// `run_done` is down.
+    pub(super) due: Mutex<Option<String>>,
+    pub(super) take_refused: Mutex<Option<&'static str>>,
+    pub(super) done_down: AtomicBool,
+    /// The runs `run_beat` says to stop.
+    pub(super) stops: AtomicBool,
     pub(super) held_elsewhere: AtomicBool,
     /// Run once, when `health` is next asked: something that happens late in a lap.
     pub(super) on_health: Mutex<Option<Box<dyn FnOnce() + Send>>>,
@@ -43,8 +50,10 @@ impl St {
         let mut rows = self.rows.lock().unwrap();
         match op.as_str() {
             "list" => {
-                let ids = args["ids"].as_array().cloned().unwrap_or_default();
                 let saved = self.saved.lock().unwrap();
+                let Some(ids) = args["ids"].as_array().cloned() else {
+                    return ok(saved.iter().cloned().collect());
+                };
                 ok(saved.iter().filter(|i| ids.contains(&i["id"])).cloned().collect())
             }
             "claim" if self.held_elsewhere.load(Ordering::SeqCst) => conflict(),
@@ -57,6 +66,46 @@ impl St {
                     .find(|i| i["id"] == args["id"])
                     .cloned();
                 ok(json!({ "item": found, "token": "lease-again" }))
+            }
+            "drive_start" => {
+                let id = args["item"]["id"].as_str().unwrap_or("").to_string();
+                if !self.taken_ids.lock().unwrap().insert(id.clone()) {
+                    return conflict();
+                }
+                ok(json!({ "token": "run-0", "kind": "build", "piece": { "n": 1, "next": { "kind": "build" } } }))
+            }
+            "drive_take" => {
+                if let Some(why) = *self.take_refused.lock().unwrap() {
+                    return (
+                        StatusCode::CONFLICT,
+                        Json(json!({ "error": "conflict", "message": why })),
+                    );
+                }
+                let due = self.due.lock().unwrap().take();
+                if args["said"] != true && due.is_none() {
+                    return conflict();
+                }
+                let n = self.seq.fetch_add(1, Ordering::SeqCst) + 1;
+                ok(
+                    json!({ "token": format!("run-{n}"), "kind": "fix", "piece": { "n": 1, "next": { "kind": "fix", "what": due } } }),
+                )
+            }
+            "run_done" if self.done_down.load(Ordering::SeqCst) => (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(json!({ "error": "down", "message": "down" })),
+            ),
+            "run_beat" => {
+                let verdict = if self.stops.load(Ordering::SeqCst) {
+                    "stop"
+                } else {
+                    "ok"
+                };
+                let tokens = args["tokens"].as_array().cloned().unwrap_or_default();
+                let runs: serde_json::Map<String, Value> = tokens
+                    .iter()
+                    .map(|t| (t.as_str().unwrap_or("").to_string(), json!(verdict)))
+                    .collect();
+                ok(json!({ "runs": runs }))
             }
             "facts_get" => ok(json!({ "paused": false })),
             "add" => {

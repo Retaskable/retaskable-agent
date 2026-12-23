@@ -356,6 +356,7 @@ pub async fn run_session(
 
 /// [`run_session_tracked`] with an open input (`steer.rs`): Claude Code only. The session takes the messages the
 /// handle sends as it works, and its output says when each is taken and when a turn ends before the last.
+#[allow(clippy::too_many_arguments)]
 pub async fn run_session_steered(
     engine: &dyn Engine,
     bin: &Path,
@@ -363,9 +364,10 @@ pub async fn run_session_steered(
     known_session_id: &str,
     sink: Option<&TranscriptSink>,
     watch: Watch,
+    tree_tx: Option<tokio::sync::oneshot::Sender<Arc<ProcessTree>>>,
     steer: super::steer::Steer,
 ) -> Result<SessionResult> {
-    run_session_with(engine, bin, spec, known_session_id, sink, watch, None, Some(steer)).await
+    run_session_with(engine, bin, spec, known_session_id, sink, watch, tree_tx, Some(steer)).await
 }
 
 /// `spec` with no dollar cap, when `on_subscription` and it has one.

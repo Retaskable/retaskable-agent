@@ -179,9 +179,8 @@ pub fn run(cmd: &Command, project: &str, seen: &mut Seen, view: &AgentView, exit
         "expert_start" if crate::add_project::promote::is_stub(view, project) => {
             nack(&cmd.id, crate::add_project::promote::expert_start(view, project, cmd))
         }
-        "expert_start" | "expert_say" | "expert_stop" | "expert_end" | "expert_helper" => {
-            expert::expert(cmd, project, view)
-        }
+        "expert_start" | "expert_say" | "expert_stop" | "expert_end" | "expert_helper" | "drive_start"
+        | "drive_say" | "drive_stop" | "drive_drop" => expert::expert(cmd, project, view),
         "session_history" => expert::session_history(cmd, project, view, data_dir),
         "claude_sessions" => expert::claude_sessions(cmd, view),
         "link_project" => link::link_project(cmd, project, view),

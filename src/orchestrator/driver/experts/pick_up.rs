@@ -19,6 +19,29 @@ pub(super) async fn pick_up(
     if ex.sessions.contains_key(item) || ex.owed.contains_key(item) || !expert::is_session_id(item) {
         return Ok(false);
     }
+    if item.starts_with(expert::DRIVE_PREFIX) {
+        let saved = (cx.client.drive_saved(cx.repo, Some(cx.token), Some(item)).await)
+            .map_err(|e| format!("Couldn't read the session from the backlog store: {e}"))?;
+        let Some(found) = saved.into_iter().find(|f| f.item.id == item) else {
+            return Ok(false);
+        };
+        let head = found.sent_head();
+        let Some(d) = found.direct_drive else { return Ok(false) };
+        if let Some(why) = expert::driver_refusal(&d.started_by, by) {
+            return Err(why);
+        }
+        if discard && found.item.status == ItemStatus::Skipped {
+            return Ok(true);
+        }
+        if found.item.status != ItemStatus::Building {
+            return Err(format!("{item} is finished. Start another session from it."));
+        }
+        if d.machine != cx.agent.machine {
+            return Err(format!("{item} is driven on {}.", d.machine));
+        }
+        drive::take_in(cx, ex, found.item, d.started_by, head);
+        return Ok(false);
+    }
     let saved = (cx.client.expert_saved(cx.repo, Some(cx.token), item).await)
         .map_err(|e| format!("Couldn't read the session from the backlog store: {e}"))?;
     let Some(SavedExpert {

@@ -14,6 +14,7 @@
 //! reviewer's prompt all come with the orchestrator loop, which doesn't wire review at all yet.
 mod diff;
 mod info;
+pub use info::concerns;
 mod model;
 mod plan;
 mod prompt;

@@ -358,3 +358,30 @@ async fn an_expert_start_kept_while_its_project_was_cloned_is_started_once_the_a
     crate::add_project::promote::start_waiting(v.clone(), dir.path().to_path_buf()).await;
     assert!(v.item_commands.take_experts("one").is_empty());
 }
+
+#[test]
+fn the_direct_drive_commands_are_carried_out_by_the_loop() {
+    let v = view();
+    v.item_commands.set_claim(true);
+    let noop = |_: i32| {};
+    for (name, args) in [
+        ("drive_start", json!({ "request": " Fix it " })),
+        ("drive_say", json!({ "itemId": "drive-x", "text": "more" })),
+        ("drive_stop", json!({ "itemId": "drive-x" })),
+        ("drive_drop", json!({ "itemId": "drive-x" })),
+    ] {
+        assert_eq!(run_cmd(&cmd(name, args), &v, &noop)["type"], "pending", "{name}");
+    }
+    let actions: Vec<ExpertAction> = (v.item_commands.take_experts("one").iter())
+        .map(|c| c.action.clone())
+        .collect();
+    assert!(matches!(&actions[0], ExpertAction::Drive { request, .. } if request == "Fix it"));
+    assert!(matches!(&actions[1], ExpertAction::Say { item, .. } if item == "drive-x"));
+    assert!(matches!(&actions[2], ExpertAction::Stop { .. }));
+    assert!(matches!(&actions[3], ExpertAction::End { outcome, .. } if outcome == "discard"));
+    let nack = run_cmd(&cmd("drive_say", json!({ "itemId": "drive-x" })), &v, &noop);
+    assert!(
+        nack["reason"].as_str().unwrap().starts_with("drive_say needs text"),
+        "{nack}"
+    );
+}

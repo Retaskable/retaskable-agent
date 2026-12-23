@@ -229,7 +229,7 @@ pub struct RunLoop {
     /// The ends owed as the state file holds them (`owed.rs`).
     saved_ends: Vec<crate::runs::OwedEnd>,
     /// `runs_drop` went through, so asking is allowed.
-    dropped: bool,
+    pub(super) dropped: bool,
     /// `merge_open` was answered after `runs_drop`.
     opened: bool,
     /// The store said it waits for something this computer lacks: no asking until `work_available`.
@@ -422,7 +422,7 @@ impl ProjectLoop {
 
     /// The repo and token the store is asked with, after `runs_drop` went through (once; if it fails nothing is
     /// taken). `None` when this project can't ask yet.
-    async fn run_access(&mut self, shared: &Shared<'_>, now: Instant) -> Option<(u64, String)> {
+    pub(super) async fn run_access(&mut self, shared: &Shared<'_>, now: Instant) -> Option<(u64, String)> {
         let repo = self.repo?;
         let token = match shared.links.store_token().await {
             Ok(Some(token)) => token,

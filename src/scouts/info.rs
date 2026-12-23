@@ -25,6 +25,15 @@ pub fn scout_info(info: &HashMap<String, ScoutInfo>, kind: ScoutKind) -> Result<
         .with_context(|| format!("prompts/scouts.json has no entry for {}", kind.as_str()))
 }
 
+/// Every scout's focus and instructions, in the scouts' own order: what a Direct Drive session reviews its own change for.
+pub fn concerns() -> Result<Vec<(String, String)>> {
+    let info = parse_scout_info(include_str!("../../prompts/scouts.json"))?;
+    [ScoutKind::Correctness, ScoutKind::Tests, ScoutKind::Spec]
+        .into_iter()
+        .map(|kind| scout_info(&info, kind).map(|i| (i.focus.clone(), i.instructions.clone())))
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

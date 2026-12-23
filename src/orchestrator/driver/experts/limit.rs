@@ -21,7 +21,7 @@ pub(super) fn said(wait: Duration) -> String {
 
 /// A turn ended at the usage limit: with messages queued they wait, kept, and the history says when they go.
 pub(super) async fn hold(cx: &Cx<'_>, item: &str, s: &mut Session) {
-    if s.queue.is_empty() {
+    if s.queue.is_empty() && !s.drive.as_ref().is_some_and(drive::Drive::carries_on) {
         return;
     }
     let now = Instant::now();

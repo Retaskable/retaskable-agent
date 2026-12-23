@@ -228,6 +228,7 @@ async fn run_stub_turn(out: &str) -> TurnEnd {
         steer: None,
         engine: EngineId::Claude,
         model: None,
+        mode: crate::expert::Mode::Expert,
     })
     .await
 }
@@ -272,6 +273,7 @@ async fn each_resumed_turn_adds_its_meta_line_to_the_sessions_run_file() {
                 steer: None,
                 engine: EngineId::Claude,
                 model: None,
+                mode: crate::expert::Mode::Expert,
             })
             .await;
         assert!(matches!(end, TurnEnd::Done { .. }), "{end:?}");
@@ -326,6 +328,7 @@ async fn a_turn_with_an_open_input_takes_a_message_as_it_works() {
             steer: Some(steer),
             engine: EngineId::Claude,
             model: None,
+            mode: crate::expert::Mode::Expert,
         })
         .await;
     let TurnEnd::Done { reply, .. } = end else {
@@ -367,6 +370,7 @@ async fn a_turn_on_another_engine_runs_it_fresh_on_the_picked_model_with_the_exp
         steer: Some(steer),
         engine: EngineId::Pi,
         model: Some("v100/qwen4".into()),
+        mode: crate::expert::Mode::Expert,
     })
     .await;
     let calls = std::fs::read_to_string(root.path().join("calls.txt")).unwrap();
@@ -399,4 +403,140 @@ fn the_model_is_the_pick_else_the_fast_tier_and_cursor_takes_the_pick_as_its_own
     // The runner's own word for a session it moved onto the local model.
     assert_eq!(picked_model("local"), None);
     assert_eq!(picked_model("opus").as_deref(), Some("opus"));
+}
+
+/// A Direct Drive turn's end against real git: what is left is committed, the checks run on a change only, and a failing one
+/// is told with its output.
+#[tokio::test]
+async fn a_drive_turns_work_is_committed_and_checked_only_when_there_is_a_change() {
+    let root = tempfile::tempdir().unwrap();
+    let repo = repo_with_origin(root.path());
+    let mut project = project_in(root.path(), &repo);
+    let ran = root.path().join("ran");
+    let check = |name: &str, command: String| crate::config::CheckConfig {
+        name: name.into(),
+        command,
+        blocking: true,
+        timeout_sec: 30,
+    };
+    project.checks = vec![check("marks", format!("echo x >> \"{}\"", ran.display()))];
+    let dir = lanes::prepare(&repo, &worktrees(&project), 1, "retaskable/drive-x-x", "main").unwrap();
+    let host = ClaudeExperts::new(
+        root.path().join("data"),
+        Env::from_pairs([("A", "b")]),
+        Default::default(),
+    );
+    let ready = |project: &ProjectConfig, since: Option<String>| {
+        host.ready(ReadyJob {
+            project: project.clone(),
+            lane: 1,
+            since,
+        })
+    };
+    assert!(!ready(&project, None).await.unwrap().changed);
+    assert!(!ran.exists(), "nothing to check");
+    std::fs::write(dir.join("a.txt"), "work").unwrap();
+    let r = ready(&project, None).await.unwrap();
+    assert!(
+        r.changed && r.failures.is_none() && r.stat.contains("a.txt") && r.diff.contains("+work"),
+        "{r:?}"
+    );
+    assert!(ran.exists());
+    let left = git(&dir).args(["status", "--porcelain"]).output().unwrap();
+    assert!(left.stdout.is_empty(), "committed");
+    // The head the change is open at is no news.
+    assert!(!ready(&project, Some(r.head.clone())).await.unwrap().changed);
+    project.checks = vec![check("tests", "echo boom; exit 1".into())];
+    let r = ready(&project, None).await.unwrap();
+    assert!(r.failures.is_some_and(|f| f.contains("tests") && f.contains("boom")));
+}
+
+/// The base merged into the open change by another computer is taken in before the session's next turn; a branch never
+/// pushed changes nothing.
+#[tokio::test]
+async fn a_lane_catches_up_with_its_pushed_branch_and_keeps_its_own_work() {
+    let root = tempfile::tempdir().unwrap();
+    let repo = repo_with_origin(root.path());
+    let project = project_in(root.path(), &repo);
+    let branch = "retaskable/drive-x-x";
+    let dir = lanes::prepare(&repo, &worktrees(&project), 1, branch, "main").unwrap();
+    let commit = |file: &str| {
+        std::fs::write(dir.join(file), file).unwrap();
+        run(git(&dir).args(["add", "-A"]));
+        run(git(&dir).args(["commit", "--quiet", "-m", file]));
+    };
+    commit("mine.txt");
+    catch_up(&dir, branch, "main").await;
+    assert!(dir.join("mine.txt").exists(), "never pushed");
+    commit("theirs.txt");
+    run(git(&dir).args(["push", "--quiet", "origin", &format!("HEAD:refs/heads/{branch}")]));
+    run(git(&dir).args(["reset", "--quiet", "--hard", "HEAD~1"]));
+    catch_up(&dir, branch, "main").await;
+    assert!(dir.join("theirs.txt").exists());
+    // Diverged: its own work stays.
+    run(git(&dir).args(["reset", "--quiet", "--hard", "HEAD~1"]));
+    commit("other.txt");
+    catch_up(&dir, branch, "main").await;
+    assert!(dir.join("other.txt").exists() && !dir.join("theirs.txt").exists());
+}
+
+/// Stop ends the engine itself, whose command line doesn't say which lane it is in (smart-coder's doesn't).
+#[cfg(unix)]
+#[tokio::test]
+async fn stop_ends_an_engine_whose_command_line_doesnt_name_the_lane() {
+    let root = tempfile::tempdir().unwrap();
+    let repo = repo_with_origin(root.path());
+    let project = project_in(root.path(), &repo);
+    let (stub, pid_file) = (root.path().join("sc"), root.path().join("pid"));
+    write_executable(
+        &stub,
+        &format!(
+            "#!/bin/sh\n[ \"$1\" = agent ] || exit 0\necho $$ > \"{}\"\nexec sleep 20\n",
+            pid_file.display()
+        ),
+    );
+    let env = Env::from_pairs([("RETASKABLE_SMART_CODER", stub.to_string_lossy().as_ref())]);
+    let host = ClaudeExperts::new(root.path().join("data"), env, Default::default());
+    let stop = Arc::new(tokio::sync::Notify::new());
+    let turn = tokio::spawn(host.turn(ExpertJob {
+        project,
+        item: "drive-x".into(),
+        branch: "retaskable/drive-x-x".into(),
+        lane: 1,
+        session_id: None,
+        message: "hi".into(),
+        said: None,
+        pictures: Default::default(),
+        prepare: true,
+        from_branch: false,
+        stop: stop.clone(),
+        sessions: Default::default(),
+        steer: None,
+        engine: EngineId::SmartCoder,
+        model: None,
+        mode: crate::expert::Mode::Drive,
+    }));
+    let mut pid = String::new();
+    for _ in 0..500 {
+        pid = std::fs::read_to_string(&pid_file)
+            .unwrap_or_default()
+            .trim()
+            .to_string();
+        if !pid.is_empty() {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+    }
+    let alive = || {
+        std::process::Command::new("ps")
+            .args(["-p", &pid])
+            .output()
+            .unwrap()
+            .status
+            .success()
+    };
+    assert!(!pid.is_empty() && alive(), "started");
+    stop.notify_one();
+    assert!(matches!(turn.await.unwrap(), TurnEnd::Stopped));
+    assert!(!alive(), "still running after Stop");
 }
