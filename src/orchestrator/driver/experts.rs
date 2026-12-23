@@ -1053,16 +1053,21 @@ async fn park_idle(cx: &Cx<'_>, ex: &mut Experts, pool: &mut LanePool) {
 /// Every [`Experts::beat_every`]: beats the queue's claims and each lease, and reads the store's queue back. A row the
 /// store no longer lists was cancelled; one it lists with other text was edited; one this session doesn't know was
 /// written elsewhere (the site) and joins the queue in the order it was written. A push from the store socket makes it
-/// due now (`woke`); with the socket down it is the minute's beat alone.
+/// read back now (`woke`); with the socket down it is the minute's beat alone. The claims and leases are beaten by the
+/// minute only: beating a claim is itself a change the store pushes, so doing it on a push would go round for as long as
+/// a turn runs, and a call for every open session at each push would run into the store's limit on an agent's calls.
 async fn beat(cx: &Cx<'_>, ex: &mut Experts) {
-    if !cx.woke && ex.beat_at.is_some_and(|t| t.elapsed() < ex.beat_every) {
+    let due = ex.beat_at.is_none_or(|t| t.elapsed() >= ex.beat_every);
+    if !cx.woke && !due {
         return;
     }
-    ex.beat_at = Some(Instant::now());
-    if cx.queue.holding() {
-        cx.queue.beat().await;
+    if due {
+        ex.beat_at = Some(Instant::now());
+        if cx.queue.holding() {
+            cx.queue.beat().await;
+        }
     }
-    for (id, s) in &ex.sessions {
+    for (id, s) in ex.sessions.iter().filter(|_| due) {
         if let Err(e) = cx.client.lease_beat(cx.repo, Some(cx.token), id, &s.lease).await {
             tracing::warn!("{}: expert {id}: the lease beat didn't reach the store: {e}", cx.id);
         }

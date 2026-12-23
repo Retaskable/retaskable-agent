@@ -752,6 +752,33 @@ async fn the_beat_touches_the_lease_and_reads_the_store_queue_back() {
     assert_eq!(x.jobs()[1].message, "from the site");
 }
 
+#[tokio::test]
+async fn a_changed_queue_is_read_back_at_once_without_beating_the_claims_or_leases() {
+    let mut x = ex().await;
+    x.host.hold.store(true, Ordering::SeqCst);
+    x.start("s1", "Fix it");
+    x.until("the turn running", |x| x.jobs().len() == 1).await;
+    x.quiet().await;
+    let beats = |x: &Ex| {
+        let sent = x.st.args("report");
+        let leases = sent.iter().filter(|a| a.get("note").is_none()).count();
+        (leases, x.st.count("expert_queue_take"))
+    };
+    let before = beats(&x);
+    x.st.site_says(ID, "from the site");
+    let links = &x.rig.machine.links;
+    links.work.wake_for("p0", crate::work_signal::Wake::ExpertQueue);
+    x.until("the site's row", |x| {
+        x.expert(ID)
+            .is_some_and(|e| e["queue"].as_array().is_some_and(|q| q.len() == 1))
+    })
+    .await;
+    assert_eq!(beats(&x), before, "those wait for the minute");
+    x.host.hold.store(false, Ordering::SeqCst);
+    x.host.go.notify_one();
+    x.until("the site's message run", |x| x.jobs().len() == 2).await;
+}
+
 /// Another project's session is in the first added lane.
 fn hold_added(x: &mut Ex) -> u32 {
     let other = crate::lane_pool::Holder::Item {
