@@ -186,7 +186,7 @@ impl BuildOptions {
     pub fn new(root: impl Into<PathBuf>) -> Self {
         Self {
             root: root.into(),
-            now_ms: chrono::Utc::now().timestamp_millis(),
+            now_ms: crate::telemetry::now_ms(),
             budget: BUDGET,
             limits: BTreeMap::new(),
             measured: BTreeMap::new(),
