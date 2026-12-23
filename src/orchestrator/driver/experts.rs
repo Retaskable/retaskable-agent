@@ -431,10 +431,6 @@ fn session_row(item: &str, lane: Option<u32>, started_ms: u64, by: &Value) -> Va
     })
 }
 
-fn now_ms() -> u64 {
-    (std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)).map_or(0, |d| d.as_millis() as u64)
-}
-
 fn driven<'a>(ex: &'a mut Experts, item: &str, by: &str) -> Result<&'a mut Session, String> {
     let s = (ex.sessions.get_mut(item)).ok_or_else(|| format!("There's no expert session {item} here."))?;
     match expert::driver_refusal(&s.started_by, by) {
@@ -1041,7 +1037,7 @@ fn begin_turn(
         stop,
         ids: row.into_iter().map(|r| r.id).collect(),
         steering,
-        started_ms: now_ms(),
+        started_ms: crate::telemetry::events::now_ms_u64(),
     });
 }
 
