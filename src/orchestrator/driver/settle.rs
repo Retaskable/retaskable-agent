@@ -20,6 +20,11 @@ use crate::telemetry::{Event, event};
 /// A give-back's note, cut to this many characters (agent/07.5-what-a-claim-and-a-give-back-send.md).
 const MAX_NOTE_CHARS: usize = 4000;
 
+/// A history note cut to the store's cap, which counts UTF-16 units (an emoji is two), not characters.
+pub(super) fn cap_note(text: &str) -> String {
+    crate::text::truncate_utf16(text, MAX_NOTE_CHARS)
+}
+
 /// How long a release the store keeps refusing stays listed before it is dropped:
 /// the store has expired the lease by then.
 pub(super) const STUCK_RELEASE_SECS: i64 = 24 * 60 * 60;
@@ -169,7 +174,7 @@ impl ProjectLoop {
             }),
         );
         if let Some(token) = self.leases.remove(item_id) {
-            let note = crate::text::truncate(why, MAX_NOTE_CHARS);
+            let note = cap_note(why);
             self.list_unreleased(item_id.to_string(), token, note);
             self.save_leases();
             self.events.add_in(
@@ -203,7 +208,7 @@ impl ProjectLoop {
         self.items.remove(item_id);
         self.free_lane(pool, item_id, "queued", why);
         if let Some(token) = self.leases.remove(item_id) {
-            let note = crate::text::truncate(why, MAX_NOTE_CHARS);
+            let note = cap_note(why);
             self.list_unreleased(item_id.to_string(), token, note);
             self.save_leases();
             self.events.add_in(
@@ -286,7 +291,7 @@ impl ProjectLoop {
         };
         for (id, (lease, note)) in self.unreleased.clone() {
             // The note is trimmed and cut at MAX_NOTE_CHARS, and a blank one sends the release alone.
-            let note = crate::text::truncate(note.trim(), MAX_NOTE_CHARS);
+            let note = cap_note(note.trim());
             // report then release (section 7.5): the note lands in the item's history while the
             // lease still holds. A refusal of either keeps both for the next pass.
             if !note.is_empty() {
@@ -877,5 +882,17 @@ impl Machine {
                 None => tracing::warn!("a session ended for the unknown project {}", outcome.project),
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod cap_note_tests {
+    use super::cap_note;
+
+    #[test]
+    fn a_note_is_cut_in_utf16_units_as_the_store_counts_them() {
+        let cut = cap_note(&"😀".repeat(3000));
+        assert_eq!(cut.encode_utf16().count(), 4000);
+        assert_eq!(cap_note("short"), "short");
     }
 }
