@@ -27,15 +27,12 @@ fn definite(e: &BacklogError) -> bool {
 }
 
 /// Commits what is uncommitted, pushes the item's branch and opens its change (or finds the one open), from the
-/// session's lane (a parked session takes one again). No lane free is an answer. The result is what the store is
+/// session's lane (a parked session takes one again). The result is what the store is
 /// owed; the session is not touched but for the lane it took, which it keeps (and the lane is on the item's branch).
 pub(super) async fn open(cx: &Cx<'_>, pool: &mut LanePool, item: &str, s: &mut Session) -> Result<ShipOwed, String> {
     let (lane, took) = match s.lane {
         Some(lane) => (lane, false),
-        None => match pool.claim_added(cx.holder(item)) {
-            Some(lane) => (lane, true),
-            None => return Err(expert::ADDED_LANE_TAKEN.into()),
-        },
+        None => (pool.claim_added(cx.holder(item)), true),
     };
     let target = crate::orchestrator::session::branch_name(&s.item, 0);
     let job = ShipJob {

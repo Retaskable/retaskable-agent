@@ -160,6 +160,25 @@ fn an_idle_agent_with_only_ask_for_work_raises_no_alarm() {
 }
 
 #[test]
+fn expert_sessions_added_lanes_leave_the_computers_own_lanes_free() {
+    let runs = BTreeMap::new();
+    let leases = BTreeMap::new();
+    let records = BTreeMap::new();
+    let running = Running::default();
+    let mut pool = pool(2);
+    for item in ["expert-a", "expert-b"] {
+        pool.claim_added(Holder::Item {
+            project: PROJECT.into(),
+            item: item.into(),
+        });
+    }
+    let recent = Vec::new();
+    let ready = vec![start()];
+    let input = make_input(&runs, &leases, &records, &running, &pool, &ready, &recent);
+    assert!(check(&input).iter().any(|f| f.id == "idle_lanes"));
+}
+
+#[test]
 fn idle_lanes_fires_only_while_unpaused_with_a_free_lane_and_ready_work() {
     let runs = BTreeMap::new();
     let leases = BTreeMap::new();

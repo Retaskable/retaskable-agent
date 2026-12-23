@@ -88,9 +88,10 @@ fn cursor_options(
 }
 
 /// The model a transcript's meta line names, as the person's pick: the default [`turn_model`] gives (or none) is no
-/// pick.
+/// pick, nor is `local`, which the runner writes for a session it moved onto the local model: kept as a pick, the next
+/// turn would ask Anthropic for a model of that name.
 fn picked_model(model: &str) -> Option<String> {
-    Some(model.to_string()).filter(|m| !m.is_empty() && m != SONNET)
+    Some(model.to_string()).filter(|m| !m.is_empty() && m != SONNET && m != crate::tiers::LOCAL)
 }
 
 fn worktrees(project: &ProjectConfig) -> PathBuf {

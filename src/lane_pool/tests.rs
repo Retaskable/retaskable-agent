@@ -343,32 +343,27 @@ fn every_kind_of_holder_names_its_project_but_only_an_item_is_found_by_lane_of()
 }
 
 #[test]
-fn the_added_lane_is_one_more_than_the_lanes_held_by_one_and_beside_the_others() {
+fn every_session_gets_an_added_lane_of_its_own_past_the_lanes_and_beside_them() {
     let mut pool = LanePool::new(rules(2));
-    assert_eq!((pool.added_lane(), pool.added_free()), (3, true));
+    assert_eq!(pool.added_lane(), 3);
     assert_eq!(pool.claim(&want("p", "A")), Some(1));
-    assert_eq!(pool.claim_added(item("p", "expert-x")), Some(3));
-    assert!(!pool.added_free());
-    assert_eq!(
-        pool.claim_added(item("q", "expert-y")),
-        None,
-        "one added lane per computer, whatever the project"
-    );
-    assert_eq!(
-        pool.holder(3),
-        Some(&item("p", "expert-x")),
-        "the one holding it is left alone"
-    );
-    // Beside the others: lane 2 is still offered, and the session doesn't count as a busy lane.
+    assert_eq!(pool.claim_added(item("p", "expert-x")), 3);
+    assert_eq!(pool.claim_added(item("q", "expert-y")), 4);
+    assert_eq!(pool.claim_added(item("p", "expert-z")), 5, "there is no cap");
+    assert_eq!(pool.holder(3), Some(&item("p", "expert-x")), "each keeps its own");
+    // Beside the others: lane 2 is still offered, and no session counts as a busy lane.
     assert_eq!(pool.free_lane(false, None, |_| true), Some(2));
     assert_eq!(pool.claim(&want("p", "B")), Some(2));
     assert_eq!(
         pool.claim(&want("p", "C")),
         None,
-        "the two lanes are busy; the added one is no third"
+        "the two lanes are busy; an added one is no third"
     );
-    assert!(pool.release(3, &item("p", "expert-x")));
-    assert!(pool.added_free());
+    assert!(pool.release(4, &item("q", "expert-y")));
+    assert_eq!(pool.added_lane(), 4, "the lowest free one is next");
+    // Taken back after a restart: up to the next to be taken, never past it.
+    assert!(!pool.take(6, item("q", "expert-y")));
+    assert!(pool.take(4, item("q", "expert-y")));
 }
 
 #[test]
@@ -383,7 +378,7 @@ fn the_added_lane_is_not_counted_by_lane_scaling() {
     });
     pool.set_used_pct(Some(80.0));
     assert_eq!(pool.limit(), 1);
-    assert_eq!(pool.claim_added(item("p", "expert-x")), Some(4));
+    assert_eq!(pool.claim_added(item("p", "expert-x")), 4);
     assert_eq!(
         pool.claim(&want("p", "A")),
         Some(1),
@@ -398,17 +393,23 @@ fn only_free_lanes_idle_past_the_cap_are_listed_for_cleanup() {
     let mut pool = LanePool::new(rules(3));
     let hour = Duration::from_secs(3600);
     // Nothing was ever held: every lane (and the added one) counts as idle since the agent started.
-    assert!(pool.idle_lanes(started, started + hour / 2, hour).is_empty());
-    assert_eq!(pool.idle_lanes(started, started + hour, hour), [1, 2, 3, 4]);
+    assert!(pool.idle_lanes(0, started, started + hour / 2, hour).is_empty());
+    assert_eq!(pool.idle_lanes(0, started, started + hour, hour), [1, 2, 3, 4]);
+    // An earlier run's added lanes are listed too, by the highest folder there is.
+    assert_eq!(pool.idle_lanes(6, started, started + hour, hour), [1, 2, 3, 4, 5, 6]);
     // A held lane is never listed, however long ago it was taken.
     let k = pool.claim(&want("p", "A")).unwrap();
-    assert!(!pool.idle_lanes(started, started + 10 * hour, hour).contains(&k));
+    assert!(!pool.idle_lanes(0, started, started + 10 * hour, hour).contains(&k));
     // Given back, it is idle from then, not from the start.
     assert!(pool.release(k, &item("p", "A")));
-    assert!(!pool.idle_lanes(started, Instant::now() + hour / 2, hour).contains(&k));
-    assert!(pool.idle_lanes(started, Instant::now() + hour, hour).contains(&k));
+    assert!(
+        !pool
+            .idle_lanes(0, started, Instant::now() + hour / 2, hour)
+            .contains(&k)
+    );
+    assert!(pool.idle_lanes(0, started, Instant::now() + hour, hour).contains(&k));
     // A zero cap (the disk guard) lists every free lane, and still not a held one.
     pool.claim(&want("p", "B")).unwrap();
-    let all = pool.idle_lanes(started, Instant::now(), Duration::ZERO);
+    let all = pool.idle_lanes(0, started, Instant::now(), Duration::ZERO);
     assert_eq!(all.len(), 3);
 }

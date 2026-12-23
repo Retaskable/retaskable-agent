@@ -396,5 +396,7 @@ fn the_model_is_the_pick_else_the_fast_tier_and_cursor_takes_the_pick_as_its_own
     // Read back from a transcript: the default is no pick.
     assert_eq!(picked_model("sonnet"), None);
     assert_eq!(picked_model(""), None);
+    // The runner's own word for a session it moved onto the local model.
+    assert_eq!(picked_model("local"), None);
     assert_eq!(picked_model("opus").as_deref(), Some("opus"));
 }
