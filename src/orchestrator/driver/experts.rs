@@ -419,13 +419,6 @@ impl Cx<'_> {
     }
 }
 
-fn iso(ms: u64) -> String {
-    time::OffsetDateTime::from_unix_timestamp_nanos(i128::from(ms) * 1_000_000)
-        .ok()
-        .and_then(|t| t.format(&time::format_description::well_known::Rfc3339).ok())
-        .unwrap_or_default()
-}
-
 /// `expert.by` (expert-chat.md, "Choosing the engine and model"): the engine the session runs on and the model it actually
 /// uses, so the site names them over its messages and while it works. Claude Code moved onto the local model names that
 /// model (`local`); otherwise the model picked, or Claude Code's default, Sonnet. Another engine on its own default
@@ -480,7 +473,7 @@ impl ProjectLoop {
                     expert["ask"] = ask.to_json();
                 }
                 let waiting: Vec<Value> = (s.queue.iter())
-                    .map(|q| json!({ "id": q.id, "text": q.text, "at": iso(q.at) }))
+                    .map(|q| json!({ "id": q.id, "text": q.text, "at": crate::telemetry::events::iso_utc_millis(q.at as i64) }))
                     .collect();
                 if !waiting.is_empty() {
                     expert["queue"] = json!(waiting);
