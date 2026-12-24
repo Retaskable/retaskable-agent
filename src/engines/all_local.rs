@@ -1,5 +1,5 @@
 //! With the local model as the company (`engine: local`), every Claude Code session runs on it, whatever its role or
-//! tier, except the final reviewer, which stays on Anthropic (docs/specs/agent/07.2-local-model.md, "Everything on the
+//! tier, except the final reviewer and the expert and Direct Drive sessions, which stay on Anthropic (docs/specs/agent/07.2-local-model.md, "Everything on the
 //! local model"). The runner moves a session over just before it starts, so `claude.rs`'s `local_target` still decides
 //! the args, the environment and the reader from the one spec.
 use std::future::Future;
@@ -11,7 +11,7 @@ use crate::tiers::LOCAL;
 static TARGET: OnceLock<LocalTarget> = OnceLock::new();
 
 tokio::task_local! {
-    /// Set around a session that stays on Anthropic (the final reviewer).
+    /// Set around a session that stays on Anthropic (the final reviewer, an expert or Direct Drive session).
     static ON_ANTHROPIC: ();
 }
 
@@ -58,16 +58,6 @@ fn label_on(target: Option<&LocalTarget>, engine: EngineId, model: &str) -> Stri
     if moves(target, engine, model) { LOCAL } else { model }.to_string()
 }
 
-/// The model a Claude Code session actually runs on when the runner moves it onto the local model: that model's name.
-fn local_model_on(target: Option<&LocalTarget>, engine: EngineId) -> Option<String> {
-    target.filter(|_| engine == EngineId::Claude).map(|t| t.model.clone())
-}
-
-/// The local model's name, for a Claude Code session that runs on it (`None`: it stays where it is).
-pub fn local_model(engine: EngineId) -> Option<String> {
-    local_model_on(TARGET.get(), engine)
-}
-
 /// The model a session's row shows: `local` for a session the runner will move.
 pub fn label(engine: EngineId, model: &str) -> String {
     label_on(TARGET.get(), engine, model)
@@ -76,14 +66,6 @@ pub fn label(engine: EngineId, model: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn a_claude_session_on_the_local_model_names_that_model_and_no_other_engine_does() {
-        let t = target();
-        assert_eq!(local_model_on(Some(&t), EngineId::Claude).as_deref(), Some("inkling"));
-        assert_eq!(local_model_on(Some(&t), EngineId::Pi), None);
-        assert_eq!(local_model_on(None, EngineId::Claude), None);
-    }
 
     fn target() -> LocalTarget {
         LocalTarget {

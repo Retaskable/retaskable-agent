@@ -15,6 +15,7 @@ use futures_util::future::BoxFuture;
 use super::driver::{ExpertHost, ExpertJob, HelperJob, Opened, Ready, ReadyJob, ShipJob, TurnEnd, WorkRead};
 use super::session::watch_for;
 use crate::config::{CursorModels, Engine, ProjectConfig};
+use crate::engines::all_local::on_anthropic;
 use crate::engines::claude::sandbox_enabled;
 use crate::engines::cursor::with_project;
 use crate::engines::engine::{CursorOptions, Effort};
@@ -417,7 +418,8 @@ impl ExpertHost for ClaudeExperts {
             cursor_models: self.cursor_models.clone(),
         };
         Box::pin(async move {
-            match run_turn(&host, job).await {
+            // On Anthropic, even with the local model as the company: Claude picked here means Claude.
+            match on_anthropic(run_turn(&host, job)).await {
                 Ok(end) => end,
                 Err(e) => TurnEnd::Failed(format!("{e:#}")),
             }
@@ -556,7 +558,7 @@ impl ExpertHost for ClaudeExperts {
             cursor_models: self.cursor_models.clone(),
         };
         Box::pin(async move {
-            match run_helper(&host, job).await {
+            match on_anthropic(run_helper(&host, job)).await {
                 Ok(end) => end,
                 Err(e) => Ended::Failed(format!("{e:#}")),
             }

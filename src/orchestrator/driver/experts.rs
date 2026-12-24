@@ -420,13 +420,10 @@ impl Cx<'_> {
 }
 
 /// `expert.by` (expert-chat.md, "Choosing the engine and model"): the engine the session runs on and the model it actually
-/// uses, so the site names them over its messages and while it works. Claude Code moved onto the local model names that
-/// model (`local`); otherwise the model picked, or Claude Code's default, Sonnet. Another engine on its own default
-/// names no model.
-fn by_json(engine: EngineId, picked: Option<&str>, local: Option<String>) -> Value {
-    let model = local
-        .or_else(|| picked.map(str::to_string))
-        .or_else(|| (engine == EngineId::Claude).then(|| "sonnet".to_string()));
+/// uses, so the site names them over its messages and while it works: the model picked, or Claude Code's default, Sonnet.
+/// Another engine on its own default names no model.
+fn by_json(engine: EngineId, picked: Option<&str>) -> Value {
+    let model = (picked.map(str::to_string)).or_else(|| (engine == EngineId::Claude).then(|| "sonnet".to_string()));
     let mut by = json!({ "engine": engine.to_string() });
     if let Some(model) = model {
         by["model"] = json!(crate::text::truncate_utf16(&model, 100));
@@ -484,11 +481,7 @@ impl ProjectLoop {
                 if let Some(work) = &s.work {
                     expert["work"] = work.to_json();
                 }
-                expert["by"] = by_json(
-                    s.engine,
-                    s.model.as_deref(),
-                    crate::engines::all_local::local_model(s.engine),
-                );
+                expert["by"] = by_json(s.engine, s.model.as_deref());
                 let session = (s.turn.as_ref()).map(|t| session_row(id, s.lane, t.started_ms, &expert["by"]));
                 HeldItem {
                     id: id.clone(),
@@ -1173,24 +1166,18 @@ mod by_tests {
 
     #[test]
     fn by_names_the_engine_and_the_model_the_session_actually_runs_on() {
-        let by = |e, p: Option<&str>, l: Option<&str>| by_json(e, p, l.map(String::from));
-        assert_eq!(by(EngineId::Pi, None, None), json!({ "engine": "pi" }));
+        assert_eq!(by_json(EngineId::Pi, None), json!({ "engine": "pi" }));
         assert_eq!(
-            by(EngineId::OpenCode, Some("v100/muse-glimmer-1.5"), None),
+            by_json(EngineId::OpenCode, Some("v100/muse-glimmer-1.5")),
             json!({ "engine": "opencode", "model": "v100/muse-glimmer-1.5" })
         );
         assert_eq!(
-            by(EngineId::Claude, None, None),
+            by_json(EngineId::Claude, None),
             json!({ "engine": "claude", "model": "sonnet" })
         );
         assert_eq!(
-            by(EngineId::Claude, Some("opus"), None),
+            by_json(EngineId::Claude, Some("opus")),
             json!({ "engine": "claude", "model": "opus" })
-        );
-        // On the local model, whatever tier was picked.
-        assert_eq!(
-            by(EngineId::Claude, Some("opus"), Some("muse-glimmer-1.5")),
-            json!({ "engine": "claude", "model": "muse-glimmer-1.5" })
         );
     }
 }
