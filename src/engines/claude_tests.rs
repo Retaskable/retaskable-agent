@@ -338,12 +338,19 @@ fn build_args_starts_a_local_session_with_model_sonnet() {
 }
 
 #[test]
-fn build_args_sets_medium_effort_on_a_local_session_only() {
+fn build_args_sets_the_effort_on_a_local_session_only() {
     let dir = tempfile::tempdir().unwrap();
-    let args = build_args(&local_spec(dir.path()));
-    let idx = args.iter().position(|a| a == "--effort").unwrap();
-    assert_eq!(args[idx + 1], "medium");
-    assert!(!build_args(&base_spec(dir.path())).contains(&"--effort".to_string()));
+    let mut spec = local_spec(dir.path());
+    for (effort, name) in [(Effort::Low, "low"), (Effort::Medium, "medium"), (Effort::High, "high")] {
+        spec.effort = effort;
+        let args = build_args(&spec);
+        let idx = args.iter().position(|a| a == "--effort").unwrap();
+        assert_eq!(args[idx + 1], name);
+    }
+    let mut cloud = base_spec(dir.path());
+    cloud.effort = Effort::Low;
+    let args = build_args(&cloud);
+    assert!(!args.contains(&"--effort".to_string()) && !args.contains(&"--agents".to_string()));
 }
 
 // SessionReader::line / result_of

@@ -17,7 +17,7 @@ use crate::backlog::runs::{RunKind, RunOutcome, RunPiece};
 use crate::config::{CursorModels, EngineChoiceConfig, ProjectConfig};
 use crate::engines::claude::sandbox_enabled;
 use crate::engines::cursor::with_project;
-use crate::engines::engine::CursorOptions;
+use crate::engines::engine::{CursorOptions, Effort};
 use crate::engines::{
     EngineId, EphemeralSessionConfig, Role, TranscriptSink, describe_failure, engine_for, engine_of, place,
     run_session_tracked, start_engine,
@@ -404,7 +404,7 @@ async fn plan(job: Job, request: RunRequest, cut: Cut) -> Option<(RunOutcome, Va
     };
     // Waits for the local model's slot when the tier is `local`; held until the session ends.
     let claimed = job.local.claim(&job.model).await;
-    let spec = EphemeralSessionConfig {
+    let mut spec = EphemeralSessionConfig {
         cwd: &cwd,
         budget_usd: project.budget.planner_usd,
         model: tiers::claude_model_for(job.engine, &job.model),
@@ -415,6 +415,7 @@ async fn plan(job: Job, request: RunRequest, cut: Cut) -> Option<(RunOutcome, Va
         shell: true,
     }
     .spec(prompt, plan_schema());
+    spec.effort = Effort::High;
     let sink = TranscriptSink {
         path: paths::run_dir(&job.data_dir, &project.id_or_derived(), piece_id(&request.piece))
             .join(format!("plan-{}.jsonl", crate::telemetry::now_ms())),

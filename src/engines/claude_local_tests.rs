@@ -122,3 +122,17 @@ fn outside_a_git_checkout_there_is_nothing_to_ignore() {
     prepare(&spec).unwrap();
     assert!(git_env(&spec).is_empty());
 }
+
+#[test]
+fn only_a_quick_writing_session_gets_a_planner_and_it_thinks_much() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut spec = local(dir.path(), true);
+    assert!(!ClaudeEngine.args(&spec).contains(&"--agents".to_string()));
+    spec.effort = Effort::Low;
+    let args = ClaudeEngine.args(&spec);
+    let agents: Value = serde_json::from_str(values(&args, "--agents")[0]).unwrap();
+    assert_eq!(agents["planner"]["effort"], "high");
+    assert!(values(&args, "--append-system-prompt")[0].contains("`planner`"));
+    spec.readonly = true;
+    assert!(!ClaudeEngine.args(&spec).contains(&"--agents".to_string()));
+}

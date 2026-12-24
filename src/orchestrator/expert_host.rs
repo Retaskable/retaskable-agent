@@ -17,7 +17,7 @@ use super::session::watch_for;
 use crate::config::{CursorModels, Engine, ProjectConfig};
 use crate::engines::claude::sandbox_enabled;
 use crate::engines::cursor::with_project;
-use crate::engines::engine::CursorOptions;
+use crate::engines::engine::{CursorOptions, Effort};
 use crate::engines::{
     EngineId, Placement, Role, SessionSpec, SessionStart, TranscriptSink, engine_of, place, run_session_steered,
     run_session_tracked, start_engine,
@@ -73,6 +73,15 @@ fn placed_on(host: &ClaudeExperts, engine: EngineId, role: Role) -> Result<Place
 /// and another engine as the computer's own model for that tier, or its own default (`tier_models::session_model`).
 fn turn_model(picked: Option<&str>) -> String {
     picked.map_or_else(|| SONNET.to_string(), String::from)
+}
+
+/// Direct Drive is for quick changes, and its review is the only one the change gets.
+fn effort_of(mode: expert::Mode) -> Effort {
+    match mode {
+        expert::Mode::Drive => Effort::Low,
+        expert::Mode::Review => Effort::High,
+        expert::Mode::Expert => Effort::Medium,
+    }
 }
 
 /// Cursor's options for the session: the person's model when they picked one, else the role's as `place` set it.
@@ -210,6 +219,7 @@ async fn run_turn(host: &ClaudeExperts, mut job: ExpertJob) -> Result<TurnEnd> {
         local: None,
         // Only Claude Code reads it; the others run in their own sandbox, or none.
         sandbox: on == EngineId::Claude && sandbox_enabled(project.sandbox, cfg!(windows)),
+        effort: effort_of(job.mode),
     };
     let project_id = project.id_or_derived();
     let sink = TranscriptSink {
@@ -323,6 +333,7 @@ async fn run_helper(host: &ClaudeExperts, job: HelperJob) -> Result<Ended> {
         cursor: cursor_options(&project, placed.cursor.clone(), None),
         local: None,
         sandbox: on == EngineId::Claude && sandbox_enabled(project.sandbox, cfg!(windows)),
+        effort: Effort::default(),
     };
     let project_id = project.id_or_derived();
     let sink = TranscriptSink {

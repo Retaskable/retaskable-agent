@@ -5,7 +5,7 @@
 use std::future::Future;
 use std::sync::OnceLock;
 
-use super::engine::{EngineId, LocalTarget, SessionSpec};
+use super::engine::{Effort, EngineId, LocalTarget, SessionSpec};
 use crate::tiers::LOCAL;
 
 static TARGET: OnceLock<LocalTarget> = OnceLock::new();
@@ -39,6 +39,12 @@ fn moved_onto(target: Option<&LocalTarget>, spec: &SessionSpec) -> Option<Sessio
     moves(target, spec.engine.unwrap_or_default(), &spec.model).then(|| SessionSpec {
         model: LOCAL.to_string(),
         local: target.cloned(),
+        // The cheap tier's work is small: sorting a message, a question about the board.
+        effort: if spec.model == "haiku" {
+            Effort::Low
+        } else {
+            spec.effort
+        },
         ..spec.clone()
     })
 }
@@ -101,6 +107,7 @@ mod tests {
             cursor: None,
             local: None,
             sandbox: false,
+            effort: Effort::default(),
         }
     }
 
@@ -111,6 +118,8 @@ mod tests {
                 let moved = moved_onto(Some(&target()), &spec(engine, model)).expect(model);
                 assert_eq!((moved.model.as_str(), moved.local), (LOCAL, Some(target())), "{model}");
                 assert_eq!(label_on(Some(&target()), EngineId::Claude, model), LOCAL);
+                let small = if model == "haiku" { Effort::Low } else { Effort::Medium };
+                assert_eq!(moved.effort, small, "{model}");
             }
         }
     }

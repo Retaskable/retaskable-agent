@@ -9,7 +9,7 @@ use super::model::{DrafterResult, DrafterStatus, Question, drafter_result_schema
 use super::prompt::build_prompt;
 use crate::config::{Engine, ProjectBudget};
 use crate::decisions::{Decision, decisions_text};
-use crate::engines::engine::{CursorOptions, EngineId, LocalTarget};
+use crate::engines::engine::{CursorOptions, Effort, EngineId, LocalTarget};
 use crate::engines::{SessionResult, SessionSpec, SessionStart, describe_failure};
 use crate::implementer::session::new_session_id;
 use crate::lighthouse::is_lighthouse_request;
@@ -112,6 +112,7 @@ pub fn session_spec(s: &Session<'_>, start: Start<'_>) -> Result<SessionSpec> {
             None
         },
         sandbox: false,
+        effort: Effort::High,
     })
 }
 

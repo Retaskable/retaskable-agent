@@ -4,8 +4,8 @@ use std::path::PathBuf;
 use serde_json::json;
 
 use super::*;
-use crate::engines::SessionStart;
 use crate::engines::claude::SessionReader;
+use crate::engines::{Effort, SessionStart};
 
 #[cfg(windows)]
 fn print_file_command(file: &Path) -> (PathBuf, Vec<String>) {
@@ -498,6 +498,7 @@ fn a_budget_is_dropped_only_on_a_subscription() {
         cursor: None,
         local: None,
         sandbox: false,
+        effort: Effort::default(),
     };
     assert_eq!(uncapped_on(&spec, true).unwrap().budget_usd, 0.0);
     assert!(uncapped_on(&spec, false).is_none());

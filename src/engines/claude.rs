@@ -15,8 +15,8 @@ use serde_json::Value;
 
 use super::claude_local;
 use super::engine::{
-    Engine, EngineId, EngineReader, LocalTarget, SessionEvent, SessionResult, SessionSpec, SessionStart, Tokens,
-    exited_without_result, is_signed_out, signed_out_text,
+    Effort, Engine, EngineId, EngineReader, LocalTarget, SessionEvent, SessionResult, SessionSpec, SessionStart,
+    Tokens, exited_without_result, is_signed_out, signed_out_text,
 };
 use super::resolve::resolve_claude;
 
@@ -108,7 +108,10 @@ fn build_args(spec: &SessionSpec) -> Vec<String> {
     // offers, and one that lacks it refuses the session with a 400.
     if local.is_some() {
         args.push("--effort".to_string());
-        args.push("medium".to_string());
+        args.push(spec.effort.name().to_string());
+        if spec.effort == Effort::Low && !spec.readonly {
+            args.extend(claude_local::planner_args());
+        }
     }
     // section 7.2: "no dollar caps" — a local session's tokens are free, so the budget cap never
     // applies to it.

@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 use anyhow::{Context, Result};
 use serde_json::{Value, json};
 
-use super::engine::SessionSpec;
+use super::engine::{Effort, SessionSpec};
 
 pub const PERMISSION_MODE: &str = "acceptEdits";
 
@@ -81,6 +81,32 @@ const PLACEHOLDERS: &str = "\
 /.claude/skills
 /.claude/workflows
 ";
+
+/// A session doing quick work thinks little, and hands what needs thought to this subagent, which thinks much. A
+/// subagent, not a harder-thinking turn: the level is part of the prompt's start, so changing it mid-session has the
+/// server read the whole conversation again. It has its own id, so the server can run it on another card.
+pub fn planner_args() -> [String; 4] {
+    let planner = json!({ "planner": {
+        "description": "Plans a change that needs thought, before any edit.",
+        "prompt": "You plan a change to this repository for the session that will make it. Read the code it touches, \
+                   and what calls it. Then reply with a short numbered plan: each file, what changes in it and why, \
+                   what could break, and which tests to run. Say so when the request doesn't fit the code. Never edit.",
+        "disallowedTools": ["Edit", "Write", "NotebookEdit", "Agent"],
+        "effort": Effort::High.name(),
+    }});
+    [
+        "--agents".to_string(),
+        planner.to_string(),
+        "--append-system-prompt".to_string(),
+        PLAN_FIRST.to_string(),
+    ]
+}
+
+/// Worded as an order: told only that it could, the model never planned (2026-12-24).
+const PLAN_FIRST: &str = "Before you do anything else, judge the request. When it adds or changes more than two files, \
+    adds a feature, or could sensibly be done in more than one way, your first tool call must be the Agent tool with \
+    the `planner` subagent: give it the whole request, wait for its plan, then follow it. For anything smaller, such \
+    as one plain edit, never use it: make the change directly.";
 
 /// The tools that need no answer from anyone. All of `Bash` only in the sandbox; `--disallowedTools` still wins.
 pub fn allowed_tools(sandbox: bool) -> Vec<String> {
