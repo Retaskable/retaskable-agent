@@ -377,7 +377,7 @@ fn expert_schema() -> Value {
 }
 
 /// A question a turn ended with.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Question {
     pub question: String,
     pub options: Vec<(String, Option<String>)>,

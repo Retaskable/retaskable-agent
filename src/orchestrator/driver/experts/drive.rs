@@ -170,6 +170,9 @@ struct Kept {
     /// The person pressed Stop and hasn't written since.
     #[serde(default)]
     stopped: bool,
+    /// The question it waits on, with the answers to pick from.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    ask: Option<expert::Question>,
 }
 
 fn kept_at(cx: &Cx<'_>, id: &str) -> Option<PathBuf> {
@@ -183,6 +186,7 @@ pub(super) fn keep(cx: &Cx<'_>, id: &str, s: &Session, doing: Option<&str>) {
         doing: doing.map(String::from),
         due: s.drive.as_ref().is_some_and(|d| d.due),
         stopped: s.stopped,
+        ask: s.ask.clone(),
     };
     let wrote = (path.parent().map_or(Ok(()), std::fs::create_dir_all))
         .and_then(|()| std::fs::write(&path, serde_json::to_vec(&kept).unwrap_or_default()));
@@ -353,6 +357,10 @@ pub(super) fn take_in(
         ..Drive::again(kept.doing, head)
     });
     s.stopped = kept.stopped;
+    if kept.ask.is_some() {
+        s.detail = Detail::Asking;
+        s.ask = kept.ask;
+    }
     tracing::info!("{}: Direct Drive {id}: had again", cx.id);
     ex.sessions.insert(id, s);
 }

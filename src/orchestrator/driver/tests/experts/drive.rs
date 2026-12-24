@@ -627,3 +627,43 @@ async fn a_change_that_cant_be_opened_for_a_moment_is_tried_again_before_it_is_s
     assert_eq!(outcomes(&x)[1], "stuck");
     assert_eq!(x.host.shipped.lock().unwrap().len() - before, 5);
 }
+
+#[tokio::test]
+async fn a_question_keeps_its_answers_when_the_lane_is_freed_and_after_a_restart() {
+    let mut x = drive().await;
+    let dir = tempfile::tempdir().unwrap();
+    x.rig.machine.projects[0].data_dir = Some(dir.path().to_path_buf());
+    *x.host.question.lock().unwrap() = Some(Question {
+        question: "Which page?".into(),
+        options: vec![("Home".into(), None), ("Help".into(), Some("the new one".into()))],
+    });
+    sent(&mut x).await;
+    let asked = |x: &Ex| {
+        let e = x.expert(TICKET).unwrap();
+        (e["detail"].clone(), e["ask"].clone())
+    };
+    let before = asked(&x);
+    assert_eq!(
+        (&before.0, &before.1["options"][1]["label"]),
+        (&json!("expert_asking"), &json!("Help"))
+    );
+    x.rig.machine.projects[0].experts.idle = Duration::ZERO;
+    x.until("its lane is freed", |x| x.lane_of(TICKET).is_none()).await;
+    assert_eq!(asked(&x), before);
+
+    let machine = x.rig.machine.links.machine.clone();
+    *x.st.saved.lock().unwrap() = vec![
+        json!({ "id": TICKET, "title": "Fix it", "status": "building", "rank": 1, "directDrive": { "startedBy": "ada", "agentId": "a", "machine": machine } }),
+    ];
+    x.rig.machine.projects[0].experts = Default::default();
+    x.rig.machine.projects[0].experts.beat_every = Duration::ZERO;
+    x.until("it is had again", |x| x.expert(TICKET).is_some()).await;
+    assert_eq!(asked(&x), before);
+
+    // Answered: it goes on, and asks nothing.
+    *x.host.question.lock().unwrap() = None;
+    x.say("m1", TICKET, "Help", false);
+    x.until("its change is sent", |x| ends(x).len() == 2).await;
+    assert_eq!(outcomes(&x), ["questions", "pr_opened"]);
+    assert_eq!(asked(&x).1, Value::Null);
+}
