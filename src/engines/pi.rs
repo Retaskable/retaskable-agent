@@ -100,6 +100,7 @@ fn pi_summarize(event: &Value, at: i64) -> Vec<SessionEvent> {
                 at,
                 kind: EventKind::Text,
                 text: clip(&text, 800),
+                extra: Default::default(),
             }]
         };
     }
@@ -108,6 +109,7 @@ fn pi_summarize(event: &Value, at: i64) -> Vec<SessionEvent> {
             at,
             kind: EventKind::Tool,
             text: pi_tool_text(event),
+            extra: Default::default(),
         }];
     }
     if kind == "auto_retry_start" {
@@ -115,6 +117,7 @@ fn pi_summarize(event: &Value, at: i64) -> Vec<SessionEvent> {
             at,
             kind: EventKind::Result,
             text: "Retrying".to_string(),
+            extra: Default::default(),
         }];
     }
     if kind == "agent_end" {
@@ -127,6 +130,7 @@ fn pi_summarize(event: &Value, at: i64) -> Vec<SessionEvent> {
             at,
             kind: EventKind::Result,
             text: text.to_string(),
+            extra: Default::default(),
         }];
     }
     Vec::new()

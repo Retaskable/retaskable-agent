@@ -256,6 +256,7 @@ fn session_env_points_a_local_session_at_the_local_server_and_skips_cloud_only_v
     let dir = tempfile::tempdir().unwrap();
     let env = session_env(&local_spec(dir.path()));
     assert!(env.contains(&("ANTHROPIC_BASE_URL".to_string(), "http://localhost:11436".to_string())));
+    assert!(env.contains(&("CLAUDE_CODE_DISABLE_BACKGROUND_TASKS".to_string(), "1".to_string())));
     assert!(env.contains(&("ANTHROPIC_AUTH_TOKEN".to_string(), "local".to_string())));
     assert!(env.contains(&("CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC".to_string(), "1".to_string())));
     let model_vars = [

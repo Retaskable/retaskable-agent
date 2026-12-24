@@ -68,7 +68,14 @@ fn tool_text(event: &Value) -> String {
 }
 
 fn opencode_summarize(event: &Value, at: i64) -> Vec<SessionEvent> {
-    let one = |kind, text: String| vec![SessionEvent { at, kind, text }];
+    let one = |kind, text: String| {
+        vec![SessionEvent {
+            at,
+            kind,
+            text,
+            extra: Default::default(),
+        }]
+    };
     match event_type(event) {
         "text" => match part(event).get("text").and_then(Value::as_str) {
             Some(text) if !is_blank(text) => one(EventKind::Text, clip(text.trim(), 800)),
@@ -299,7 +306,8 @@ mod tests {
             vec![SessionEvent {
                 at: 1,
                 kind: EventKind::Text,
-                text: "hi".into()
+                text: "hi".into(),
+                extra: Default::default()
             }]
         );
         assert!(summarize(&text("")).is_empty());

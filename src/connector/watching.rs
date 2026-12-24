@@ -11,7 +11,8 @@ use serde_json::{Value, json};
 use tokio::sync::mpsc::UnboundedSender;
 use tokio::task::JoinSet;
 
-use crate::expert::history::{self, HISTORY_LIMIT, Turn};
+use crate::expert::detail::{self, Now};
+use crate::expert::history::{self, HISTORY_LIMIT, STEPS_BYTES, Turn};
 use crate::expert::is_session_id;
 
 /// How often a watched session's file is looked at.
@@ -54,6 +55,7 @@ impl Watching {
 async fn follow(dir: PathBuf, session: String, out: UnboundedSender<Value>) {
     let mut tail = Tail::new(dir);
     let mut full = true;
+    let mut told: Option<Now> = None;
     loop {
         let read = tokio::task::spawn_blocking(move || {
             let events = tail.read();
@@ -61,8 +63,13 @@ async fn follow(dir: PathBuf, session: String, out: UnboundedSender<Value>) {
         });
         let Ok((back, events)) = read.await else { return };
         tail = back;
-        if !events.is_empty() {
+        // Between two steps, what it is doing goes as it changes; a message without it says the last one is over.
+        if !events.is_empty() || tail.now != told {
             let mut msg = json!({ "type": "session_events", "sessionId": session, "events": events });
+            if let Some(now) = &tail.now {
+                msg["now"] = now.to_json();
+            }
+            told = tail.now.clone();
             if full {
                 msg["full"] = json!(true);
             }
@@ -87,6 +94,8 @@ struct Tail {
     steps: i64,
     /// The engine the run's newest turn is on (its meta line), whose lines are read in its shape.
     engine: crate::engines::engine::EngineId,
+    /// What it is doing since its last step, when the engine says.
+    now: Option<Now>,
 }
 
 impl Tail {
@@ -98,6 +107,7 @@ impl Tail {
             at: 0,
             steps: 0,
             engine: crate::engines::engine::EngineId::Claude,
+            now: None,
         }
     }
 
@@ -108,7 +118,7 @@ impl Tail {
         };
         let first = self.file.as_ref() != Some(&file);
         if first {
-            (self.read, self.at, self.steps) = (0, 0, 0);
+            (self.read, self.at, self.steps, self.now) = (0, 0, 0, None);
             self.file = Some(file.clone());
         }
         let mut new = Vec::new();
@@ -119,20 +129,27 @@ impl Tail {
             if ev.get("type").and_then(Value::as_str) == Some("retaskable_meta") {
                 (self.at, self.steps) = (ev.get("at").and_then(Value::as_i64).unwrap_or(0), 0);
                 self.engine = history::engine_of_meta(&ev);
+                self.now = None;
                 if first {
                     new.clear();
                 }
                 continue;
             }
+            if let Some(now) = detail::now(&ev, self.now.as_ref()) {
+                self.now = Some(now);
+                continue;
+            }
             for mut step in history::steps_on(self.engine, &ev, self.at) {
                 step.at = self.at + self.steps;
                 self.steps += 1;
+                self.now = None;
                 new.push(Turn::event_json(&step));
             }
         }
         if first && new.len() > HISTORY_LIMIT {
             new.drain(..new.len() - HISTORY_LIMIT);
         }
+        detail::fit(&mut new, STEPS_BYTES);
         new
     }
 
@@ -274,5 +291,25 @@ mod tests {
         assert_eq!(shown(&read)[0], (5, "5"));
         add(&dir.path().join("helper.jsonl"), &said("still helping"));
         assert!(tail.read().is_empty());
+    }
+
+    #[test]
+    fn between_steps_it_says_what_the_model_is_doing_and_a_step_ends_that() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("s.jsonl");
+        let tick = |n: u64| {
+            let ev = json!({ "type": "system", "subtype": "thinking_tokens", "estimated_tokens": n });
+            format!("{ev}\n")
+        };
+        add(&file, &[meta(1, Some("ada")), tick(5), tick(90)].concat());
+        let mut tail = Tail::new(dir.path().to_path_buf());
+        assert!(tail.read().is_empty());
+        let now = tail.now.clone().unwrap();
+        assert_eq!((now.doing, now.tokens), ("thinking", 90));
+        let msg = json!({ "type": "session_events", "sessionId": "s", "events": [], "now": now.to_json() });
+        crate::connector::hub_contract::check(&msg).unwrap();
+        add(&file, &said("Here."));
+        assert_eq!(shown(&tail.read()), [(1, "Here.")]);
+        assert_eq!(tail.now, None);
     }
 }

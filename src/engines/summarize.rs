@@ -48,6 +48,7 @@ pub fn summarize(event: &Value, at: i64) -> Vec<SessionEvent> {
                             at,
                             kind: EventKind::Tool,
                             text: tool_text(c.get("name").and_then(Value::as_str).unwrap_or(""), c.get("input")),
+                            extra: Default::default(),
                         }),
                         Some("text") => {
                             let text = c.get("text").and_then(Value::as_str).unwrap_or("").trim();
@@ -58,6 +59,7 @@ pub fn summarize(event: &Value, at: i64) -> Vec<SessionEvent> {
                                     at,
                                     kind: EventKind::Text,
                                     text: clip(text, 800),
+                                    extra: Default::default(),
                                 })
                             }
                         }
@@ -73,6 +75,7 @@ pub fn summarize(event: &Value, at: i64) -> Vec<SessionEvent> {
                 at,
                 kind: EventKind::Result,
                 text: format!("Finished: {text}"),
+                extra: Default::default(),
             }]
         }
         _ => Vec::new(),
@@ -96,7 +99,8 @@ mod tests {
             vec![SessionEvent {
                 at: 1,
                 kind: EventKind::Tool,
-                text: "Bash: ls -la".to_string()
+                text: "Bash: ls -la".to_string(),
+                extra: Default::default()
             }]
         );
     }
@@ -162,7 +166,8 @@ mod tests {
             vec![SessionEvent {
                 at: 5,
                 kind: EventKind::Text,
-                text: "hello".to_string()
+                text: "hello".to_string(),
+                extra: Default::default()
             }]
         );
     }
@@ -196,7 +201,8 @@ mod tests {
             vec![SessionEvent {
                 at: 9,
                 kind: EventKind::Result,
-                text: "Finished: done".to_string()
+                text: "Finished: done".to_string(),
+                extra: Default::default()
             }]
         );
 

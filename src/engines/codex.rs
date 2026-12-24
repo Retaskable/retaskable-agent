@@ -124,7 +124,12 @@ fn codex_prompt(spec: &SessionSpec) -> String {
 }
 
 fn event(at: i64, kind: EventKind, text: String) -> Vec<SessionEvent> {
-    vec![SessionEvent { at, kind, text }]
+    vec![SessionEvent {
+        at,
+        kind,
+        text,
+        extra: Default::default(),
+    }]
 }
 
 /// `codexSummarize(ev, at)`: messages, a command as it starts, an edit's paths, MCP calls, web

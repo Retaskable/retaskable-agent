@@ -20,6 +20,7 @@ fn turn(at: i64, n: usize) -> Turn {
                 at,
                 kind: EventKind::Text,
                 text: format!("{at}-{i}"),
+                extra: Default::default(),
             })
             .collect(),
         said: None,
