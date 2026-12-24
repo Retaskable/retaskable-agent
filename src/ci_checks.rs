@@ -324,6 +324,10 @@ pub fn keep_end(log: &str, max: usize) -> String {
         size += lines[kept - 1].chars().count() + 1;
         kept -= 1;
     }
+    if kept == 0 {
+        // Only trailing blank lines pushed the log over: everything real fits, nothing was left out.
+        return lines.join("\n");
+    }
     if kept == lines.len() {
         // Not even the last line fits: its own end.
         let m = mark(lines.len());
