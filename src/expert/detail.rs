@@ -331,6 +331,12 @@ pub fn other(engine: EngineId, ev: &Value, at: i64) -> Option<Vec<SessionEvent>>
                 output(at, id, said, failed, &none),
             ])
         }
+        // A tool call's own words, which its ToolCall says; any other reply is read as before.
+        (EngineId::SmartCoder, "ModelTurn")
+            if serde_json::from_str::<Value>(str_of(ev, "raw").trim()).is_ok_and(|v| v.get("tool").is_some()) =>
+        {
+            Some(Vec::new())
+        }
         // Its results name no call: an empty `of` is the step before.
         (EngineId::SmartCoder, "ToolCall") => {
             let text = format!(
@@ -518,6 +524,8 @@ mod tests {
         );
         let sc = json!({ "type": "ToolResult", "summary": "ok", "full": "ok\nall", "is_error": false });
         assert_eq!(other(EngineId::SmartCoder, &sc, 1).unwrap()[0].text, "ok\nall");
+        let asks = json!({ "type": "ModelTurn", "raw": "{\"tool\":\"list_dir\",\"path\":\".\"}" });
+        assert_eq!(other(EngineId::SmartCoder, &asks, 1), Some(vec![]));
     }
 
     #[test]

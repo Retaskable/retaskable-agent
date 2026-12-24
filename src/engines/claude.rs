@@ -203,6 +203,11 @@ fn session_env(spec: &SessionSpec) -> Vec<(String, String)> {
             env.push(("ANTHROPIC_BASE_URL".to_string(), local.base_url.clone()));
             env.push(("ANTHROPIC_AUTH_TOKEN".to_string(), "local".to_string()));
             env.push(("CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC".to_string(), "1".to_string()));
+            // The planner is waited for: one started in the background left the session sleeping in a loop until it was done.
+            env.push(("CLAUDE_CODE_DISABLE_BACKGROUND_TASKS".to_string(), "1".to_string()));
+            // And what it thinks shows as the session's own does. The variable of `--forward-subagent-text`, which an older
+            // Claude Code leaves alone where it would refuse the flag.
+            env.push(("CLAUDE_CODE_FORWARD_SUBAGENT_TEXT".to_string(), "1".to_string()));
             for var in [
                 "ANTHROPIC_DEFAULT_OPUS_MODEL",
                 "ANTHROPIC_DEFAULT_SONNET_MODEL",

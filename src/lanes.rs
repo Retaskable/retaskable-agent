@@ -114,7 +114,9 @@ pub fn prepare_at(
         fetch(repo_path, true)?;
         run(git_in_worktree(&dir).args(["reset", "--hard"]))?;
         run(git_in_worktree(&dir).args(["clean", "-fd"]))?;
-        run(git_in_worktree(&dir).args(["checkout", "-B", branch, start_point]))?;
+        // Not tracking: that is written to the repo's own config, which Claude Code's sandbox holds a lock on in every lane's
+        // repo for as long as a command runs, so no other session could start meanwhile.
+        run(git_in_worktree(&dir).args(["checkout", "--no-track", "-B", branch, start_point]))?;
     }
     // Every junction lives in worktrees_dir, outside the lane, so clean -fd never touches them;
     // this is run again because the new base branch may add dependencies the old one didn't have.
@@ -527,6 +529,17 @@ mod tests {
             .unwrap()
             .trim()
             .to_string()
+    }
+
+    #[test]
+    fn a_lane_is_made_ready_while_the_repos_config_is_locked() {
+        let root = tempfile::tempdir().unwrap();
+        let repo = init_repo_with_origin(root.path());
+        let worktrees = root.path().join("trees");
+        // As Claude Code's sandbox holds it while another lane's session runs a command.
+        std::fs::write(repo.join(".git/config.lock"), "").unwrap();
+        let dir = prepare(&repo, &worktrees, 1, "retaskable/x", "main").unwrap();
+        assert_eq!(branch_of(&dir), "retaskable/x");
     }
 
     #[test]
