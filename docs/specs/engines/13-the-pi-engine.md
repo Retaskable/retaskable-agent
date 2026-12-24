@@ -1,6 +1,6 @@
 ## 13. The pi engine
 
-Built. [Pi](https://pi.dev) (`pi`, the pi coding agent) is a third engine beside Claude Code and Cursor, picked per computer and per role like the others (section 3.1: `claude`, `cursor`, `pi` or `local`). It is `agent/src/engines/pi.ts`.
+Built. [Pi](https://pi.dev) (`pi`, the pi coding agent) is a third engine beside Claude Code and Cursor, picked per computer and per role like the others (section 3.1: `claude`, `cursor` or `pi`). It is `agent/src/engines/pi.ts`.
 
 - **Running it.** `pi --mode json --no-session --model <model>`, with the prompt on stdin. The binary is `RETASKABLE_PI`, else `pi` on the PATH. A read-only session (planner, reviewer, scout) adds `--tools read,grep,find,ls`; pi has no sandbox, so a writing session runs with its own tools in the lane's folder.
 - **The model.** A model the person picked (an expert session's, `provider/id`) goes to `--model` as is. A tier name is the computer's model for that tier when pi is the computer's engine; otherwise no `--model`, and pi runs its own default (2026-12-22: pi matched `sonnet` to Anthropic's model and failed on a computer whose pi has only a local provider). Which providers work is whatever the person has signed in to in pi itself (`pi auth`).

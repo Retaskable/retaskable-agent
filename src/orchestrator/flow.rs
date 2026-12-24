@@ -17,7 +17,6 @@ use super::steps::{StepDone, StepRequest};
 use crate::config::{CursorModels, EngineChoiceConfig, ProjectConfig};
 use crate::env::Env;
 use crate::item_lifecycle::ItemState;
-use crate::local_model::LocalModel;
 use crate::orchestrator::live::sessions::Sessions;
 
 #[cfg(test)]
@@ -51,7 +50,6 @@ pub(in crate::orchestrator) struct Ctx {
     pub choice: EngineChoiceConfig,
     pub env: Env,
     pub cursor_models: CursorModels,
-    pub local: LocalModel,
     pub sessions: Sessions,
 }
 

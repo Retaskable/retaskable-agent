@@ -26,8 +26,7 @@ use crate::decisions::split_asked;
 use crate::engines::claude::sandbox_enabled;
 use crate::engines::model_slots::ModelSlots;
 use crate::engines::{
-    CouldNotStart, EngineId, Role, SessionStart, TranscriptSink, engine_for, engine_of, lane_engine, place, program_of,
-    run_session,
+    CouldNotStart, EngineId, Role, SessionStart, TranscriptSink, engine_of, lane_engine, place, program_of, run_session,
 };
 use crate::env::Env;
 use crate::implementer::abandon::abandon;
@@ -40,7 +39,7 @@ use crate::implementer::{publish, start_files};
 use crate::item_lifecycle::ImplementerOutcome;
 use crate::orchestrator::live::sessions::{SessionInfo, Sessions, model_name};
 use crate::telemetry::now_ms;
-use crate::tiers::{LOCAL, floor, implementer_model, named_tier};
+use crate::tiers::{implementer_model, named_tier};
 use crate::{lanes, paths};
 pub(super) use gates::{ChecksStage, FreshRules, GateRounds, Gated, Step, gate_rounds};
 
@@ -63,8 +62,6 @@ pub struct ClaudeStarter {
     pub(super) running: Arc<AtomicU32>,
     /// The sessions running now: each one lists itself while it runs.
     pub(super) sessions: Sessions,
-    /// The computer's local model, for the tier ladder.
-    pub(super) local: crate::local_model::LocalModel,
 }
 
 impl ClaudeStarter {
@@ -78,7 +75,6 @@ impl ClaudeStarter {
         max_resume_context_tokens: u32,
         cursor_models: CursorModels,
         sessions: Sessions,
-        local: crate::local_model::LocalModel,
     ) -> Arc<Self> {
         Arc::new(Self {
             data_dir,
@@ -90,7 +86,6 @@ impl ClaudeStarter {
             cursor_models,
             running: Arc::new(AtomicU32::new(0)),
             sessions,
-            local,
         })
     }
 }
@@ -121,15 +116,6 @@ impl SessionStarter for ClaudeStarter {
             &self.env,
             &self.cursor_models,
         )?;
-        // The implementer's engine is set to `local` (it is Claude Code): it takes the local model while it's up.
-        let wants_local = !request.resume
-            && request.engine == EngineId::Claude
-            && engine_for(
-                &self.choice,
-                project.engines.as_ref(),
-                Role::Implementer,
-                Some(request.lane),
-            ) == Engine::Local;
         let StartRequest {
             project: project_id,
             item_id,
@@ -148,8 +134,6 @@ impl SessionStarter for ClaudeStarter {
             ..
         } = request;
         let job = Job {
-            local: self.local.clone(),
-            wants_local,
             data_dir: self.data_dir.clone(),
             project,
             project_id: project_id.clone(),
@@ -280,7 +264,6 @@ impl SessionStarter for ClaudeStarter {
                 choice: self.choice.clone(),
                 env: self.env.clone(),
                 cursor_models: self.cursor_models.clone(),
-                local: self.local.clone(),
                 sessions: self.sessions.clone(),
             },
             request,
@@ -312,9 +295,6 @@ pub(crate) fn exists(bin: &Path, env: &Env) -> bool {
 }
 
 struct Job {
-    local: crate::local_model::LocalModel,
-    /// The implementer's engine is set to `local` (`Placement::local`).
-    wants_local: bool,
     data_dir: PathBuf,
     project: ProjectConfig,
     project_id: String,
@@ -445,41 +425,12 @@ async fn attempt(
     } = job;
     let placed = place(config_engine(engine), Role::Implementer, env, cursor_models).map_err(anyhow::Error::msg)?;
     let cursor = placed.cursor.map(|c| crate::engines::cursor::with_project(project, c));
-    // Only a Claude session may use the local model; its slot is held until
-    // the session ends. A `local` model is started as `--model sonnet` by the engine, whose environment maps it onto the model.
-    // A resume stays on the backend its first transcript line names: a local session goes back to the model while
-    // it's up (else its Anthropic tier), an Anthropic one (or one with no readable transcript) never goes local.
-    let ladder = placed.engine == EngineId::Claude;
-    let up = ladder && job.local.available();
-    let resumed = matches!(start, Start::Resume { .. });
-    let was_local = resumed
-        && crate::engines::transcripts::started_on(data_dir, project_id, &item.id, session_id)
-            .is_some_and(|s| s.model == LOCAL);
-    let tier = if up && (if resumed { was_local } else { job.wants_local }) {
-        LOCAL
-    } else {
-        // The store named the tier (none is `sonnet`); `local` without the model up is `sonnet`. Claude at its
-        // limit reads as the floor tier for a fresh session only.
-        let named = floor(
-            named_tier(item.tier.as_deref()),
-            !resumed && sessions.claude_at_limit(),
-            up && !resumed,
-        );
-        if named == LOCAL && !(up && !resumed) {
-            crate::tiers::SONNET
-        } else {
-            named
-        }
-    };
-    let local_run = if tier == LOCAL {
-        Some(job.local.run().await)
-    } else {
-        None
-    };
+    // The store names the tier (none is `sonnet`).
+    let tier = named_tier(item.tier.as_deref());
     // A chore runs on the chore tier, a playtest fix (a person's own report) on the item's.
     let chore_kind = job.chore.as_ref().and_then(super::super::chore_items::ChoreWork::kind);
     let model = match chore_kind {
-        Some(k) if k != crate::runs::chore::ChoreKind::PlaytestFix && tier != LOCAL => crate::tiers::chore_tier(),
+        Some(k) if k != crate::runs::chore::ChoreKind::PlaytestFix => crate::tiers::chore_tier(),
         _ => implementer_model(tier, item, *attempt_no),
     }
     .to_string();
@@ -490,11 +441,7 @@ async fn attempt(
         role: Role::Implementer,
         lane: Some(*lane),
         engine: placed.engine,
-        model: if local_run.is_some() {
-            LOCAL.to_string()
-        } else {
-            model_name(placed.engine, &model, cursor.as_ref())
-        },
+        model: model_name(placed.engine, &model, cursor.as_ref()),
         run: None,
     };
     let branch = branch_name(item, *attempt_no);
@@ -537,7 +484,6 @@ async fn attempt(
             max_turns: Some(*max_turns),
             engine: Some(placed.engine),
             cursor,
-            local: local_run.as_ref().map(|r| r.target.clone()),
             sandbox: sandbox_enabled(project.sandbox, cfg!(windows)),
         },
         start,
@@ -988,11 +934,6 @@ mod branch_tests;
 #[cfg(test)]
 #[path = "session_push_tests.rs"]
 mod push_tests;
-
-#[cfg(test)]
-#[cfg(unix)]
-#[path = "session_local_tests.rs"]
-mod local_tests;
 
 #[cfg(test)]
 #[path = "session_engine_tests.rs"]

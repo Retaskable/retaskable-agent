@@ -19,7 +19,7 @@ use serde::Serialize;
 
 use super::SettingsServer;
 
-use crate::config::{self, CursorModels, Engine, EngineChoiceConfig, LocalModelConfig};
+use crate::config::{self, CursorModels, Engine, EngineChoiceConfig};
 use crate::engines::choose::{self, Role};
 use crate::orchestrator::driver::OrchestratorMode;
 use crate::orchestrator::live::sessions::SessionRow as SessionRowLive;
@@ -136,7 +136,7 @@ pub struct EngineRow {
     pub used_for: Vec<String>,
     /// Every kind of work runs on it (the Now tab says "Used for everything").
     pub used_for_all: bool,
-    /// What each tier runs on under this company: "Smart: opus, Fast: sonnet, Cheap: haiku". Not for the local model.
+    /// What each tier runs on under this company: "Smart: opus, Fast: sonnet, Cheap: haiku".
     #[serde(skip_serializing_if = "Option::is_none")]
     pub tiers: Option<String>,
     pub running: u32,
@@ -228,15 +228,14 @@ fn friendly_time(iso: &str) -> String {
     }
 }
 
-/// Every engine row, in the order the page lists them (`USED_ENGINES`, then the local model).
-const ENGINES: [Engine; 7] = [
+/// Every engine row, in the order the page lists them.
+const ENGINES: [Engine; 6] = [
     Engine::Claude,
     Engine::Cursor,
     Engine::Pi,
     Engine::Codex,
     Engine::OpenCode,
     Engine::SmartCoder,
-    Engine::Local,
 ];
 
 fn engine_name(e: Engine) -> &'static str {
@@ -247,7 +246,6 @@ fn engine_name(e: Engine) -> &'static str {
         Engine::Codex => "Codex",
         Engine::OpenCode => "OpenCode",
         Engine::SmartCoder => "smart-coder",
-        Engine::Local => "Local model",
     }
 }
 
@@ -278,7 +276,6 @@ fn group_word(group: &str) -> &'static str {
 /// What the status reads from the config, apart from the agent's live view.
 pub struct Settled {
     pub choice: EngineChoiceConfig,
-    pub local: LocalModelConfig,
     pub lanes: u32,
     /// The model each tier runs on (`config::tier_models`).
     pub models: CursorModels,
@@ -305,12 +302,7 @@ pub fn build(
             };
             Lane {
                 k,
-                engine: if engine == Engine::Local {
-                    Engine::Claude
-                } else {
-                    engine
-                }
-                .to_string(),
+                engine: engine.to_string(),
                 own: choose::lane_engine(choice, k).is_some(),
                 state: "free",
                 state_text: "Free",
@@ -424,14 +416,13 @@ pub fn build(
 }
 
 fn engine_row(e: Engine, settled: &Settled, checks: Option<&SetupChecks>) -> EngineRow {
-    let local = &settled.local;
     let (groups, own) = choose::used_for(&settled.choice, None, e, settled.lanes);
     let used_for: Vec<String> = groups
         .iter()
         .map(|g| group_word(g).to_string())
         .chain(own.iter().map(|k| format!("Lane {k}")))
         .collect();
-    let in_use = !used_for.is_empty() || (e == Engine::Local && local.enabled);
+    let in_use = !used_for.is_empty();
     let check: Option<&SetupCheck> = match (e, checks) {
         (Engine::Claude, Some(c)) => Some(&c.claude),
         (Engine::Cursor, Some(c)) => Some(&c.cursor),
@@ -441,19 +432,14 @@ fn engine_row(e: Engine, settled: &Settled, checks: Option<&SetupChecks>) -> Eng
         (Engine::SmartCoder, Some(c)) => c.smart_coder.as_ref(),
         _ => None,
     };
-    // Local: this agent has no probe for the server, so enabled reads as "not known".
     let found = match e {
-        Engine::Local => (!local.enabled).then_some(false),
         Engine::Pi | Engine::Codex | Engine::OpenCode | Engine::SmartCoder => {
             checks.map(|_| check.is_some_and(|c| !c.detail.contains("isn't installed")))
         }
         _ => check.map(|c| c.ok == Some(true) || !c.detail.contains("isn't installed")),
     };
     let signed_in = (e == Engine::Claude).then(|| checks.and_then(|c| c.claude_signed_in.ok));
-    let version = match e {
-        Engine::Local => local.enabled.then(|| local.model.clone()).filter(|m| !m.is_empty()),
-        _ => check.map(|c| c.detail.clone()),
-    };
+    let version = check.map(|c| c.detail.clone());
     let (mut state, mut state_text) = ("ok", "Ready");
     if signed_in == Some(Some(false)) {
         (state, state_text) = ("problem", "Signed out");
@@ -461,7 +447,7 @@ fn engine_row(e: Engine, settled: &Settled, checks: Option<&SetupChecks>) -> Eng
         (state, state_text) = if in_use {
             ("problem", "Not installed")
         } else {
-            ("off", if e == Engine::Local { "Off" } else { "Not installed" })
+            ("off", "Not installed")
         };
     } else if signed_in == Some(Some(true)) {
         state_text = "Signed in";
@@ -480,10 +466,10 @@ fn engine_row(e: Engine, settled: &Settled, checks: Option<&SetupChecks>) -> Eng
         state,
         state_text,
         used_for_all: groups.len() == choose::GROUP_ROLES.len(),
-        tiers: (e != Engine::Local).then(|| tiers_text(e, &settled.models)),
+        tiers: Some(tiers_text(e, &settled.models)),
         used_for,
         running: 0,
-        limit: (e != Engine::Local).then_some(Limit {
+        limit: Some(Limit {
             used_pct: None,
             label: "Not reported",
         }),
@@ -518,7 +504,6 @@ impl SettingsServer {
             let machine = MachineStore::load(&self.dir)?;
             let settled = Settled {
                 choice: config::engine_choice(&cfg, env),
-                local: config::local_model(&cfg, env),
                 lanes: config::lanes(&cfg, env),
                 models: config::tier_models(&cfg, env),
                 codex_tokens: machine.codex_today_tokens(),

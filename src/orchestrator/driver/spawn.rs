@@ -24,8 +24,6 @@ pub struct SpawnArgs<'a> {
     pub lane_count: u32,
     /// `concurrency`: how many sessions may run at once, across every project.
     pub concurrency: u32,
-    /// The computer's local model, shared with the session starters.
-    pub local: crate::local_model::LocalModel,
     /// `pollIntervalSec`: how often the loop steps between the minute's passes.
     pub poll_every: Duration,
     pub backlog_url: &'a str,
@@ -105,7 +103,6 @@ pub fn spawn_all(args: SpawnArgs) {
         std::time::Instant::now(),
     ));
     machine.engine_limits = args.live.sessions().limits();
-    machine = machine.with_local(args.local);
     if args.live.snapshot().mode == OrchestratorMode::Runs {
         machine = machine.with_run_starters(args.run_starters);
         let kinds = machine.run_starters.kinds();

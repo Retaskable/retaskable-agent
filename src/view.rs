@@ -61,8 +61,6 @@ pub struct AgentView {
     pub restart: Arc<crate::restart::RestartState>,
     /// The computer's settings for `hello`, and the signal that sends it again after a save.
     pub settings: HelloSettings,
-    /// The computer's local model, for the snapshot's `usage.localDown`.
-    pub local: crate::local_model::LocalModel,
     /// What the orchestrator loops are doing, for the snapshot's orchestrator block.
     pub live: crate::orchestrator::live::LiveHandle,
     /// The setup checks' runner (first-run-check.md section 3.1), for `hello` and commands.
@@ -207,7 +205,6 @@ impl AgentView {
             work: Default::default(),
             restart: Default::default(),
             settings: Default::default(),
-            local: Default::default(),
             live: Default::default(),
             checks: Default::default(),
             owner: Default::default(),
@@ -372,9 +369,6 @@ impl AgentView {
         }
         if let Some(window) = self.usage_block(project, data_dir) {
             state["usage"] = window;
-        }
-        if self.local.down() {
-            state["usage"]["localDown"] = json!(true);
         }
         if let Some(cursor) = self.cursor_usage() {
             state["usage"]["cursor"] = cursor;

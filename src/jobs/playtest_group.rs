@@ -83,7 +83,6 @@ mod tests {
                 cwd: Path::new("."),
                 budget_usd: 0.5,
                 model: "sonnet".into(),
-                local: None,
                 engine: None,
                 cursor: None,
                 sandbox: false,

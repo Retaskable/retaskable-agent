@@ -84,10 +84,10 @@ pub fn lane_engine(cfg: &EngineChoiceConfig, lane: u32) -> Option<Engine> {
     }
 }
 
-/// The program a session on `engine` runs: the local model is Claude Code.
+/// The program a session on `engine` runs.
 pub fn program_of(engine: Engine) -> EngineId {
     match engine {
-        Engine::Claude | Engine::Local => EngineId::Claude,
+        Engine::Claude => EngineId::Claude,
         Engine::Cursor => EngineId::Cursor,
         Engine::Pi => EngineId::Pi,
         Engine::Codex => EngineId::Codex,
@@ -137,14 +137,14 @@ pub fn engine_for(cfg: &EngineChoiceConfig, project_engines: Option<&Value>, rol
 }
 
 /// The lanes (1-based, of `lanes`) whose implementer work runs on another engine than Claude Code:
-/// Cursor, pi or Codex (the local model is Claude Code). They aren't held back by lane scaling, nor
+/// Cursor, pi, Codex, OpenCode or smart-coder. They aren't held back by lane scaling, nor
 /// counted against it, since the 5-hour window is Claude Code's (`exempt` in `orchestratorSchedule.ts`).
 pub fn other_engine_lanes(cfg: &EngineChoiceConfig, project_engines: Option<&Value>, lanes: u32) -> BTreeSet<u32> {
     (1..=lanes)
         .filter(|&k| {
             !matches!(
                 engine_for(cfg, project_engines, Role::Implementer, Some(k)),
-                Engine::Claude | Engine::Local
+                Engine::Claude
             )
         })
         .collect()
@@ -216,8 +216,8 @@ mod tests {
     #[test]
     fn a_role_override_wins_over_the_default() {
         let mut cfg = with_default(Engine::Cursor);
-        cfg.roles.implementer = Some(Engine::Local);
-        assert_eq!(engine_for(&cfg, None, Role::Implementer, None), Engine::Local);
+        cfg.roles.implementer = Some(Engine::Pi);
+        assert_eq!(engine_for(&cfg, None, Role::Implementer, None), Engine::Pi);
         // Everything else still follows the default.
         assert_eq!(engine_for(&cfg, None, Role::Planner, None), Engine::Cursor);
     }
@@ -241,9 +241,9 @@ mod tests {
     #[test]
     fn an_unset_engine_choice_falls_back_to_the_projects_legacy_engines() {
         let cfg = EngineChoiceConfig::default();
-        let legacy = serde_json::json!({ "default": "cursor", "roles": { "implementer": "local" } });
+        let legacy = serde_json::json!({ "default": "cursor", "roles": { "implementer": "pi" } });
         assert_eq!(engine_for(&cfg, Some(&legacy), Role::Writer, None), Engine::Cursor);
-        assert_eq!(engine_for(&cfg, Some(&legacy), Role::Implementer, None), Engine::Local);
+        assert_eq!(engine_for(&cfg, Some(&legacy), Role::Implementer, None), Engine::Pi);
     }
 
     #[test]
@@ -314,8 +314,6 @@ mod tests {
         assert_eq!(other_engine_lanes(&cfg, None, 4), BTreeSet::from([2, 3]));
         cfg.roles.implementer = Some(Engine::Pi);
         assert_eq!(other_engine_lanes(&cfg, None, 4), BTreeSet::from([2, 3, 4]));
-        cfg.roles.implementer = Some(Engine::Local);
-        assert_eq!(other_engine_lanes(&cfg, None, 4), BTreeSet::from([2, 3]));
     }
 
     #[test]

@@ -1,6 +1,6 @@
 ## 6. Sessions
 
-A **session** is one `claude -p` or `cursor-agent -p` invocation doing a single role's job, always under `--permission-mode auto`, or on the local model `acceptEdits` in the sandbox (section 7.2) (never `--dangerously-skip-permissions` or `bypassPermissions`, section 2). [engines.md](../engines.md) is the engine-neutral shape every session shares, whichever tool runs it: what it's asked to do and what it reports back, in or out of a sandbox (section 4.2). This section is the orchestrator's own view of the roster: which roles exist, what each one costs, and where every session sits relative to a lane, a budget, and the usage limit.
+A **session** is one `claude -p` or `cursor-agent -p` invocation doing a single role's job, always under `--permission-mode auto` (never `--dangerously-skip-permissions` or `bypassPermissions`, section 2). [engines.md](../engines.md) is the engine-neutral shape every session shares, whichever tool runs it: what it's asked to do and what it reports back, in or out of a sandbox (section 4.2). This section is the orchestrator's own view of the roster: which roles exist, what each one costs, and where every session sits relative to a lane, a budget, and the usage limit.
 
 **The roster.**
 
@@ -9,7 +9,7 @@ A **session** is one `claude -p` or `cursor-agent -p` invocation doing a single 
 | Implementer | `<tier>` (Sonnet on a first try, 7.1) | `budget.implementerUsd` | `prompts/implementer.md` | No | The item's lane (4.1) |
 | Chore implementer | Sonnet, or local when its slot is free (6.7) | `budget.implementerUsd` | `prompts/chore.md` | No | The chore's lane if one is set, else any free lane (4.1, 6.7) |
 | Scout (one per concern, or more on a big diff) | `<scoutTier>` | `budget.scoutUsd` | `prompts/scout.md` + `prompts/scouts.json` | Yes | The item's lane, held through `reviewing` (4.1, 6.3) |
-| Final reviewer | `<topTier>` (opus unless the usage limit is at `local`, 7.1) | `budget.reviewerUsd` | `prompts/reviewer.md` | Yes | The item's lane (4.1, 6.3) |
+| Final reviewer | `<topTier>` (opus, 7.1) | `budget.reviewerUsd` | `prompts/reviewer.md` | Yes | The item's lane (4.1, 6.3) |
 | Triager | `<midTier>` (never opus) | `budget.reviewerUsd` | not named (`agent/src/triage.ts`) | Yes | The item's lane if it kept one, else the base checkout (6.9) |
 | Drafter | `<midTier>` | `budget.drafterUsd` | `prompts/drafter.md` | No (writes specs, never code) | Its own docs-only worktree, `<worktreesDir>/draft-<id>` (6.5) |
 | Assistant (Ask Claude) | the implementer's tier | `budget.askUsd` | `prompts/assistant.md` | Yes | The base checkout (6.6) |

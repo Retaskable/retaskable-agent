@@ -2,7 +2,7 @@ use std::time::Duration;
 use tokio::sync::mpsc::UnboundedReceiver;
 
 use super::*;
-use crate::{backlog::ItemStatus, local_model::LocalModel, orchestrator::driver::OutcomeSender};
+use crate::{backlog::ItemStatus, orchestrator::driver::OutcomeSender};
 
 pub(super) const FINISHED: &str = r#"{"type":"result","subtype":"success","is_error":false,"structured_output":{"status":"pr_opened","summary":"done"},"total_cost_usd":0.1,"session_id":"s"}"#;
 
@@ -15,10 +15,6 @@ pub(super) struct Rig {
 
 /// A project over a real repo, whose `claude` prints `lines` (or, with `None`, exits 3 at once).
 pub(super) fn rig(lines: Option<&str>, choice: EngineChoiceConfig, claude: bool) -> Rig {
-    rig_with(lines, choice, claude, LocalModel::off())
-}
-
-pub(super) fn rig_with(lines: Option<&str>, choice: EngineChoiceConfig, claude: bool, local: LocalModel) -> Rig {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path().to_path_buf();
     let repo = crate::test_support::repo_with_origin(&root);
@@ -46,7 +42,6 @@ pub(super) fn rig_with(lines: Option<&str>, choice: EngineChoiceConfig, claude: 
         150_000,
         Default::default(),
         Default::default(),
-        local,
     );
     Rig {
         _dir: dir,
@@ -723,7 +718,6 @@ fn starter_with_unpreparable_lane(rig: &Rig) -> Arc<ClaudeStarter> {
         150_000,
         Default::default(),
         Default::default(),
-        LocalModel::off(),
     )
 }
 

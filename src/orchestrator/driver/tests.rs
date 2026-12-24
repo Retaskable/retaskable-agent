@@ -931,8 +931,6 @@ mod host_call_undefined;
 mod item_flow;
 mod landed;
 mod lane_play;
-mod local_limit_fallback;
-mod local_one_slot;
 mod loop_wake;
 mod main_pr;
 mod main_sync;

@@ -616,24 +616,14 @@ async fn a_finish_the_store_refuses_is_logged_as_a_store_error_for_the_row() {
     assert_eq!(logged[0]["item"], "in-1");
 }
 
-/// Claude at its usage limit holds a question only when the model is down or Claude is signed out; else it starts
-/// (on the local model).
+/// Claude at its usage limit holds a question.
 #[tokio::test]
-async fn at_the_limit_a_question_starts_with_the_fallback_and_waits_without_it() {
-    use crate::local_model::LocalModel;
-    for (model, signed_out, starts) in [
-        (LocalModel::up(), false, true),
-        (LocalModel::off(), false, false),
-        (LocalModel::up(), true, false),
-    ] {
-        let (mut rig, host, _asked, listed) = rig_with_host().await;
-        rig.machine.local = model;
-        rig.machine.claude_signed_out_until = signed_out.then(|| std::time::Instant::now() + Duration::from_secs(60));
-        rig.machine
-            .engine_limits
-            .hit(EngineId::Claude, std::time::Instant::now() + Duration::from_secs(3600));
-        push(&listed, code_question("in-1", "hello"));
-        quiet_passes(&mut rig).await;
-        assert_eq!(host.jobs.lock().unwrap().len(), usize::from(starts), "{signed_out}");
-    }
+async fn at_the_limit_a_question_waits() {
+    let (mut rig, host, _asked, listed) = rig_with_host().await;
+    rig.machine
+        .engine_limits
+        .hit(EngineId::Claude, std::time::Instant::now() + Duration::from_secs(3600));
+    push(&listed, code_question("in-1", "hello"));
+    quiet_passes(&mut rig).await;
+    assert!(host.jobs.lock().unwrap().is_empty());
 }

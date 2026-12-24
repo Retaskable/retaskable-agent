@@ -196,7 +196,6 @@ pub async fn answer<B: Board, R: Runner>(
         cwd.to_path_buf(),
         0.0,
         None,
-        None,
         false,
         false,
     );

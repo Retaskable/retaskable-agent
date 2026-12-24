@@ -4,7 +4,7 @@ Today every Retaskable session is a Claude Code session (`claude -p`). This step
 
 From the human's request: "Support Cursor's CLI agent (cursor-agent -p) in addition to Claude Code (not a full replacement), selectable per project and ideally per role (e.g. implementer on Cursor, reviewers/planner on Claude)."
 
-- **[Decided]** Claude Code stays, and stays the default. Cursor is an extra engine, chosen per computer and per role, with the local model as a third choice (section 3).
+- **[Decided]** Claude Code stays, and stays the default. Cursor is an extra engine, chosen per computer and per role (section 3).
 - **[Decided]** An engine layer goes around `agent/src/claude.ts` first, with no change in behaviour (section 2, slice 1).
 - **[Decided]** Cursor has no `--json-schema`, so a Cursor session's structured result is taken from its final message, checked against the same schema as a Claude session's, and asked for again when it's missing or wrong (section 5).
 - **[Decided]** Cursor reports no cost per session, so the budget gets an **unknown cost** mode (section 7).

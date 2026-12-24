@@ -159,53 +159,16 @@ async fn saving_how_often_it_checks_validates_its_range_and_round_trips() {
 }
 
 #[tokio::test]
-async fn saving_the_local_model_validates_its_name_and_address_and_round_trips() {
-    let dir = tempfile::tempdir().unwrap();
-    let settings = settings_with_network(dir.path(), false, None);
-    let app = app(settings.clone());
-    let (cookie, csrf) = sign_in(&app, &settings).await;
-
-    let bad_name = post_setting(
-        &app,
-        &cookie,
-        &csrf,
-        json!({ "local": { "enabled": true, "model": "model name", "baseUrl": "http://localhost:11436" } }),
-    )
-    .await;
-    assert_eq!(bad_name.status(), StatusCode::BAD_REQUEST);
-
-    let bad_url = post_setting(
-        &app,
-        &cookie,
-        &csrf,
-        json!({ "local": { "enabled": false, "model": "", "baseUrl": "localhost:11436" } }),
-    )
-    .await;
-    assert_eq!(bad_url.status(), StatusCode::BAD_REQUEST);
-
-    let ok = post_setting(
-        &app,
-        &cookie,
-        &csrf,
-        json!({ "local": { "enabled": true, "model": "llama3.1", "baseUrl": "http://10.0.0.5:11436" } }),
-    )
-    .await;
-    assert_eq!(ok.status(), StatusCode::OK);
-    let saved = config::load(dir.path()).unwrap().machine.local;
-    assert!(saved.enabled);
-    assert_eq!(saved.model, "llama3.1");
-    assert_eq!(saved.base_url, "http://10.0.0.5:11436");
-}
-
-#[tokio::test]
 async fn saving_the_company_validates_it_and_round_trips() {
     let dir = tempfile::tempdir().unwrap();
     let (settings, app, cookie, csrf) = signed_in_app(dir.path()).await;
 
-    let bad = post_setting(&app, &cookie, &csrf, json!({ "engine": "steam" })).await;
-    assert_eq!(bad.status(), StatusCode::BAD_REQUEST);
+    for name in ["steam", "local"] {
+        let bad = post_setting(&app, &cookie, &csrf, json!({ "engine": name })).await;
+        assert_eq!(bad.status(), StatusCode::BAD_REQUEST, "{name}");
+    }
 
-    for name in ["local", "codex", "cursor", "pi", "claude"] {
+    for name in ["codex", "cursor", "pi", "opencode", "smart-coder", "claude"] {
         let ok = post_setting(&app, &cookie, &csrf, json!({ "engine": name })).await;
         assert_eq!(ok.status(), StatusCode::OK, "{name}");
         assert_eq!(

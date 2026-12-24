@@ -12,7 +12,7 @@ use crate::backlog::ci_result::{CiPrior, CiTier, PRIOR_MAX};
 use crate::config::ProjectConfig;
 use crate::engines::SessionSpec;
 use crate::engines::claude::sandbox_enabled;
-use crate::engines::engine::{CursorOptions, EngineId, LocalTarget};
+use crate::engines::engine::{CursorOptions, EngineId};
 use crate::implementer::{Session, Start, session_spec as implementer_spec};
 use crate::lanes::{fetch_is_stale, fetch_latest_with};
 use crate::merge_update::{clear_worktree, run, worktree_path};
@@ -113,7 +113,6 @@ pub struct FixSession<'a> {
     pub max_turns: u32,
     pub engine: Option<EngineId>,
     pub cursor: Option<CursorOptions>,
-    pub local: Option<LocalTarget>,
 }
 
 /// The fix session for a failing or conflicting pull request; `task` says which. A fresh implementer session with
@@ -154,7 +153,6 @@ pub fn session_spec(
             max_turns: Some(s.max_turns),
             engine: s.engine,
             cursor: s.cursor.clone(),
-            local: s.local.clone(),
             sandbox: sandbox_enabled(p.sandbox, cfg!(windows)),
         },
         Start::Continuing {

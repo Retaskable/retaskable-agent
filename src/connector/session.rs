@@ -189,8 +189,6 @@ async fn session(
     store_paused.mark_unchanged();
     let mut restart = view.restart.subscribe();
     restart.mark_unchanged();
-    let mut local_down = view.local.subscribe_down();
-    local_down.mark_unchanged();
     let mut settings_saved = view.settings.subscribe();
     settings_saved.mark_unchanged();
     // The owner's role, or this computer's `gh` login's answer, changed: the hello goes again only if it differs.
@@ -271,7 +269,6 @@ async fn session(
                 }
             },
             Ok(()) = restart.changed() => Some(view.snapshot(project, &cloud.dir)),
-            Ok(()) = local_down.changed() => Some(view.snapshot(project, &cloud.dir)),
             Ok(()) = live.changed(), if live_due.is_none() => {
                 live_due = Some(tokio::time::Instant::now() + t.live_coalesce);
                 None

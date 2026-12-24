@@ -19,7 +19,7 @@ use crate::engines::claude::sandbox_enabled;
 use crate::engines::{EphemeralSessionConfig, Role, TranscriptSink, engine_of, run_session_tracked};
 use crate::looks::{LookBrief, Looker, decide};
 use crate::process_tree::ProcessTree;
-use crate::tiers::{SONNET, floor};
+use crate::tiers::SONNET;
 use crate::{lanes, paths};
 
 mod bug;
@@ -60,9 +60,7 @@ impl RunStarter for LookRuns {
     }
 
     fn start(&self, request: RunRequest) -> Result<(), String> {
-        let (job, guard) = self.roster.begin(Role::Triager, &request, &self.slot, |local| {
-            floor(SONNET, self.roster.sessions.claude_at_limit(), local)
-        })?;
+        let (job, guard) = self.roster.begin(Role::Triager, &request, &self.slot, SONNET)?;
         let cut = Cut::default();
         let work = look(job, request.clone(), cut.clone(), self.bugs.clone());
         spawn_run(guard, request, cut, async move { Some(work.await) });
@@ -84,8 +82,6 @@ async fn look(job: Job, request: RunRequest, cut: Cut, bugs: BugReports) -> (Run
         piece: request.piece.clone(),
         other: request.other.clone(),
     });
-    // Waits for the local model's slot when the tier is `local`; held until the session ends.
-    let claimed = job.local.claim(&job.model).await;
     let looker = Looker {
         template: TEMPLATE,
         project_type: project.project_type,
@@ -93,8 +89,7 @@ async fn look(job: Job, request: RunRequest, cut: Cut, bugs: BugReports) -> (Run
         session: EphemeralSessionConfig {
             cwd: &cwd,
             budget_usd: project.budget.reviewer_usd,
-            model: crate::tiers::claude_model_for(job.engine, &job.model),
-            local: claimed.as_ref().map(|(_, target)| target.clone()),
+            model: job.model.clone(),
             engine: Some(job.engine),
             cursor: job.cursor.clone(),
             sandbox: sandbox_enabled(project.sandbox, cfg!(windows)),

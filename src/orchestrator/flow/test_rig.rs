@@ -5,7 +5,6 @@ use super::Ctx;
 use crate::config::CheckConfig;
 use crate::env::Env;
 use crate::item_lifecycle::{ItemRun, ItemState};
-use crate::local_model::LocalModel;
 use crate::orchestrator::session::tests::{fake_gh, project_in};
 use crate::orchestrator::steps::StepRequest;
 use crate::store::FlowRecord;
@@ -69,7 +68,6 @@ pub(super) fn rig(checks: Vec<CheckConfig>) -> Rig {
                 Env::new(move |k| (k == "RETASKABLE_CLAUDE").then(|| claude.clone()))
             },
             cursor_models: Default::default(),
-            local: LocalModel::off(),
             sessions: Default::default(),
         },
         root,

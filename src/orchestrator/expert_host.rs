@@ -15,10 +15,9 @@ use futures_util::future::BoxFuture;
 use super::driver::{ExpertHost, ExpertJob, HelperJob, Opened, Ready, ReadyJob, ShipJob, TurnEnd, WorkRead};
 use super::session::watch_for;
 use crate::config::{CursorModels, Engine, ProjectConfig};
-use crate::engines::all_local::on_anthropic;
 use crate::engines::claude::sandbox_enabled;
 use crate::engines::cursor::with_project;
-use crate::engines::engine::{CursorOptions, Effort};
+use crate::engines::engine::CursorOptions;
 use crate::engines::{
     EngineId, Placement, Role, SessionSpec, SessionStart, TranscriptSink, engine_of, place, run_session_steered,
     run_session_tracked, start_engine,
@@ -76,15 +75,6 @@ fn turn_model(picked: Option<&str>) -> String {
     picked.map_or_else(|| SONNET.to_string(), String::from)
 }
 
-/// Direct Drive is for quick changes, and its review is the only one the change gets.
-fn effort_of(mode: expert::Mode) -> Effort {
-    match mode {
-        expert::Mode::Drive => Effort::Low,
-        expert::Mode::Review => Effort::High,
-        expert::Mode::Expert => Effort::Medium,
-    }
-}
-
 /// Cursor's options for the session: the person's model when they picked one, else the role's as `place` set it.
 fn cursor_options(
     project: &ProjectConfig,
@@ -98,10 +88,10 @@ fn cursor_options(
 }
 
 /// The model a transcript's meta line names, as the person's pick: the default [`turn_model`] gives (or none) is no
-/// pick, nor is `local`, which the runner writes for a session it moved onto the local model: kept as a pick, the next
+/// pick, nor is `local`, which the runner wrote until 2026-12-24 for a session it moved onto a local model: kept as a pick, the next
 /// turn would ask Anthropic for a model of that name.
 fn picked_model(model: &str) -> Option<String> {
-    Some(model.to_string()).filter(|m| !m.is_empty() && m != SONNET && m != crate::tiers::LOCAL)
+    Some(model.to_string()).filter(|m| !m.is_empty() && m != SONNET && m != "local")
 }
 
 fn worktrees(project: &ProjectConfig) -> PathBuf {
@@ -233,10 +223,8 @@ async fn run_turn(host: &ClaudeExperts, mut job: ExpertJob) -> Result<TurnEnd> {
         readonly: false,
         shell: true,
         cursor: cursor_options(project, placed.cursor.clone(), job.model.as_deref()),
-        local: None,
         // Only Claude Code reads it; the others run in their own sandbox, or none.
         sandbox: on == EngineId::Claude && sandbox_enabled(project.sandbox, cfg!(windows)),
-        effort: effort_of(job.mode),
     };
     let project_id = project.id_or_derived();
     let sink = TranscriptSink {
@@ -348,9 +336,7 @@ async fn run_helper(host: &ClaudeExperts, job: HelperJob) -> Result<Ended> {
         readonly: !job.own,
         shell: true,
         cursor: cursor_options(&project, placed.cursor.clone(), None),
-        local: None,
         sandbox: on == EngineId::Claude && sandbox_enabled(project.sandbox, cfg!(windows)),
-        effort: Effort::default(),
     };
     let project_id = project.id_or_derived();
     let sink = TranscriptSink {
@@ -418,8 +404,7 @@ impl ExpertHost for ClaudeExperts {
             cursor_models: self.cursor_models.clone(),
         };
         Box::pin(async move {
-            // On Anthropic, even with the local model as the company: Claude picked here means Claude.
-            match on_anthropic(run_turn(&host, job)).await {
+            match run_turn(&host, job).await {
                 Ok(end) => end,
                 Err(e) => TurnEnd::Failed(format!("{e:#}")),
             }
@@ -558,7 +543,7 @@ impl ExpertHost for ClaudeExperts {
             cursor_models: self.cursor_models.clone(),
         };
         Box::pin(async move {
-            match on_anthropic(run_helper(&host, job)).await {
+            match run_helper(&host, job).await {
                 Ok(end) => end,
                 Err(e) => Ended::Failed(format!("{e:#}")),
             }

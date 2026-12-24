@@ -43,16 +43,11 @@ fn files(run: &Run) -> (String, String) {
 
 #[test]
 fn typed_answers_are_saved_to_config_and_machine_json() {
-    // port, local (on, model, address), poll, tags, three Cursor tiers, network on + password.
-    let input =
-        "4800\non\nllama3\nhttp://localhost:1234\n30\nalpha, beta\ntop-model\nauto\nscout-model\non\nhunter2hunter2\n";
+    // port, poll, tags, three Cursor tiers, network on + password.
+    let input = "4800\n30\nalpha, beta\ntop-model\nauto\nscout-model\non\nhunter2hunter2\n";
     let run = fresh(&Env::empty(), input);
     let (config, machine) = files(&run);
     assert!(config.contains("4800"), "{config}");
-    assert!(
-        config.contains("llama3") && config.contains("http://localhost:1234"),
-        "{config}"
-    );
     assert!(config.contains("30"), "{config}");
     assert!(
         config.contains("top-model") && config.contains("scout-model"),
@@ -94,7 +89,7 @@ fn an_invalid_port_is_refused_in_the_pages_words_and_asked_again() {
 
 #[test]
 fn network_access_with_a_short_password_asks_again_and_hashes_with_scrypt() {
-    let run = fresh(&Env::empty(), "\n\n\n\n\n\n\non\nshort\nlong-enough-1\n");
+    let run = fresh(&Env::empty(), "\n\n\n\n\n\non\nshort\nlong-enough-1\n");
     assert!(run.out.contains("Password must be at least 8 characters."));
     let (_, machine) = files(&run);
     let hash = serde_json::from_str::<Value>(&machine).unwrap()["network"]["passwordHash"]
@@ -107,7 +102,7 @@ fn network_access_with_a_short_password_asks_again_and_hashes_with_scrypt() {
 
 #[test]
 fn network_access_on_with_no_password_stays_off() {
-    let run = fresh(&Env::empty(), "\n\n\n\n\n\n\non\n\n");
+    let run = fresh(&Env::empty(), "\n\n\n\n\n\non\n\n");
     assert!(run.out.contains("stays off"));
     let machine = files(&run).1;
     assert!(!machine.contains("\"enabled\": true"), "{machine}");
@@ -123,7 +118,7 @@ fn without_a_terminal_nothing_is_asked() {
 #[test]
 fn none_clears_the_tags() {
     let found = tags::found_tags(&tags::machine_facts(&Env::empty()));
-    let run = fresh(&Env::empty(), "\n\n\nnone\n");
+    let run = fresh(&Env::empty(), "\n\nnone\n");
     let machine = files(&run).1;
     let saved: Value = serde_json::from_str(&machine).unwrap();
     assert_eq!(saved["tags"]["removed"].as_array().unwrap().len(), found.len());
@@ -145,18 +140,9 @@ fn on_and_off_are_read_in_every_spelling_and_any_case() {
 
 #[test]
 fn an_answer_that_is_not_on_or_off_is_refused_and_asked_again() {
-    // Seven Enters skip port, local model, poll, tags and the three Cursor tiers; then network access.
-    let run = fresh(&Env::empty(), "\n\n\n\n\n\n\nmaybe\nYES\nlong-enough-1\n");
+    // Six Enters skip port, poll, tags and the three Cursor tiers; then network access.
+    let run = fresh(&Env::empty(), "\n\n\n\n\n\nmaybe\nYES\nlong-enough-1\n");
     assert_eq!(run.out.matches("Answer on or off.").count(), 1, "{}", run.out);
     assert!(run.out.contains("Network access on or off [off]: "));
     assert!(files(&run).1.contains("scrypt$"));
-}
-
-#[test]
-fn a_local_model_turned_on_in_words_asks_for_its_name_and_is_saved() {
-    let run = fresh(&Env::empty(), "\nTrue\nllama3\n\n\n\n\n\n\n\n\n");
-    assert!(run.out.contains("Local model's name []: "), "{}", run.out);
-    let config = files(&run).0;
-    assert!(config.contains("llama3"), "{config}");
-    assert!(run.out.contains("Saved."));
 }

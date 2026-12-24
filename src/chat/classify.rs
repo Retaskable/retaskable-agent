@@ -109,7 +109,6 @@ fn session_spec(text: &str, cwd: &Path) -> anyhow::Result<SessionSpec> {
         cwd.to_path_buf(),
         0.0,
         None,
-        None,
         false,
         false,
     );

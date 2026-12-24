@@ -10,8 +10,8 @@ use retaskable_agent::env::Env;
 use retaskable_agent::program_status::{Linked, Report, StatusWriter};
 use retaskable_agent::settings_server::{SettingsServer, StatusSource};
 use retaskable_agent::{
-    api, backlog, config, connector, hello_settings, link, local_model, network, orchestrator, paths, program_status,
-    release, runtime, setup_check, spec_split, store, tags, telemetry, tray,
+    api, backlog, config, connector, hello_settings, link, network, orchestrator, paths, program_status, release,
+    runtime, setup_check, spec_split, store, tags, telemetry, tray,
 };
 
 mod agent_view;
@@ -264,13 +264,7 @@ async fn run() -> Result<()> {
     // machine.json's overrides and RETASKABLE_TAGS over them. Missing is fine; broken is fatal,
     // the same as config.json.
     let machine = store::MachineStore::load(&dir)?;
-    // One handle per computer: the watch writes its up flag, the jobs share its one slot.
-    let local = local_model::LocalModel::new(config::local_model(&cfg, env));
-    // The local model as the company: every Claude session runs on it but the final reviewer (07.2-local-model.md).
-    if engine_choice.default == Some(config::Engine::Local) && local.enabled() {
-        retaskable_agent::engines::all_local::set_global(local.target());
-    }
-    let tag_list = log_runtime_settings(&cfg, &machine, &engine_choice, lane_count, env, &local);
+    let tag_list = log_runtime_settings(&cfg, &machine, &engine_choice, lane_count, env);
     // agent-settings.md section 4.4: off by default, 127.0.0.1 only; on with a password, every
     // address instead, so another computer on the local network can reach the settings page.
     let network_access = network::network_access(machine.network().as_ref(), env);
@@ -301,7 +295,6 @@ async fn run() -> Result<()> {
             port,
             default_port,
             listener,
-            local,
             secrets,
         },
         env,
@@ -348,7 +341,6 @@ struct ServeArgs<'a> {
     port: u16,
     default_port: u16,
     listener: tokio::net::TcpListener,
-    local: local_model::LocalModel,
     secrets: Arc<retaskable_agent::secrets::Secrets>,
 }
 
@@ -356,7 +348,6 @@ struct ServeArgs<'a> {
 /// and the settings/health HTTP server, until the server shuts down.
 async fn serve(args: ServeArgs<'_>, env: &Env) -> Result<()> {
     let ServeArgs {
-        local,
         dir,
         cfg,
         version,
@@ -384,15 +375,7 @@ async fn serve(args: ServeArgs<'_>, env: &Env) -> Result<()> {
         eprintln!("expertOnly and noExperts are both on: expert sessions only wins, and noExperts is ignored.");
     }
     let checks = runtime::setup_check_runner(env.clone());
-    let view = Arc::new(agent_view(
-        cfg,
-        tag_list.clone(),
-        version,
-        env,
-        dir,
-        &local,
-        checks.clone(),
-    ));
+    let view = Arc::new(agent_view(cfg, tag_list.clone(), version, env, dir, checks.clone()));
     runtime::spawn_lane_size_pollers(&cfg.projects, &view.lane_sizes, lane_count);
     // The computer's trust level for its projects' commands (auto-projects.md section 5.2): Guarded auto asks Claude on the cheap tier.
     {
@@ -409,6 +392,12 @@ async fn serve(args: ServeArgs<'_>, env: &Env) -> Result<()> {
     retaskable_agent::start_paused::apply(dir, env, &ids, |project, why| {
         view.paused.set(project, Some(why.to_string()));
     });
+    let old_local: Vec<(String, bool)> = cfg
+        .projects
+        .iter()
+        .map(|p| (p.id_or_derived(), config::was_local(dir, env, p.engines.as_ref())))
+        .collect();
+    retaskable_agent::start_paused::hold_old_local(&old_local, &view.paused);
     let http = retaskable_agent::http_client::build(Duration::from_secs(30));
     let cloud_urls = link::cloud_urls(cfg, env, build);
     let updater_slot = runtime::UpdaterSlot::default();
@@ -516,7 +505,6 @@ async fn serve(args: ServeArgs<'_>, env: &Env) -> Result<()> {
         projects: &cfg.projects,
         lane_count,
         concurrency: cfg.machine.concurrency,
-        local: local.clone(),
         poll_every: std::time::Duration::from_secs(config::poll_interval_sec(cfg, env).into()),
         backlog_url: &backlog::url(env),
         access: &access,
@@ -554,7 +542,6 @@ async fn serve(args: ServeArgs<'_>, env: &Env) -> Result<()> {
                 env: env.clone(),
                 cursor_models: config::cursor_models(cfg, env),
                 sessions: live.sessions().clone(),
-                local: local.clone(),
             };
             vec![
                 orchestrator::watch_run::WatchRuns::new() as Arc<dyn orchestrator::driver::RunStarter>,
@@ -574,7 +561,6 @@ async fn serve(args: ServeArgs<'_>, env: &Env) -> Result<()> {
                     max_turns: cfg.machine.max_turns,
                     machine: link::machine_name(env),
                     sessions: live.sessions().clone(),
-                    local: local.clone(),
                 }) as Arc<dyn orchestrator::driver::RunStarter>,
             ]
         } else {
@@ -586,7 +572,6 @@ async fn serve(args: ServeArgs<'_>, env: &Env) -> Result<()> {
                 config::engine_choice(cfg, env),
                 env.clone(),
                 config::cursor_models(cfg, env),
-                local.clone(),
             ) as Arc<dyn orchestrator::driver::DraftHost>
         }),
         jobs: acts.then(|| {
@@ -595,7 +580,6 @@ async fn serve(args: ServeArgs<'_>, env: &Env) -> Result<()> {
                 config::engine_choice(cfg, env),
                 env.clone(),
                 config::cursor_models(cfg, env),
-                local.clone(),
                 live.sessions().clone(),
             ) as Arc<dyn retaskable_agent::jobs::host::JobHost>
         }),
@@ -604,7 +588,6 @@ async fn serve(args: ServeArgs<'_>, env: &Env) -> Result<()> {
                 config::engine_choice(cfg, env),
                 env.clone(),
                 config::cursor_models(cfg, env),
-                local.clone(),
                 live.sessions().clone(),
                 cfg.machine.max_turns,
             ) as Arc<dyn orchestrator::driver::CiWatchHost>
@@ -618,7 +601,6 @@ async fn serve(args: ServeArgs<'_>, env: &Env) -> Result<()> {
                 config::cursor_models(cfg, env),
                 cfg.machine.budget.daily_usd,
                 view.clone(),
-                local.clone(),
             ) as Arc<dyn orchestrator::driver::AskHost>
         }),
         experts: acts.then(|| {
@@ -638,7 +620,6 @@ async fn serve(args: ServeArgs<'_>, env: &Env) -> Result<()> {
                 cfg.machine.max_resume_context_tokens,
                 config::cursor_models(cfg, env),
                 live.sessions().clone(),
-                local.clone(),
             ) as Arc<dyn orchestrator::driver::SessionStarter>
         }),
         max_resume_context_tokens: cfg.machine.max_resume_context_tokens,

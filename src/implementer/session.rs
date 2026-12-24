@@ -11,7 +11,7 @@ use serde_json::Value;
 use crate::backlog::Item;
 use crate::config::{CheckConfig, CodeGates, ProjectType};
 use crate::decisions::{Decision, decisions_text};
-use crate::engines::engine::{CursorOptions, Effort, EngineId, LocalTarget};
+use crate::engines::engine::{CursorOptions, EngineId};
 use crate::engines::{SessionResult, SessionSpec, SessionStart, describe_failure};
 
 use super::model::{ImplementerResult, implementer_result_schema};
@@ -43,7 +43,6 @@ pub struct Session<'a> {
     pub max_turns: Option<u32>,
     pub engine: Option<EngineId>,
     pub cursor: Option<CursorOptions>,
-    pub local: Option<LocalTarget>,
     pub sandbox: bool,
 }
 
@@ -126,10 +125,6 @@ fn piece_prompt<'a>(s: &Session<'a>, kind: RunKind, piece: &'a RunPiece) -> Piec
 /// already running (the follow-up text alone).
 pub fn session_spec(s: &Session<'_>, start: Start<'_>) -> Result<SessionSpec> {
     // A chore is small, whatever it's about (section 6.7).
-    let effort = match start {
-        Start::Chore { .. } => Effort::Low,
-        _ => Effort::default(),
-    };
     let (session_start, prompt) = match start {
         Start::Fresh => {
             let prompt = build_prompt(
@@ -187,9 +182,7 @@ pub fn session_spec(s: &Session<'_>, start: Start<'_>) -> Result<SessionSpec> {
         readonly: false,
         shell: true,
         cursor: s.cursor.clone(),
-        local: s.local.clone(),
         sandbox: s.sandbox,
-        effort,
     })
 }
 
@@ -345,7 +338,6 @@ mod tests {
             max_turns: None,
             engine: None,
             cursor: None,
-            local: None,
             sandbox: false,
         }
     }

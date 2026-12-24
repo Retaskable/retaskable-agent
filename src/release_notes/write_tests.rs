@@ -24,7 +24,6 @@ fn writer(model: &str) -> Writer<'static> {
         max_full_entries: 120,
         budget_usd: 0.5,
         model: model.to_string(),
-        local: None,
         engine: None,
         cursor: None,
         sandbox: false,
@@ -42,13 +41,6 @@ async fn no_session(_: SessionSpec) -> Result<SessionResult> {
 }
 
 // writer_model / check_range
-
-#[test]
-fn writer_model_follows_a_local_scout_tier_and_is_haiku_otherwise() {
-    assert_eq!(writer_model("local"), "local");
-    assert_eq!(writer_model("sonnet"), "haiku");
-    assert_eq!(writer_model("haiku"), "haiku");
-}
 
 #[test]
 fn check_range_answers_utc_instants_for_a_good_range() {
@@ -122,14 +114,14 @@ async fn the_models_answer_becomes_the_note() {
         "highlights": [{ "key": "item:1", "headline": "Charts for every tally", "text": "See it at a glance." }],
         "entries": [],
     });
-    let w = write_note(&sections, 1, &range(), &writer("local"), |spec| async move {
-        assert_eq!(spec.model, "local");
+    let w = write_note(&sections, 1, &range(), &writer("haiku"), |spec| async move {
+        assert_eq!(spec.model, "haiku");
         Ok(result(true, "success", Some(answer), None))
     })
     .await;
     assert!(w.markdown.contains("Charts for every tally"));
     assert!(w.markdown.contains("Charts arrived."));
-    assert_eq!(w.model, "local");
+    assert_eq!(w.model, "haiku");
     assert_eq!(w.cost_usd, 0.12);
     assert_eq!(w.counts.prs, 1);
     assert!(w.error.is_none());

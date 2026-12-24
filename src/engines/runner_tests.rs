@@ -4,8 +4,8 @@ use std::path::PathBuf;
 use serde_json::json;
 
 use super::*;
+use crate::engines::SessionStart;
 use crate::engines::claude::SessionReader;
-use crate::engines::{Effort, SessionStart};
 
 #[cfg(windows)]
 fn print_file_command(file: &Path) -> (PathBuf, Vec<String>) {
@@ -72,7 +72,7 @@ async fn run_spawn(
 /// both "a session printed this" tests below spawn.
 async fn read_printed_file(dir: &Path, out: &Path) -> SessionResult {
     let (bin, args) = print_file_command(out);
-    run_spawn(&bin, &args, dir, None, None, Box::new(SessionReader::new(false))).await
+    run_spawn(&bin, &args, dir, None, None, Box::new(SessionReader::default())).await
 }
 
 #[tokio::test]
@@ -105,7 +105,7 @@ async fn spawn_and_read_marks_a_process_that_wont_start() {
     let missing = dir.join("retaskable-no-such-claude");
     let err = spawn_and_read(
         spec(&missing, &[], &dir, None, Watch::default(), None),
-        Box::new(SessionReader::new(false)),
+        Box::new(SessionReader::default()),
         None,
     )
     .await
@@ -173,7 +173,7 @@ async fn spawn_and_read_kills_a_session_thats_been_silent_past_the_quiet_timeout
         dir.path(),
         None,
         Some(Duration::from_millis(300)),
-        Box::new(SessionReader::new(false)),
+        Box::new(SessionReader::default()),
     )
     .await;
     assert!(
@@ -200,7 +200,7 @@ async fn spawn_and_read_kills_a_silent_sessions_grandchild_too() {
         dir.path(),
         None,
         Some(Duration::from_millis(600)),
-        Box::new(SessionReader::new(false)),
+        Box::new(SessionReader::default()),
     )
     .await;
     assert!(!result.ok);
@@ -230,7 +230,7 @@ async fn spawn_and_read_reports_interrupted_when_something_outside_cuts_the_tree
     let (tx, rx) = tokio::sync::oneshot::channel();
     let run = spawn_and_read(
         spec(&bin, &args, dir.path(), None, Watch::default(), Some(tx)),
-        Box::new(SessionReader::new(false)),
+        Box::new(SessionReader::default()),
         None,
     );
     let cut = async move {
@@ -291,7 +291,7 @@ async fn spawn_and_read_resets_the_quiet_timer_on_every_line_not_just_a_result()
         dir.path(),
         None,
         Some(Duration::from_secs(3)),
-        Box::new(SessionReader::new(false)),
+        Box::new(SessionReader::default()),
     )
     .await;
     assert!(result.ok, "{:?}", result.error);
@@ -313,7 +313,7 @@ async fn run_chatty(secs: u32, watch: Watch) -> SessionResult {
     let dir = tempfile::tempdir().unwrap();
     let (bin, args) = chatty_command(secs);
     let spec = spec(&bin, &args, dir.path(), None, watch, None);
-    spawn_and_read(spec, Box::new(SessionReader::new(false)), None)
+    spawn_and_read(spec, Box::new(SessionReader::default()), None)
         .await
         .unwrap()
 }
@@ -461,8 +461,8 @@ impl Engine for ArgsEngine {
     fn prompt(&self, spec: &SessionSpec) -> String {
         spec.prompt.clone()
     }
-    fn reader(&self, spec: &SessionSpec) -> Box<dyn super::super::engine::EngineReader> {
-        Box::new(SessionReader::new(spec.model == "local"))
+    fn reader(&self, _spec: &SessionSpec) -> Box<dyn super::super::engine::EngineReader> {
+        Box::new(SessionReader::default())
     }
     fn summarize(&self, _event: &serde_json::Value, _at: i64) -> Vec<super::super::engine::SessionEvent> {
         unreachable!("not exercised by run_session")
@@ -496,9 +496,7 @@ fn a_budget_is_dropped_only_on_a_subscription() {
         readonly: false,
         shell: true,
         cursor: None,
-        local: None,
         sandbox: false,
-        effort: Effort::default(),
     };
     assert_eq!(uncapped_on(&spec, true).unwrap().budget_usd, 0.0);
     assert!(uncapped_on(&spec, false).is_none());
@@ -541,7 +539,7 @@ async fn spawn_and_read_tees_the_sessions_raw_lines_to_the_sink_after_opening_it
 
     spawn_and_read(
         spec(&bin, &args, dir.path(), None, Watch::default(), None),
-        Box::new(SessionReader::new(false)),
+        Box::new(SessionReader::default()),
         Some(file),
     )
     .await
@@ -624,29 +622,6 @@ async fn run_session_opens_the_sink_itself_so_a_transcript_reads_back_through_st
     let transcripts = crate::engines::transcripts::read_transcripts(data_dir.path(), "proj", "A1");
     assert_eq!(transcripts.len(), 1);
     assert!(transcripts[0].events.iter().any(|e| e.text == "Finished: done"));
-}
-
-#[test]
-fn a_claude_session_on_the_local_model_records_local_in_its_header_and_started_on_reads_it() {
-    let dir = tempfile::tempdir().unwrap();
-    let mut local = base_spec(dir.path());
-    local.local = Some(crate::engines::engine::LocalTarget {
-        base_url: "http://127.0.0.1:11436".into(),
-        model: "tiel-coder-35b".into(),
-    });
-    let sink = TranscriptSink {
-        path: crate::paths::run_dir(dir.path(), "proj", "A1").join("drafter.jsonl"),
-        lane: None,
-        append: false,
-        said: None,
-    };
-    open_sink(&sink, &local).unwrap();
-    let started = crate::engines::transcripts::started_on(dir.path(), "proj", "A1", "drafter").unwrap();
-    assert_eq!((started.engine, started.model.as_str()), (EngineId::Claude, "local"));
-    // Without a local target the header keeps the spec's model.
-    open_sink(&sink, &base_spec(dir.path())).unwrap();
-    let started = crate::engines::transcripts::started_on(dir.path(), "proj", "A1", "drafter").unwrap();
-    assert_eq!(started.model, "sonnet");
 }
 
 /// The most of `n` sessions on `model`/`engine` that ran at once. Each session logs `s` when it starts and `e` when it
@@ -770,24 +745,6 @@ fn meta_line_defaults_to_claude_and_leaves_out_a_missing_lane() {
     assert!(line.get("lane").is_none() && line.get("said").is_none());
 }
 
-#[test]
-fn meta_line_only_says_local_for_a_claude_session() {
-    let dir = tempfile::tempdir().unwrap();
-    let mut spec = base_spec(dir.path());
-    spec.local = Some(crate::engines::engine::LocalTarget {
-        base_url: "http://127.0.0.1:11436".into(),
-        model: "tiel-coder-35b".into(),
-    });
-    let model_of = |spec: &SessionSpec| {
-        let v: serde_json::Value = serde_json::from_str(&meta_line(spec, &no_sink())).unwrap();
-        v["model"].as_str().unwrap().to_string()
-    };
-    spec.engine = Some(EngineId::Claude);
-    assert_eq!(model_of(&spec), "local");
-    spec.engine = Some(EngineId::Codex);
-    assert_eq!(model_of(&spec), spec.model);
-}
-
 /// OpenCode works in `$PWD` rather than its real working folder, so a session's `PWD` is its own folder, never the
 /// agent's.
 #[cfg(unix)]
@@ -812,7 +769,7 @@ async fn a_session_s_pwd_is_its_own_folder_not_the_agents() {
     assert_ne!(std::env::var("PWD").ok().as_deref(), lane.to_str());
     spawn_and_read(
         spec(&bin, &args, &lane, None, Watch::default(), None),
-        Box::new(SessionReader::new(false)),
+        Box::new(SessionReader::default()),
         Some(file),
     )
     .await

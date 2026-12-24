@@ -305,7 +305,6 @@ async fn review(
         env: &ctx.env,
         cursor_models: &ctx.cursor_models,
         bin: &placed.bin,
-        local: &ctx.local,
         sessions: &ctx.sessions,
         context: None,
         label: &item.id,

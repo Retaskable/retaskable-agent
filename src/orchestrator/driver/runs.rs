@@ -765,13 +765,8 @@ impl ProjectLoop {
     /// Which engines are out now and which this computer runs
     /// (docs/specs/engines/03-choosing-the-engine.md sections 3.2 and 3.5).
     fn start_rules(&self, pool: &LanePool, shared: &Shared<'_>, now: Instant) -> StartRules {
-        let mut out = engines_out(shared.engine_limits, *shared.claude_signed_out_until, now);
-        let mut fall = engines_out_for_fall_over(shared.engine_limits, *shared.claude_signed_out_until, now);
-        if Self::limit_fallback(shared) {
-            // Claude's usage limit holds nothing: its runs start on the local model.
-            out.remove(&EngineId::Claude);
-            fall.remove(&EngineId::Claude);
-        }
+        let out = engines_out(shared.engine_limits, *shared.claude_signed_out_until, now);
+        let fall = engines_out_for_fall_over(shared.engine_limits, *shared.claude_signed_out_until, now);
         let used = engines_used_here(
             &shared.links.engine_choice,
             self.project.engines.as_ref(),

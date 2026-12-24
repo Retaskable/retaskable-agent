@@ -65,7 +65,7 @@ fn the_view_is_every_machine_setting_in_computer_views_shapes() {
             "concurrency": 4, "modelConcurrency": { "opus": 2, "sonnet": 4 },
             "pollIntervalSec": 20, "port": 4800,
             "models": { "opusAbovePct": 60, "sonnetAbovePct": 30, "pauseBelowPct": 10 },
-            "local": { "enabled": true, "model": "qwen", "server": "10.0.0.5:8080" },
+            "local": { "enabled": false, "model": "", "server": "" },
             "dailyUsd": 12.5,
             "cursorModels": { "top": "gpt-5", "implementer": "", "scout": "" },
             "tiers": { "smart": { "engine": "cursor", "model": "gpt-5" }, "fast": { "engine": "cursor", "model": "auto" } },
@@ -167,10 +167,7 @@ fn an_empty_config_reads_as_the_defaults_and_leaves_the_optional_keys_out() {
         assert!(!v.contains_key(absent), "{absent}");
     }
     assert_eq!(v["port"], 4701, "the build's own default port");
-    assert_eq!(
-        v["local"],
-        json!({ "enabled": false, "model": "", "server": "localhost:11436" })
-    );
+    assert_eq!(v["local"], json!({ "enabled": false, "model": "", "server": "" }));
     assert_eq!(v["engines"]["default"], "claude");
     assert_eq!(v["cloud"], "https://retaskable.com");
 }

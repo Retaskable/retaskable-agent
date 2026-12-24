@@ -108,7 +108,7 @@ impl EngineLimits {
     }
 
     /// At the weekly cutoff (`tiers::week_cutoff_until`) Claude is out for engine fall-over until the week's reset:
-    /// another engine, or the local model, takes the session ([`Self::week_cut_off`]). It holds nothing back: the
+    /// another engine takes the session ([`Self::week_cut_off`]). It holds nothing back: the
     /// store's `wait` decides whether work starts. A weekly `rejected` window is the host's own limit, so it also
     /// limits Claude ([`Self::hit`]). Whether `usage` is at the cutoff.
     pub fn cut_off_for_week(&self, usage: &serde_json::Value) -> bool {

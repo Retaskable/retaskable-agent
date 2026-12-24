@@ -137,7 +137,7 @@ impl ProjectLoop {
         // The old claim's rule for taking work: a free lane that may start, a session slot, and the model's cap not full;
         // and nothing while this computer's pause or the store's is on, or the store's is unknown (it fails closed).
         let gate = StartGate::new(self, lanes, shared);
-        let model_full = self.model_full(starter) || self.local_queue_full(shared);
+        let model_full = self.model_full(starter);
         let asks = (self.decide_gated(lanes, shared, &gate, model_full)).contains(&Action::AskForWork);
         // A nearly full disk comes first (docs/specs/docker.md section 10): `refused` is what the board shows.
         let mut refused = crate::disk::held()

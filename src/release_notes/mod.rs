@@ -7,10 +7,10 @@
 //!
 //! [`write_note`] is the session half of the TypeScript agent's `generate`/`write`: after [`check_range`] and
 //! [`gather`]/[`group`], it builds the read-only, ephemeral `writer` session (`release_notes_result_schema()`,
-//! `build_prompt(...)`, `budget.release_notes_usd`, [`writer_model`] of the scouts' tier) and runs it through the
+//! `build_prompt(...)`, `budget.release_notes_usd`, [`writer_model`]) and runs it through the
 //! caller's [`crate::engines::runner::run_session`], falling back to the plain list when it fails. `saved` reads the
 //! notes the store keeps (`releases_get`); it offers the store nothing. Nothing calls
-//! any of it yet: the command that asks for a note, the tier and whether the local model is free come with the
+//! any of it yet: the command that asks for a note, and the tier come with the
 //! orchestrator loop and the cloud link's commands. The playtest-fix split waits for the agent's own chores.
 //!
 //! Split by responsibility, each piece with its own tests: `model` holds the plain data types,

@@ -189,7 +189,7 @@ pub struct Item {
     /// The item's size (`S`, `M`, `L`, `XL`) when the store sends one; `L` and `XL` keep `opus` (`implementer_model`).
     #[serde(default)]
     pub size: Option<String>,
-    /// The tier the store names for the session this claim starts (`opus`, `sonnet` or `local`,
+    /// The tier the store names for the session this claim starts (`opus` or `sonnet`,
     /// agent/07.1-model-tiers.md); set from the `claim_next` answer's `tier`, `None` when it sent none.
     #[serde(default)]
     pub tier: Option<String>,

@@ -122,7 +122,6 @@ mod tests {
             cwd,
             budget_usd: 1.0,
             model: "m".to_string(),
-            local: None,
             engine: None,
             cursor: None,
             sandbox: false,
@@ -270,7 +269,7 @@ mod tests {
         let (_root, repo) = lane(50);
         let info = parse_scout_info(INFO).unwrap();
         // The model detection this replaces would call the reviewer a scout and a scout the reviewer.
-        let input = stage_input(&repo, &info, ("opus", "local"), "");
+        let input = stage_input(&repo, &info, ("opus", "haiku"), "");
         let seen = Mutex::new(Vec::new());
         review_lane(&repo, &input, |role, spec: SessionSpec| {
             seen.lock().unwrap().push((role, spec.model));
@@ -285,7 +284,7 @@ mod tests {
         .unwrap();
         let seen = seen.into_inner().unwrap();
         let (last, scouts) = seen.split_last().unwrap();
-        assert_eq!(last, &(Role::Reviewer, "local".to_string()));
+        assert_eq!(last, &(Role::Reviewer, "haiku".to_string()));
         assert!(!scouts.is_empty() && scouts.iter().all(|s| s == &(Role::Scout, "opus".to_string())));
     }
 }

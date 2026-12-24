@@ -20,7 +20,7 @@ use crate::engines::{Role, TranscriptSink, describe_failure, engine_for, engine_
 use crate::env::Env;
 use crate::ideas::ask_error::AskError;
 use crate::implementer::{Interrupted, publish};
-use crate::tiers::{LOCAL, SONNET, floor};
+use crate::tiers::SONNET;
 use crate::{draft_worktree, paths};
 
 const TEMPLATE: &str = include_str!("../../prompts/drafter.md");
@@ -30,24 +30,15 @@ pub struct ClaudeDrafts {
     choice: EngineChoiceConfig,
     env: Env,
     cursor_models: CursorModels,
-    /// The computer's local model, for the tier ladder.
-    local: crate::local_model::LocalModel,
 }
 
 impl ClaudeDrafts {
-    pub fn new(
-        data_dir: PathBuf,
-        choice: EngineChoiceConfig,
-        env: Env,
-        cursor_models: CursorModels,
-        local: crate::local_model::LocalModel,
-    ) -> Arc<Self> {
+    pub fn new(data_dir: PathBuf, choice: EngineChoiceConfig, env: Env, cursor_models: CursorModels) -> Arc<Self> {
         Arc::new(Self {
             data_dir,
             choice,
             env,
             cursor_models,
-            local,
         })
     }
 }
@@ -58,13 +49,6 @@ impl ClaudeDrafts {
             .get("RETASKABLE_GH")
             .map_or_else(|| PathBuf::from("gh"), PathBuf::from)
     }
-}
-
-/// The model named in the first line of the draft's `drafter.jsonl`, if it can be read.
-fn started_on_drafter(data_dir: &Path, project: &str, draft_id: &str) -> Option<String> {
-    let text = std::fs::read_to_string(paths::run_dir(data_dir, project, draft_id).join("drafter.jsonl")).ok()?;
-    let meta: serde_json::Value = serde_json::from_str(text.lines().next()?).ok()?;
-    meta.get("model")?.as_str().map(str::to_string)
 }
 
 impl DraftHost for ClaudeDrafts {
@@ -79,23 +63,18 @@ impl DraftHost for ClaudeDrafts {
     }
 
     fn run(&self, job: DraftJob) -> BoxFuture<'static, Result<DrafterResult>> {
-        let (data_dir, choice, env, cursor_models, local) = (
+        let (data_dir, choice, env, cursor_models) = (
             self.data_dir.clone(),
             self.choice.clone(),
             self.env.clone(),
             self.cursor_models.clone(),
-            self.local.clone(),
         );
         Box::pin(async move {
             let project = &job.project;
-            // The local model places as Claude Code with no local target, like `place` says.
-            let chosen = match start_engine(
+            let chosen = start_engine(
                 job.engine,
                 engine_for(&choice, project.engines.as_ref(), Role::Drafter, None),
-            ) {
-                Engine::Local => Engine::Claude,
-                other => other,
-            };
+            );
             let placed = place(chosen, Role::Drafter, &env, &cursor_models).map_err(anyhow::Error::msg)?;
             let draft = &job.draft;
             let themes = draft.intake.as_ref().map(|i| i.themes.clone()).unwrap_or_default();
@@ -113,31 +92,13 @@ impl DraftHost for ClaudeDrafts {
             .filter(|t| !t.is_empty())
             .collect::<Vec<_>>()
             .join("\n\n");
-            let up = local.ladder_for(chosen == Engine::Claude);
-            // A resumed Claude drafter stays on the backend its transcript's first line names (read before the new
-            // session rewrites it): a local one goes back to the model while it's up, else to its Anthropic tier; an
-            // Anthropic one, or one with no readable header, never goes local.
-            let resumed = job.resume && chosen == Engine::Claude;
-            let tier = if resumed
-                && up
-                && started_on_drafter(&data_dir, &project.id_or_derived(), &draft.id).is_some_and(|m| m == LOCAL)
-            {
-                LOCAL
-            } else {
-                let ladder = up && !resumed;
-                drafter_tier(
-                    draft.request.as_deref().unwrap_or(""),
-                    floor(SONNET, !resumed && job.sessions.claude_at_limit(), ladder),
-                )
-            };
+            let tier = drafter_tier(draft.request.as_deref().unwrap_or(""), SONNET);
             let retried = !job.resume && draft.other.get("retried").and_then(serde_json::Value::as_bool) == Some(true);
             let retry = if retried {
                 retry_text(failure_reason(draft).as_deref())
             } else {
                 String::new()
             };
-            // Held until the session ends.
-            let claimed = local.claim(tier).await;
             let request =
                 crate::issues::finish::drafter_request(draft.issue.as_ref(), draft.request.as_deref().unwrap_or(""));
             let mut back: Option<String> = None;
@@ -154,7 +115,6 @@ impl DraftHost for ClaudeDrafts {
                         tier,
                         budget: &project.budget,
                         cwd: &job.dir,
-                        local: claimed.as_ref().map(|(_, target)| target.clone()),
                         cursor: placed.cursor.clone().map(|c| with_project(project, c)),
                     },
                     match &back {
@@ -361,13 +321,7 @@ mod tests {
             top: Some("gpt-5".into()),
             ..Default::default()
         };
-        let host = ClaudeDrafts::new(
-            root.join("data"),
-            choice,
-            env,
-            models,
-            crate::local_model::LocalModel::off(),
-        );
+        let host = ClaudeDrafts::new(root.join("data"), choice, env, models);
         let job = |session_id: &str, resume: bool| DraftJob {
             engine: None,
             project: project_in(&root, &repo),
@@ -398,8 +352,8 @@ mod tests {
     const CLAUDE_DONE: &str = r#"{"type":"result","subtype":"success","is_error":false,"structured_output":{"status":"pr_opened","summary":"s"},"session_id":"chat-1"}"#;
 
     /// Runs a resumed drafter whose earlier `drafter.jsonl` header names `header` (none when `None`) with the usage at
-    /// 2% left, on `local`; returns the model the new transcript's header records and the claude stub's arguments.
-    async fn resumed_drafter(header: Option<&str>, local: crate::local_model::LocalModel) -> (String, String) {
+    /// 2% left; returns the model the new transcript's header records and the claude stub's arguments.
+    async fn resumed_drafter(header: Option<&str>) -> (String, String) {
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path().to_path_buf();
         let repo = crate::test_support::repo_with_origin(&root);
@@ -411,7 +365,7 @@ mod tests {
             let meta = serde_json::json!({ "type": "retaskable_meta", "model": model, "engine": "claude", "at": 1 });
             std::fs::write(run.join("drafter.jsonl"), format!("{meta}\n")).unwrap();
         }
-        let host = ClaudeDrafts::new(root.join("data"), Default::default(), env, Default::default(), local);
+        let host = ClaudeDrafts::new(root.join("data"), Default::default(), env, Default::default());
         let usage = serde_json::json!({ "status": "allowed", "utilization": 0.98, "resetsAt": 4_000_000_000_i64 });
         host.run(DraftJob {
             engine: None,
@@ -434,24 +388,14 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_resumed_local_drafter_goes_back_to_the_model_while_it_is_up_and_to_anthropic_when_it_is_down() {
-        let (model, _) = resumed_drafter(Some("local"), crate::local_model::LocalModel::up()).await;
-        assert_eq!(model, "local");
-        let down = crate::local_model::LocalModel::up();
-        down.set_up(false);
-        let (model, args) = resumed_drafter(Some("local"), down).await;
-        assert_eq!(model, "sonnet");
-        assert!(
-            args.contains("--model sonnet") && args.contains("--resume chat-1"),
-            "{args}"
-        );
-    }
-
-    #[tokio::test]
-    async fn a_resumed_anthropic_drafter_or_one_with_no_header_never_takes_the_local_model() {
-        for header in [Some("sonnet"), Some("opus"), None] {
-            let (model, _) = resumed_drafter(header, crate::local_model::LocalModel::up()).await;
-            assert_ne!(model, "local", "{header:?}");
+    async fn a_resumed_drafter_is_on_its_tier_whatever_its_header_names() {
+        for header in [Some("sonnet"), Some("opus"), Some("local"), None] {
+            let (model, args) = resumed_drafter(header).await;
+            assert_eq!(model, "sonnet", "{header:?}");
+            assert!(
+                args.contains("--model sonnet") && args.contains("--resume chat-1"),
+                "{args}"
+            );
         }
     }
 
@@ -461,13 +405,7 @@ mod tests {
         let root = dir.path().to_path_buf();
         let repo = crate::test_support::repo_with_origin(&root);
         let env = crate::test_support::stub_engines(&root, answer, "", &[]);
-        let host = ClaudeDrafts::new(
-            root.join("data"),
-            Default::default(),
-            env,
-            Default::default(),
-            crate::local_model::LocalModel::off(),
-        );
+        let host = ClaudeDrafts::new(root.join("data"), Default::default(), env, Default::default());
         let result = host
             .run(DraftJob {
                 engine: None,
@@ -522,13 +460,7 @@ mod tests {
         let go = root.join("go");
         let step = format!("while [ ! -f '{}' ]; do sleep 0.05; done", go.display());
         let env = crate::test_support::stub_engines(&root, DONE, &step, &[]);
-        let host = ClaudeDrafts::new(
-            root.join("data"),
-            Default::default(),
-            env,
-            Default::default(),
-            crate::local_model::LocalModel::off(),
-        );
+        let host = ClaudeDrafts::new(root.join("data"), Default::default(), env, Default::default());
         let sessions = Sessions::default();
         let job = DraftJob {
             engine: None,
@@ -576,7 +508,6 @@ pub(crate) async fn ask_session(
         schema,
         std::env::temp_dir(),
         budget,
-        None,
         None,
         false,
         false,

@@ -74,7 +74,6 @@ pub mod lanes;
 pub mod lighthouse;
 pub mod link;
 pub mod link_beacon;
-pub mod local_model;
 pub mod looks;
 pub mod low_priority;
 pub mod main_ci;

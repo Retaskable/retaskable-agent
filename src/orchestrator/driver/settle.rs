@@ -870,7 +870,6 @@ impl Machine {
                         &mut self.pool,
                         &mut Shared {
                             links: &self.links,
-                            local: &self.local,
                             own_failure: &mut self.own_failure,
                             claude_signed_out_until: &mut self.claude_signed_out_until,
                             engine_limits: &mut self.engine_limits,

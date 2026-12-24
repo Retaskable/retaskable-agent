@@ -862,7 +862,7 @@ impl ProjectLoop {
         self.remember(item_id, Some(lane), Some((session_id.clone(), engine)), context_tokens);
         self.save_leases();
         self.report_progress(shared.links, item_id).await;
-        let takeover = self.takeover_unless_local(pool, shared, (item_id, &session_id, engine));
+        let takeover = self.takeover(pool, shared, engine);
         let request = StartRequest {
             project: self.id.clone(),
             item_id: item_id.to_string(),

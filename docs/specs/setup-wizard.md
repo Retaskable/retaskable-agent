@@ -97,7 +97,7 @@ Nothing the settings page may not already do (agent-settings.md): save settings 
 5. **Paused.** A project added by the wizard starts paused. Step 4 marks each project **Paused** or **Working** and a paused one has **Start working on it**, which is the page's Resume (`POST /api/projects/{id}/paused` `{ "paused": false }`, agent-settings.md 4.7). The step's words and the **Done** step say so plainly: with every project paused, Done is still set up but reads "This computer is set up, but every project is paused, so it is not working on anything yet" (`data.allPaused`). Under **Needs attention** a paused project was said twice (the alert, then the orchestrator line "paused: would do nothing"); the orchestrator block now skips a paused project.
 6. **The header** is the name, a state pill, one short line and **Restart**; the details are under **Details** (agent-settings.md 4.5).
 7. **Engines and models** are one section: the company and the Smart, Fast and Cheap models (engines/03-choosing-the-engine.md section 3.0, agent-settings.md 3.1), with the older per-kind and per-lane keys migrated.
-8. **Local model** is shown only while `local` is the company (or the local model is on); **Cursor's models** is folded into the tier models.
+8. There is no **Local model** (removed, [agent/07.2-local-model.md](agent/07.2-local-model.md)); **Cursor's models** is folded into the tier models.
 9. **The CI runner's Repos to check** is off the page (its repos are the agent's projects); `repos` and `AGENT_CI_REPO` stay as a hidden override for a server-only runner.
 10. **Secrets** are one **Secrets** tab shared by both programs, each row saying which program uses it; the CI runner's own Secrets section is only on a server-only runner's page (agent-settings.md 4.5).
 

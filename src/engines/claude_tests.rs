@@ -113,14 +113,6 @@ fn build_args_adds_the_budget_cap_only_when_positive() {
 }
 
 #[test]
-fn build_args_never_caps_a_local_sessions_budget() {
-    let dir = tempfile::tempdir().unwrap();
-    let mut spec = local_spec(dir.path());
-    spec.budget_usd = 5.0;
-    assert!(!build_args(&spec).contains(&"--max-budget-usd".to_string()));
-}
-
-#[test]
 fn build_args_adds_max_turns_when_set() {
     let dir = tempfile::tempdir().unwrap();
     let mut spec = base_spec(dir.path());
@@ -213,6 +205,7 @@ fn session_env_disables_claude_ai_connectors_and_sets_the_compact_window() {
     let env = session_env(&base_spec(dir.path()));
     assert!(env.contains(&("ENABLE_CLAUDEAI_MCP_SERVERS".to_string(), "false".to_string())));
     assert!(env.contains(&("CLAUDE_CODE_AUTO_COMPACT_WINDOW".to_string(), "200000".to_string())));
+    assert!(env.contains(&("CLAUDE_CODE_FORWARD_SUBAGENT_TEXT".to_string(), "1".to_string())));
 }
 
 #[test]
@@ -224,59 +217,6 @@ fn session_env_overwrites_the_cloudflare_token_so_nothing_can_deploy() {
             .any(|(k, v)| k == "CLOUDFLARE_API_TOKEN" && v == NO_DEPLOY_TOKEN)
     );
     assert!(env.iter().any(|(k, v)| k == "CF_API_TOKEN" && v == NO_DEPLOY_TOKEN));
-}
-
-fn local_spec(dir: &Path) -> SessionSpec {
-    let mut spec = base_spec(dir);
-    spec.model = "local".to_string();
-    spec.local = Some(LocalTarget {
-        base_url: "http://localhost:11436".to_string(),
-        model: "tiel-coder-35b".to_string(),
-    });
-    spec
-}
-
-#[test]
-fn local_target_only_agrees_the_session_is_local_when_both_signals_do() {
-    let dir = tempfile::tempdir().unwrap();
-    // A `local` target carried over onto a session whose model isn't actually "local": not local.
-    let mut mismatched_model = local_spec(dir.path());
-    mismatched_model.model = "opus".to_string();
-    assert!(local_target(&mismatched_model).is_none());
-    // `model == "local"` with no server configured: not local either, since there's nowhere
-    // for the session's environment to actually point.
-    let mut no_target = local_spec(dir.path());
-    no_target.local = None;
-    assert!(local_target(&no_target).is_none());
-    assert!(local_target(&local_spec(dir.path())).is_some());
-}
-
-#[test]
-fn session_env_points_a_local_session_at_the_local_server_and_skips_cloud_only_vars() {
-    let dir = tempfile::tempdir().unwrap();
-    let env = session_env(&local_spec(dir.path()));
-    assert!(env.contains(&("ANTHROPIC_BASE_URL".to_string(), "http://localhost:11436".to_string())));
-    assert!(env.contains(&("CLAUDE_CODE_DISABLE_BACKGROUND_TASKS".to_string(), "1".to_string())));
-    assert!(env.contains(&("ANTHROPIC_AUTH_TOKEN".to_string(), "local".to_string())));
-    assert!(env.contains(&("CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC".to_string(), "1".to_string())));
-    let model_vars = [
-        "ANTHROPIC_DEFAULT_OPUS_MODEL",
-        "ANTHROPIC_DEFAULT_SONNET_MODEL",
-        "ANTHROPIC_DEFAULT_HAIKU_MODEL",
-        "ANTHROPIC_SMALL_FAST_MODEL",
-        "CLAUDE_CODE_SUBAGENT_MODEL",
-    ];
-    assert!(
-        model_vars
-            .iter()
-            .all(|var| env.contains(&(var.to_string(), "tiel-coder-35b".to_string())))
-    );
-    assert!(env.contains(&("ENABLE_CLAUDEAI_MCP_SERVERS".to_string(), "false".to_string())));
-    assert!(
-        env.iter()
-            .any(|(k, v)| k == "CLOUDFLARE_API_TOKEN" && v == NO_DEPLOY_TOKEN)
-    );
-    assert!(!env.iter().any(|(k, _)| k == "CLAUDE_CODE_AUTO_COMPACT_WINDOW"));
 }
 
 // sandbox_supported / sandbox_enabled / sandbox_settings / build_args sandbox
@@ -330,35 +270,11 @@ fn build_args_turns_on_the_sandbox_as_the_very_last_flag_when_the_session_is_san
     assert_eq!(settings["sandbox"]["autoAllowBashIfSandboxed"], json!(true));
 }
 
-#[test]
-fn build_args_starts_a_local_session_with_model_sonnet() {
-    let dir = tempfile::tempdir().unwrap();
-    let args = build_args(&local_spec(dir.path()));
-    let idx = args.iter().position(|a| a == "--model").unwrap();
-    assert_eq!(args[idx + 1], "sonnet");
-}
-
-#[test]
-fn build_args_sets_the_effort_on_a_local_session_only() {
-    let dir = tempfile::tempdir().unwrap();
-    let mut spec = local_spec(dir.path());
-    for (effort, name) in [(Effort::Low, "low"), (Effort::Medium, "medium"), (Effort::High, "high")] {
-        spec.effort = effort;
-        let args = build_args(&spec);
-        let idx = args.iter().position(|a| a == "--effort").unwrap();
-        assert_eq!(args[idx + 1], name);
-    }
-    let mut cloud = base_spec(dir.path());
-    cloud.effort = Effort::Low;
-    let args = build_args(&cloud);
-    assert!(!args.contains(&"--effort".to_string()) && !args.contains(&"--agents".to_string()));
-}
-
 // SessionReader::line / result_of
 
 #[test]
 fn reader_returns_the_structured_result_from_a_successful_run() {
-    let mut r = SessionReader::new(false);
+    let mut r = SessionReader::default();
     let line = r#"{"type":"result","subtype":"success","is_error":false,"structured_output":{"status":"pr_opened"},"total_cost_usd":2.5,"session_id":"abc"}"#;
     let result = r.line(line, "known").unwrap();
     assert!(result.ok);
@@ -371,7 +287,7 @@ fn reader_returns_the_structured_result_from_a_successful_run() {
 
 #[test]
 fn reader_reports_the_results_token_counts_and_none_when_it_has_no_usage() {
-    let mut r = SessionReader::new(false);
+    let mut r = SessionReader::default();
     let line = r#"{"type":"result","subtype":"success","is_error":false,"structured_output":{},"usage":{"input_tokens":7,"output_tokens":3,"cache_read_input_tokens":100,"cache_creation_input_tokens":20}}"#;
     let tokens = r.line(line, "known").unwrap().tokens;
     assert_eq!(
@@ -382,14 +298,14 @@ fn reader_reports_the_results_token_counts_and_none_when_it_has_no_usage() {
             cache: 120
         })
     );
-    let mut r = SessionReader::new(false);
+    let mut r = SessionReader::default();
     let line = r#"{"type":"result","subtype":"success","is_error":false,"structured_output":{}}"#;
     assert_eq!(r.line(line, "known").unwrap().tokens, None);
 }
 
 #[test]
 fn reader_falls_back_to_the_known_session_id_when_the_event_has_none() {
-    let mut r = SessionReader::new(false);
+    let mut r = SessionReader::default();
     let line = r#"{"type":"result","subtype":"success","is_error":false,"structured_output":{}}"#;
     let result = r.line(line, "known-id").unwrap();
     assert_eq!(result.session_id, "known-id");
@@ -397,7 +313,7 @@ fn reader_falls_back_to_the_known_session_id_when_the_event_has_none() {
 
 #[test]
 fn reader_reports_missing_structured_output_as_an_error() {
-    let mut r = SessionReader::new(false);
+    let mut r = SessionReader::default();
     let line = r#"{"type":"result","subtype":"success","is_error":false,"structured_output":null,"session_id":"abc"}"#;
     let result = r.line(line, "known").unwrap();
     assert!(!result.ok);
@@ -406,7 +322,7 @@ fn reader_reports_missing_structured_output_as_an_error() {
 
 #[test]
 fn reader_joins_the_errors_array_when_the_run_failed() {
-    let mut r = SessionReader::new(false);
+    let mut r = SessionReader::default();
     let line = r#"{"type":"result","subtype":"error_during_execution","is_error":true,"errors":["No conversation found with session ID: x"],"session_id":"abc"}"#;
     let result = r.line(line, "known").unwrap();
     assert!(!result.ok);
@@ -419,7 +335,7 @@ fn reader_joins_the_errors_array_when_the_run_failed() {
 
 #[test]
 fn reader_falls_back_to_the_result_string_when_there_is_no_errors_array() {
-    let mut r = SessionReader::new(false);
+    let mut r = SessionReader::default();
     let line = r#"{"type":"result","subtype":"success","is_error":true,"result":"boom","session_id":"abc"}"#;
     let result = r.line(line, "known").unwrap();
     assert!(!result.ok);
@@ -437,7 +353,7 @@ fn reader_falls_back_to_the_result_string_when_there_is_no_errors_array() {
 
 #[test]
 fn reader_falls_back_to_the_subtype_when_a_failed_run_has_no_errors_or_result_string() {
-    let mut r = SessionReader::new(false);
+    let mut r = SessionReader::default();
     let line = r#"{"type":"result","subtype":"error_during_execution","is_error":true,"session_id":"abc"}"#;
     let result = r.line(line, "known").unwrap();
     assert!(!result.ok);
@@ -447,7 +363,7 @@ fn reader_falls_back_to_the_subtype_when_a_failed_run_has_no_errors_or_result_st
 
 #[test]
 fn reader_requires_subtype_success_for_ok_even_with_structured_output() {
-    let mut r = SessionReader::new(false);
+    let mut r = SessionReader::default();
     let line = r#"{"type":"result","subtype":"error_max_turns","is_error":false,"structured_output":{"status":"pr_opened"},"session_id":"abc"}"#;
     let result = r.line(line, "known").unwrap();
     assert!(!result.ok);
@@ -458,13 +374,13 @@ fn reader_requires_subtype_success_for_ok_even_with_structured_output() {
 
 #[test]
 fn reader_ignores_non_result_events() {
-    let mut r = SessionReader::new(false);
+    let mut r = SessionReader::default();
     assert!(r.line(r#"{"type":"system","subtype":"init"}"#, "known").is_none());
 }
 
 #[test]
 fn reader_tracks_context_tokens_from_the_sessions_own_turns_only() {
-    let mut r = SessionReader::new(false);
+    let mut r = SessionReader::default();
     r.line(
         r#"{"type":"assistant","parent_tool_use_id":"tool-1","message":{"usage":{"input_tokens":999999}}}"#,
         "known",
@@ -510,7 +426,7 @@ fn reader_tracks_context_tokens_from_the_sessions_own_turns_only() {
 
 #[test]
 fn reader_keeps_the_latest_rate_limit_info_as_usage() {
-    let mut r = SessionReader::new(false);
+    let mut r = SessionReader::default();
     r.line(
         r#"{"type":"rate_limit_event","rate_limit_info":{"status":"allowed","resetsAt":1000,"rateLimitType":"five_hour"}}"#,
         "known",
@@ -533,7 +449,7 @@ fn reader_keeps_the_latest_rate_limit_info_as_usage() {
 
 #[test]
 fn reader_reports_no_usage_when_the_stream_never_sent_a_rate_limit_event() {
-    let mut r = SessionReader::new(false);
+    let mut r = SessionReader::default();
     let result = r
         .line(
             r#"{"type":"result","subtype":"success","is_error":false,"structured_output":{},"session_id":"abc"}"#,
@@ -545,7 +461,7 @@ fn reader_reports_no_usage_when_the_stream_never_sent_a_rate_limit_event() {
 
 #[test]
 fn reader_ignores_a_rate_limit_event_with_no_info() {
-    let mut r = SessionReader::new(false);
+    let mut r = SessionReader::default();
     assert!(
         r.line(r#"{"type":"rate_limit_event","rate_limit_info":null}"#, "known")
             .is_none()
@@ -561,7 +477,7 @@ fn reader_ignores_a_rate_limit_event_with_no_info() {
 
 #[test]
 fn no_result_still_carries_the_usage_seen_before_the_crash() {
-    let mut r = SessionReader::new(false);
+    let mut r = SessionReader::default();
     r.line(
         r#"{"type":"rate_limit_event","rate_limit_info":{"status":"rejected"}}"#,
         "known",
@@ -574,7 +490,7 @@ fn no_result_still_carries_the_usage_seen_before_the_crash() {
 
 #[test]
 fn no_result_names_the_exit_code_and_tails_the_trimmed_stderr() {
-    let r = SessionReader::new(false);
+    let r = SessionReader::default();
     let long_stderr = format!("  {}  ", "x".repeat(2000));
     let result = r.no_result(Some(1), &long_stderr, "known");
     assert!(!result.ok);
@@ -602,7 +518,7 @@ fn error_result_line(extra: &str) -> String {
 
 #[test]
 fn reader_marks_a_run_out_sign_in_as_signed_out() {
-    let mut r = SessionReader::new(false);
+    let mut r = SessionReader::default();
     let result = r
         .line(
             &error_result_line(
@@ -614,7 +530,7 @@ fn reader_marks_a_run_out_sign_in_as_signed_out() {
     assert!(result.signed_out);
     assert!(!result.limit_hit);
 
-    let mut r = SessionReader::new(false);
+    let mut r = SessionReader::default();
     let result = r
         .line(
             r#"{"type":"result","subtype":"error_during_execution","is_error":true,"errors":["Not logged in · Please run /login"],"session_id":"s1"}"#,
@@ -623,7 +539,7 @@ fn reader_marks_a_run_out_sign_in_as_signed_out() {
         .unwrap();
     assert!(result.signed_out);
 
-    let mut r = SessionReader::new(false);
+    let mut r = SessionReader::default();
     let result = r
         .line(
             &error_result_line(
@@ -634,13 +550,13 @@ fn reader_marks_a_run_out_sign_in_as_signed_out() {
         .unwrap();
     assert!(result.signed_out);
 
-    let result = SessionReader::new(false).no_result(Some(1), "Invalid API key · Please run /login", "s1");
+    let result = SessionReader::default().no_result(Some(1), "Invalid API key · Please run /login", "s1");
     assert!(result.signed_out, "from stderr");
 }
 
 #[test]
-fn reader_does_not_mark_a_limit_budget_ordinary_error_or_local_as_signed_out() {
-    let mut r = SessionReader::new(false);
+fn reader_does_not_mark_a_limit_budget_or_ordinary_error_as_signed_out() {
+    let mut r = SessionReader::default();
     let result = r
         .line(
             r#"{"type":"result","subtype":"success","is_error":true,"api_error_status":429,"result":"limit","session_id":"s1"}"#,
@@ -650,7 +566,7 @@ fn reader_does_not_mark_a_limit_budget_ordinary_error_or_local_as_signed_out() {
     assert!(result.limit_hit);
     assert!(!result.signed_out);
 
-    let mut r = SessionReader::new(false);
+    let mut r = SessionReader::default();
     let result = r
         .line(
             r#"{"type":"result","subtype":"error_max_budget_usd","is_error":true,"session_id":"s1"}"#,
@@ -659,7 +575,7 @@ fn reader_does_not_mark_a_limit_budget_ordinary_error_or_local_as_signed_out() {
         .unwrap();
     assert!(!result.signed_out);
 
-    let mut r = SessionReader::new(false);
+    let mut r = SessionReader::default();
     let result = r
         .line(
             r#"{"type":"result","subtype":"error_during_execution","is_error":true,"errors":["Tool failed"],"session_id":"s1"}"#,
@@ -667,15 +583,11 @@ fn reader_does_not_mark_a_limit_budget_ordinary_error_or_local_as_signed_out() {
         )
         .unwrap();
     assert!(!result.signed_out);
-
-    let result = SessionReader::new(true).no_result(Some(1), "Not logged in", "s1");
-    assert!(!result.signed_out, "a local server signs nothing in");
-    assert!(!result.limit_hit);
 }
 
 #[test]
 fn reader_marks_limit_hit_from_a_rejected_rate_limit_on_error() {
-    let mut r = SessionReader::new(false);
+    let mut r = SessionReader::default();
     r.line(
         r#"{"type":"rate_limit_event","rate_limit_info":{"status":"rejected"}}"#,
         "s1",
@@ -689,7 +601,7 @@ fn reader_marks_limit_hit_from_a_rejected_rate_limit_on_error() {
     assert!(result.limit_hit);
     assert!(!result.signed_out);
 
-    let mut r = SessionReader::new(false);
+    let mut r = SessionReader::default();
     r.line(
         r#"{"type":"rate_limit_event","rate_limit_info":{"status":"rejected"}}"#,
         "s1",

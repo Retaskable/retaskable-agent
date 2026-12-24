@@ -6,4 +6,4 @@ Getting an integration branch into the default branch is no longer a question he
 - Should clarification questions also be posted on the PR, and answers accepted from GitHub? (v1: the app only, but mirror the questions as a PR comment when a PR exists, for the record.)
 - Is the scout split right? Watch in the void-miner dogfood whether Opus overturns many scout findings (they're too noisy) or finds bugs no scout flagged (the concerns are missing something), and adjust the scout prompts.
 - Could a shared compile cache (e.g. `sccache` for Rust) shrink each lane's build output further? It's opt-in per repo and not needed for v1.
-- On macOS and Linux, does the sandbox need extra allowances for cargo's registry and build dirs, or for `gh`? (Untested on macOS. On Linux, answered for local sessions in section 7.2: cargo's, npm's and Gradle's caches and the package registries are let in, and `gh` works; a cloud session's sandbox has none of that.)
+- On macOS and Linux, does the sandbox need extra allowances for cargo's registry and build dirs, or for `gh`? (Untested on macOS.)

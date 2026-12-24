@@ -134,3 +134,23 @@ fn an_unlinked_project_is_forgotten_by_both_lists_and_the_others_are_kept() {
     forget(empty.path(), "a").unwrap();
     assert!(!empty.path().join(FILE).exists());
 }
+
+#[test]
+fn a_project_set_to_the_old_local_engine_is_held_until_an_engine_is_picked() {
+    let paused = PauseState::default();
+    paused.set("b", Some("lunch".into()));
+    let start = |a: bool, b: bool| hold_old_local(&[("a".into(), a), ("b".into(), b), ("c".into(), false)], &paused);
+    start(true, true);
+    assert_eq!(paused.reason("a").as_deref(), Some(OLD_LOCAL_REASON));
+    assert_eq!(paused.reason("b").as_deref(), Some("lunch"), "its own pause stays");
+    assert_eq!(paused.reason("c"), None);
+    // Resumed with no engine picked: held again at the next start.
+    paused.set("a", None);
+    start(true, true);
+    assert_eq!(paused.reason("a").as_deref(), Some(OLD_LOCAL_REASON));
+    start(false, false);
+    assert_eq!(
+        (paused.reason("a"), paused.reason("b").as_deref()),
+        (None, Some("lunch"))
+    );
+}

@@ -11,7 +11,7 @@ use crate::config;
 use crate::env::Env;
 use crate::network;
 use crate::settings_server::AGENT_ENV_VARS;
-use crate::settings_server::save::{CursorModelsUpdate, LocalUpdate, NetworkUpdate, SaveError, Saver};
+use crate::settings_server::save::{CursorModelsUpdate, NetworkUpdate, SaveError, Saver};
 use crate::store::MachineStore;
 use crate::tags;
 
@@ -121,60 +121,6 @@ pub fn run(dir: &Path, env: &Env, default_port: u16, term: &mut Terminal) -> Res
         if let Some(port) = typed {
             saver.save_port(port)?;
             saved = true;
-        }
-    }
-
-    // Local model: on or off, then its model and address.
-    if is_set(env, "RETASKABLE_LOCAL_MODEL") || is_set(env, "RETASKABLE_LOCAL_URL") {
-        let var = if is_set(env, "RETASKABLE_LOCAL_MODEL") {
-            "RETASKABLE_LOCAL_MODEL"
-        } else {
-            "RETASKABLE_LOCAL_URL"
-        };
-        term.said("Local model", var)?;
-    } else {
-        let current = &cfg.machine.local;
-        let mut update = LocalUpdate {
-            enabled: current.enabled,
-            model: current.model.clone(),
-            base_url: current.base_url.clone(),
-        };
-        let mut changed = false;
-        if let Some(on) = term.ask_on_off("Local model on or off", current.enabled)? {
-            changed |= on != current.enabled;
-            update.enabled = on;
-        }
-        if update.enabled {
-            let shown = current.model.clone();
-            let mut model = update.model.clone();
-            changed |= term.ask("Local model's name", &shown, !shown.is_empty(), |t| {
-                saver.validate_local(&LocalUpdate {
-                    enabled: true,
-                    model: t.to_string(),
-                    base_url: current.base_url.clone(),
-                })?;
-                model = t.to_string();
-                Ok(())
-            })?;
-            update.model = model;
-            let mut url = update.base_url.clone();
-            changed |= term.ask("Local model's address", &current.base_url, true, |t| {
-                saver.validate_local(&LocalUpdate {
-                    enabled: true,
-                    model: update.model.clone(),
-                    base_url: t.to_string(),
-                })?;
-                url = t.to_string();
-                Ok(())
-            })?;
-            update.base_url = url;
-        }
-        if changed {
-            match saver.save_local(&update) {
-                Ok(()) => saved = true,
-                Err(SaveError::Invalid(message)) => writeln!(term.out, "{message}")?,
-                Err(SaveError::Io(e)) => return Err(e),
-            }
         }
     }
 

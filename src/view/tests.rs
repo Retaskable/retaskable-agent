@@ -24,30 +24,6 @@ fn view(projects: Vec<ProjectView>) -> AgentView {
 }
 
 #[test]
-fn snapshot_says_local_down_only_while_the_model_is_on_and_down() {
-    let dir = tempfile::tempdir().unwrap();
-    let local_down = |v: &AgentView| v.snapshot("", dir.path())["state"]["usage"].get("localDown").cloned();
-    let on = |up: bool| {
-        let local = crate::local_model::LocalModel::new(crate::config::LocalModelConfig {
-            enabled: true,
-            base_url: "http://localhost:1".into(),
-            model: "m".into(),
-        });
-        if up {
-            local.mark_up_for_test();
-        } else {
-            local.mark_down_for_test();
-        }
-        let mut v = view(vec![]);
-        v.local = local;
-        v
-    };
-    assert_eq!(local_down(&on(false)), Some(json!(true)));
-    assert_eq!(local_down(&on(true)), None, "up");
-    assert_eq!(local_down(&view(vec![])), None, "model off");
-}
-
-#[test]
 fn pause_state_sets_replaces_and_clears_a_projects_reason() {
     let p = PauseState::default();
     assert_eq!(p.reason("a"), None);

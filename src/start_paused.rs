@@ -9,17 +9,23 @@
 //! A project added from the settings page is held the same way whatever the variable says: `hold` writes its id to
 //! the file's `hold` list, and the next start (the agent restarts to pick the project up) pauses it and takes it off
 //! the list, so it never takes work before a person resumes it (agent-settings.md section 4.7).
+//!
+//! A computer that was set to the old `local` engine is held too: `hold_old_local`.
 use std::path::Path;
 
 use serde_json::{Value, json};
 
 use crate::env::Env;
 use crate::fs_util::write_json_atomic;
+use crate::view::PauseState;
 
 pub const VAR: &str = "RETASKABLE_START_PAUSED";
 const FILE: &str = "start-paused.json";
 const HELD_REASON: &str = "Paused when it was added: resume it when it's ready";
 const REASON: &str = "Paused at its first start (RETASKABLE_START_PAUSED): resume it when it's ready";
+
+const OLD_LOCAL_REASON: &str = "This computer was set to run its work on the local model, which Retaskable no longer \
+    does. Pick a program and its models in this computer's settings, then restart the agent";
 
 fn recorded(dir: &Path) -> Vec<String> {
     std::fs::read_to_string(dir.join(FILE))
@@ -84,6 +90,22 @@ pub fn forget(dir: &Path, project: &str) -> anyhow::Result<()> {
         return Ok(());
     }
     write(dir, &keep(recorded(dir)), &keep(held(dir)))
+}
+
+/// Holds each project that was set to run on the old `local` engine (`config::was_local`), so its work doesn't move to
+/// the person's Claude plan unasked: paused at every start until an engine is picked, and resumed by the start after
+/// that. A project already paused for another reason keeps it.
+pub fn hold_old_local(projects: &[(String, bool)], paused: &PauseState) {
+    for (project, was_local) in projects {
+        let reason = paused.reason(project);
+        if *was_local && reason.is_none() {
+            tracing::warn!("Paused {project}. {OLD_LOCAL_REASON}.");
+            paused.set(project, Some(OLD_LOCAL_REASON.to_string()));
+        } else if !was_local && reason.as_deref() == Some(OLD_LOCAL_REASON) {
+            tracing::info!("Resumed {project}: an engine is picked.");
+            paused.set(project, None);
+        }
+    }
 }
 
 /// Pauses (through `pause(project, reason)`) each of `projects` not yet recorded, when the variable is `1`, and

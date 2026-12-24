@@ -88,7 +88,6 @@ impl JobHost for Grouping {
                 cwd: ".".into(),
                 budget_usd: 0.5,
                 model: "sonnet".into(),
-                local: None,
                 engine: None,
                 cursor: None,
                 sandbox: false,

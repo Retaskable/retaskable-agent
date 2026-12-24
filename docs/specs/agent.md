@@ -53,7 +53,7 @@ This spec is split: each section below is its own file in [agent/](agent/). Read
 
 - [agent/07-orchestrator-loop.md](agent/07-orchestrator-loop.md)
 - [agent/07.1-model-tiers.md](agent/07.1-model-tiers.md): 7.1 Model tiers
-- [agent/07.2-local-model.md](agent/07.2-local-model.md): 7.2 Local model
+- [agent/07.2-local-model.md](agent/07.2-local-model.md): 7.2 Local model (removed)
 - [agent/07.3-retaskables-own-failures.md](agent/07.3-retaskables-own-failures.md): 7.3 Retaskable's own failures
 - [agent/07.4-stopping-and-restarting.md](agent/07.4-stopping-and-restarting.md): 7.4 Stopping and restarting
 - [agent/07.5-what-a-claim-and-a-give-back-send.md](agent/07.5-what-a-claim-and-a-give-back-send.md): 7.5 What a claim and a give-back send

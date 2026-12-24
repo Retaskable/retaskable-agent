@@ -259,42 +259,6 @@ async fn a_plan_and_a_look_share_one_slot() {
     cut_registered_tree(&mut s.trees).await;
 }
 
-/// What `begin` offered the tier closure as "local may be used" for a rig with the local model as given.
-fn offered_local(up: bool, engine: Engine) -> bool {
-    let mut choice = EngineChoiceConfig::default();
-    choice.roles.planner = Some(engine);
-    let mut r = rig(&answer(GOOD), "", choice);
-    let root = r.root.clone();
-    on_every_engine(&mut r.starter.roster, &root);
-    if up {
-        r.starter.roster.local = crate::local_model::LocalModel::up();
-    }
-    let (req, _s) = request(brief());
-    let mut offered = None;
-    r.starter
-        .roster
-        .begin(Role::Planner, &req, &Slot::default(), |local| {
-            offered = Some(local);
-            tiers::OPUS
-        })
-        .unwrap();
-    offered.unwrap()
-}
-
-#[test]
-fn the_tier_is_offered_the_local_model_only_with_the_model_up_on_claude() {
-    assert!(offered_local(true, Engine::Claude));
-    assert!(!offered_local(false, Engine::Claude), "local down");
-    assert!(!offered_local(true, Engine::Cursor), "not on Claude");
-}
-
-#[test]
-fn the_planner_is_on_the_top_tier_and_local_only_at_the_limit_with_the_model_up() {
-    assert_eq!(tiers::floor(tiers::OPUS, false, true), tiers::OPUS);
-    assert_eq!(tiers::floor(tiers::OPUS, true, true), tiers::LOCAL);
-    assert_eq!(tiers::floor(tiers::OPUS, true, false), tiers::OPUS);
-}
-
 #[test]
 fn a_plan_run_takes_the_stores_numbers_from_the_loops_project() {
     let mut r = rig(&answer(GOOD), "", EngineChoiceConfig::default());
@@ -307,7 +271,7 @@ fn a_plan_run_takes_the_stores_numbers_from_the_loops_project() {
     let (job, _guard) = r
         .starter
         .roster
-        .begin(Role::Planner, &req, &Slot::default(), |_| tiers::OPUS)
+        .begin(Role::Planner, &req, &Slot::default(), tiers::OPUS)
         .unwrap();
     assert_eq!(
         (job.project.max_check_rounds, job.project.code_gates.max_file_lines),
