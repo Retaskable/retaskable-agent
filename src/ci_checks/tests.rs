@@ -445,3 +445,9 @@ fn a_comment_link_gives_the_api_path_of_its_comment() {
     assert_eq!(log_comment_path("https://github.com/o/r/pull/3#issuecomment-5x"), None);
     assert_eq!(log_comment_path("https://github.com/o/r/actions/runs/42"), None);
 }
+
+#[test]
+fn keep_end_does_not_mark_a_cut_when_only_blank_lines_end_the_log() {
+    let log = format!("x{}", "\n".repeat(50));
+    assert_eq!(keep_end(&log, 40), "x");
+}
