@@ -53,7 +53,7 @@ A project whose settings leave merging to a person keeps that: the ticket waits 
 
 ## 5. Restarts and the usage limit
 
-What a ticket was asked and what its running turn is about are kept in the project's data folder (`drives/<id>.json`). After a restart the agent has its open tickets again by asking the store which are its own, on the branch as pushed or left in the repo, and a turn that was cut off goes on. One the person stopped stays stopped. A turn the usage limit cut goes on once the limit lifts.
+What a ticket was asked and what its running turn is about are kept in the project's data folder (`drives/<id>.json`). After a restart the agent has its open tickets again by asking the store which are its own, on the branch as pushed or left in the repo, and a turn that was cut off goes on. One the person stopped stays stopped. One that asked something still asks it, with the answers to pick from, after a restart and after its lane is freed. A turn the usage limit cut goes on once the limit lifts.
 
 ## 6. The end
 

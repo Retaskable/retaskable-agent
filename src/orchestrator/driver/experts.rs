@@ -852,9 +852,12 @@ async fn park(cx: &Cx<'_>, pool: &mut LanePool, item: &str, s: &mut Session) -> 
         pool.release(lane, &cx.holder(item));
         s.lane = None;
     }
-    s.detail = Detail::Parked;
+    // A Direct Drive ticket's question still waits for its person, with the answers to pick from.
+    if s.drive.is_none() || s.ask.is_none() {
+        s.detail = Detail::Parked;
+        s.ask = None;
+    }
     s.plan = None;
-    s.ask = None;
     s.prepared = false;
     s.from_branch = true;
     s.session_id = None;
