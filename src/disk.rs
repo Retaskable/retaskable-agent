@@ -280,6 +280,13 @@ pub fn plan_prune(
     out
 }
 
+/// When `path` was last modified; the epoch if it can't be read, so an unreadable file sorts as the oldest.
+pub fn modified_or_epoch(path: &Path) -> SystemTime {
+    std::fs::metadata(path)
+        .and_then(|m| m.modified())
+        .unwrap_or(SystemTime::UNIX_EPOCH)
+}
+
 /// Every regular file under `dir` (links are not followed or listed), with its size and time.
 pub fn list_files(dir: &Path) -> Vec<FileInfo> {
     let mut out = Vec::new();

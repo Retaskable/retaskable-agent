@@ -138,9 +138,7 @@ pub fn read_start_stats(data_dir: &Path, count: usize, project: Option<&str>) ->
                     continue;
                 }
                 let path = dir.join(&name);
-                let mtime = std::fs::metadata(&path)
-                    .and_then(|m| m.modified())
-                    .unwrap_or(std::time::UNIX_EPOCH);
+                let mtime = crate::disk::modified_or_epoch(&path);
                 files.push((p_name.clone(), item_name.clone(), path, mtime));
             }
         }
