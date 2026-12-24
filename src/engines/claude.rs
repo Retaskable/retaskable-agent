@@ -13,9 +13,10 @@ use std::path::PathBuf;
 use anyhow::{Context, Result};
 use serde_json::Value;
 
+use super::claude_local;
 use super::engine::{
-    Engine, EngineId, EngineReader, LocalTarget, SessionEvent, SessionResult, SessionSpec, SessionStart, Tokens,
-    exited_without_result, is_signed_out, signed_out_text,
+    Effort, Engine, EngineId, EngineReader, LocalTarget, SessionEvent, SessionResult, SessionSpec, SessionStart,
+    Tokens, exited_without_result, is_signed_out, signed_out_text,
 };
 use super::resolve::resolve_claude;
 
@@ -47,7 +48,7 @@ const NO_DEPLOY_TOOLS: [&str; 13] = [
 
 /// 06-sessions.md: "Rows marked read-only are launched with `--disallowedTools "Edit Write
 /// NotebookEdit"`" — the only three tools Claude Code itself can write a file with, on top of
-/// `--permission-mode auto`, which never changes for readonly (that mode is about not prompting,
+/// the permission mode, which never changes for readonly (that mode is about not prompting,
 /// not about what's allowed).
 const READONLY_DISALLOWED_TOOLS: [&str; 3] = ["Edit", "Write", "NotebookEdit"];
 
@@ -90,7 +91,13 @@ fn build_args(spec: &SessionSpec) -> Vec<String> {
         "--model".to_string(),
         model,
         "--permission-mode".to_string(),
-        "auto".to_string(),
+        // section 7.2: auto mode's safety check doesn't run against a local server.
+        if local.is_some() {
+            claude_local::PERMISSION_MODE
+        } else {
+            "auto"
+        }
+        .to_string(),
         "--output-format".to_string(),
         "stream-json".to_string(),
         "--verbose".to_string(),
@@ -101,7 +108,10 @@ fn build_args(spec: &SessionSpec) -> Vec<String> {
     // offers, and one that lacks it refuses the session with a 400.
     if local.is_some() {
         args.push("--effort".to_string());
-        args.push("medium".to_string());
+        args.push(spec.effort.name().to_string());
+        if spec.effort == Effort::Low && !spec.readonly {
+            args.extend(claude_local::planner_args());
+        }
     }
     // section 7.2: "no dollar caps" — a local session's tokens are free, so the budget cap never
     // applies to it.
@@ -132,9 +142,16 @@ fn build_args(spec: &SessionSpec) -> Vec<String> {
             args.push(id.clone());
         }
     }
+    if local.is_some() {
+        args.push("--allowedTools".to_string());
+        args.extend(claude_local::allowed_tools(spec.sandbox));
+    }
     args.push("--disallowedTools".to_string());
     for tool in NO_DEPLOY_TOOLS {
         args.push(tool.to_string());
+    }
+    if local.is_some() {
+        args.push(claude_local::NO_SERVER_TOOLS.to_string());
     }
     if spec.readonly {
         for tool in READONLY_DISALLOWED_TOOLS {
@@ -150,7 +167,11 @@ fn build_args(spec: &SessionSpec) -> Vec<String> {
     }
     if spec.sandbox {
         args.push("--settings".to_string());
-        args.push(serde_json::json!({"sandbox": sandbox_settings(cfg!(target_os = "macos"))}).to_string());
+        let mut sandbox = sandbox_settings(cfg!(target_os = "macos"));
+        if local.is_some() {
+            sandbox = claude_local::sandbox_settings(sandbox);
+        }
+        args.push(serde_json::json!({ "sandbox": sandbox }).to_string());
     }
     args
 }
@@ -190,6 +211,9 @@ fn session_env(spec: &SessionSpec) -> Vec<(String, String)> {
                 "CLAUDE_CODE_SUBAGENT_MODEL",
             ] {
                 env.push((var.to_string(), local.model.clone()));
+            }
+            if spec.sandbox {
+                env.extend(claude_local::git_env(spec));
             }
         }
         None => {
@@ -389,6 +413,13 @@ impl Engine for ClaudeEngine {
 
     fn prompt(&self, spec: &SessionSpec) -> String {
         spec.prompt.clone()
+    }
+
+    fn prepare(&self, spec: &SessionSpec) -> Result<()> {
+        if spec.sandbox && local_target(spec).is_some() {
+            claude_local::prepare(spec)?;
+        }
+        Ok(())
     }
 
     fn reader(&self, spec: &SessionSpec) -> Box<dyn EngineReader> {

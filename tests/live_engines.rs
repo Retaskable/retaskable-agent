@@ -54,6 +54,7 @@ fn spec(engine: EngineId, cwd: &Path, prompt: &str, schema: Value, readonly: boo
         cursor: None,
         local: None,
         sandbox: false,
+        effort: Default::default(),
     }
 }
 

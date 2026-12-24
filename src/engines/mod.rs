@@ -8,6 +8,7 @@
 pub mod all_local;
 pub mod choose;
 pub mod claude;
+mod claude_local;
 pub mod codex;
 pub mod cursor;
 pub mod engine;
@@ -27,8 +28,9 @@ pub mod transcripts;
 
 pub use choose::{Role, engine_for, has_lane_engines, lane_engine, other_engine_lanes, program_of, start_engine};
 pub use engine::{
-    Engine, EngineId, EngineReader, EphemeralSessionConfig, EventKind, SessionEvent, SessionResult, SessionSpec,
-    SessionStart, describe_failure, engine_id_from_str, ephemeral_readonly_spec, is_signed_out, signed_out_text,
+    Effort, Engine, EngineId, EngineReader, EphemeralSessionConfig, EventKind, SessionEvent, SessionResult,
+    SessionSpec, SessionStart, describe_failure, engine_id_from_str, ephemeral_readonly_spec, is_signed_out,
+    signed_out_text,
 };
 pub use place::{Placement, cursor_model_for, place};
 pub use runner::{

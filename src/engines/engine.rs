@@ -79,6 +79,27 @@ pub fn engine_id_from_str(id: Option<&str>) -> EngineId {
     }
 }
 
+/// How hard a session on the local model thinks (07-orchestrator-loop.md section 7.2): the server's tokens are free but
+/// slow, so small work asks for little and planning for much. Sessions elsewhere keep their engine's own default.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum Effort {
+    Low,
+    #[default]
+    Medium,
+    High,
+}
+
+impl Effort {
+    /// As Claude Code's `--effort` takes it.
+    pub fn name(self) -> &'static str {
+        match self {
+            Effort::Low => "low",
+            Effort::Medium => "medium",
+            Effort::High => "high",
+        }
+    }
+}
+
 /// What a session is asked to do, following `engine.ts`'s `SessionSpec`.
 #[derive(Debug, Clone)]
 pub struct SessionSpec {
@@ -119,6 +140,8 @@ pub struct SessionSpec {
     /// (`claude.rs`'s `sandbox_supported`/`sandbox_enabled`). Cursor and pi have no sandbox of
     /// their own, so they ignore this field.
     pub sandbox: bool,
+    /// Read for a local session only.
+    pub effort: Effort,
 }
 
 /// A `SessionSpec` for a read-only session with nothing to resume (a `writer`, e.g. release notes'
@@ -151,6 +174,7 @@ pub fn ephemeral_readonly_spec(
         cursor,
         local,
         sandbox,
+        effort: Effort::default(),
     }
 }
 
@@ -414,7 +438,7 @@ pub trait Engine: Send + Sync {
     /// The prompt as sent to this engine (as is for Claude Code; Cursor appends its own result
     /// instructions, section 5).
     fn prompt(&self, spec: &SessionSpec) -> String;
-    /// Readies anything a session needs before it's spawned (Claude Code: nothing; Cursor: the
+    /// Readies anything a session needs before it's spawned (Claude Code: a local session's git ignore file; Cursor: the
     /// lane's allowlist and isolate config dirs, sections 4 and 6).
     fn prepare(&self, _spec: &SessionSpec) -> Result<()> {
         Ok(())
@@ -456,6 +480,7 @@ pub(crate) fn test_spec(cwd: &std::path::Path, prompt: &str) -> SessionSpec {
         cursor: None,
         local: None,
         sandbox: false,
+        effort: Effort::default(),
     }
 }
 

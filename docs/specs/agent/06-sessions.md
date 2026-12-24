@@ -1,6 +1,6 @@
 ## 6. Sessions
 
-A **session** is one `claude -p` or `cursor-agent -p` invocation doing a single role's job, always under `--permission-mode auto` (never `--dangerously-skip-permissions` or `bypassPermissions`, section 2). [engines.md](../engines.md) is the engine-neutral shape every session shares, whichever tool runs it: what it's asked to do and what it reports back, in or out of a sandbox (section 4.2). This section is the orchestrator's own view of the roster: which roles exist, what each one costs, and where every session sits relative to a lane, a budget, and the usage limit.
+A **session** is one `claude -p` or `cursor-agent -p` invocation doing a single role's job, always under `--permission-mode auto`, or on the local model `acceptEdits` in the sandbox (section 7.2) (never `--dangerously-skip-permissions` or `bypassPermissions`, section 2). [engines.md](../engines.md) is the engine-neutral shape every session shares, whichever tool runs it: what it's asked to do and what it reports back, in or out of a sandbox (section 4.2). This section is the orchestrator's own view of the roster: which roles exist, what each one costs, and where every session sits relative to a lane, a budget, and the usage limit.
 
 **The roster.**
 
