@@ -451,3 +451,10 @@ fn keep_end_does_not_mark_a_cut_when_only_blank_lines_end_the_log() {
     let log = format!("x{}", "\n".repeat(50));
     assert_eq!(keep_end(&log, 40), "x");
 }
+
+#[test]
+fn keep_end_returns_the_whole_log_when_only_its_closing_newlines_are_over_the_limit() {
+    // Too short a limit for a marker, but nothing real is cut: the log itself fits.
+    assert_eq!(keep_end("ab\n\n\n", 2), "ab");
+    assert_eq!(keep_end("one\ntwo\n\n\n\n", 7), "one\ntwo");
+}
