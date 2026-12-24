@@ -80,3 +80,11 @@ fn bundle_dir_is_beside_the_exe_or_a_apps_resources() {
         Path::new("/x/Retaskable.app/Contents/Resources")
     );
 }
+
+#[test]
+fn an_icon_file_is_the_states_name_with_the_platforms_extension() {
+    assert_eq!(icon_file_name(TrayState::Connected, OsKind::Windows), "connected.ico");
+    assert_eq!(icon_file_name(TrayState::NotLinked, OsKind::Linux), "not_linked.png");
+    assert_eq!(icon_file_name(TrayState::Offline, OsKind::Mac), "offline.png");
+    assert_eq!(icon_file_name(TrayState::Waiting, OsKind::Windows), "waiting.ico");
+}

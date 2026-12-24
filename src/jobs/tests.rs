@@ -94,3 +94,26 @@ fn the_unknown_kind_and_failure_words() {
         Outcome::failed("The vet run failed: boom")
     );
 }
+
+#[test]
+fn every_kind_names_itself_as_the_store_sent_it() {
+    for k in JOB_KINDS.into_iter().filter_map(JobKind::parse) {
+        assert_eq!(JobKind::parse(k.name()), Some(k), "{}", k.name());
+    }
+}
+
+#[test]
+fn the_light_jobs_are_the_ones_that_take_no_slot_and_run_no_session() {
+    let light: Vec<_> = JOB_KINDS
+        .into_iter()
+        .filter_map(JobKind::parse)
+        .filter(|k| k.is_light())
+        .map(JobKind::name)
+        .collect();
+    assert_eq!(light, ["main", "issues", "issues_finish", "change_actions"]);
+    for k in JOB_KINDS.into_iter().filter_map(JobKind::parse) {
+        assert!(!(k.is_light() && k.runs_session()), "{} is both", k.name());
+    }
+    assert!(JobKind::ReleaseNotes.runs_session() && JobKind::PlaytestGroup.runs_session());
+    assert!(!JobKind::Main.runs_session() && !JobKind::Deprecations.runs_session());
+}
