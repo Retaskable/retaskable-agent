@@ -58,11 +58,7 @@ const PERSON_STEPS_HEAD: &str = "Only a person can finish this. The code is all 
 pub fn person_steps_reason(steps: &[String]) -> String {
     let mut reason = PERSON_STEPS_HEAD.to_string();
     for (i, s) in steps.iter().enumerate() {
-        reason.push_str(&format!(
-            "\n{}. {}",
-            i + 1,
-            s.split_whitespace().collect::<Vec<_>>().join(" ")
-        ));
+        reason.push_str(&format!("\n{}. {}", i + 1, crate::text::squish(s)));
     }
     reason
 }

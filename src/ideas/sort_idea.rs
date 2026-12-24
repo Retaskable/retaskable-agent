@@ -142,7 +142,7 @@ pub fn pre_sort(text: &str) -> Option<(SortKind, &'static str)> {
 /// A short label from the person's own words: the first line, cut at a word, 80 UTF-16 units at most.
 pub fn label_of(text: &str) -> String {
     let first = text.trim().lines().next().unwrap_or("");
-    let first = first.split_whitespace().collect::<Vec<_>>().join(" ");
+    let first = crate::text::squish(first);
     if first.encode_utf16().count() <= TITLE_MAX {
         return first;
     }
@@ -160,7 +160,7 @@ pub fn label_of(text: &str) -> String {
 
 /// The person's own words as an experience: one line, at most 400 UTF-16 units.
 fn experience_of(text: &str) -> String {
-    let one = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    let one = crate::text::squish(text);
     truncate_utf16(&one, EXPERIENCE_MAX)
 }
 
