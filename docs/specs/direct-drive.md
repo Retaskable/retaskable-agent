@@ -29,7 +29,7 @@ A Direct Drive ticket is an ordinary ticket on the board that one session on one
 A turn that ends with neither `question` nor `stuck` goes on by itself (`driver/experts/drive.rs`):
 
 1. What is uncommitted is committed. With no change to send on (no commits past the base, or the same head as the change that is open) the run ends `rested`; when the turn was a fix, `stuck`, since the change still can't merge.
-2. The project's checks run in the lane. A blocking one that fails goes back to the session with its output.
+2. The project's checks run in the lane. A blocking one that fails goes back to the session with its output. A blocking one that can't run because its program isn't on this computer stops the session as `stuck`, naming the program: nobody else checks the change, so it never goes on untested.
 3. The session reviews its own change, as a turn told `prompts/drive-review.md`: what the person asked for first, the diff (up to 30,000 characters; a longer one it reads itself), the checks' results and the concerns a ticket's scouts look for (`prompts/scouts.json`, so there is one list). It answers `approve`, `fix` with its problems, or `question`. `fix` goes back to the session.
 4. Approved, the branch is pushed, the change opened with the `ci-ready` label, and the run ends `pr_opened` with the head it approved. When that fails it is tried again after 10, 30, 60 and 120 seconds (the code host may only be out of reach for a moment), then it is `stuck`.
 

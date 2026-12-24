@@ -449,6 +449,10 @@ async fn a_drive_turns_work_is_committed_and_checked_only_when_there_is_a_change
     project.checks = vec![check("tests", "echo boom; exit 1".into())];
     let r = ready(&project, None).await.unwrap();
     assert!(r.failures.is_some_and(|f| f.contains("tests") && f.contains("boom")));
+    // A check whose program isn't here never ran: that is no pass, and nothing the session can put right.
+    project.checks = vec![check("tests", "no-such-program-here test".into())];
+    let why = ready(&project, None).await.unwrap_err();
+    assert!(why.contains("no-such-program-here") && why.contains("`tests`"), "{why}");
 }
 
 /// The base merged into the open change by another computer is taken in before the session's next turn; a branch never
