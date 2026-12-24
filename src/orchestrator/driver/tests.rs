@@ -465,7 +465,10 @@ fn closed_port() -> u16 {
 
 #[tokio::test]
 async fn claim_runs_dry_while_another_agent_answers_and_stays_claim_otherwise() {
-    let guard = PortGuard::new(closed_port(), [ts_agent_port().await]);
+    // The stand-in binds first, so the freed port `closed_port` hands back can't be the one it listens on
+    // (which would make it "our own port" and skip it).
+    let ts_port = ts_agent_port().await;
+    let guard = PortGuard::new(closed_port(), [ts_port]);
     assert_eq!(
         effective_mode(OrchestratorMode::Claim, &guard).await,
         OrchestratorMode::Dry
