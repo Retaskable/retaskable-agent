@@ -9,7 +9,7 @@
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use anyhow::{Context, Result};
+use anyhow::{Context, Result, bail};
 use futures_util::future::BoxFuture;
 
 use super::driver::{ExpertHost, ExpertJob, HelperJob, Opened, Ready, ReadyJob, ShipJob, TurnEnd, WorkRead};
@@ -167,6 +167,22 @@ fn ready_in(dir: &Path, project: &ProjectConfig, since: Option<&str>) -> Result<
     }
     ready.diff = git(&command, dir, &["diff", &format!("{base}...HEAD")])?;
     let stage = crate::checks::run(dir, &project.base_branch, &project.checks, &project.backlog_path)?;
+    // Nobody else looks at this change, so one whose checks never ran must not go on as if they had passed.
+    let unrunnable = stage.unrunnable();
+    if !unrunnable.is_empty() {
+        let each: Vec<String> = (unrunnable.iter())
+            .map(|(c, program)| {
+                format!(
+                    "`{program}`, which the check `{}` needs, isn't on the agent's PATH",
+                    c.name
+                )
+            })
+            .collect();
+        bail!(
+            "{}. Install it on this computer or add it to that PATH, then restart the agent",
+            each.join("; ")
+        );
+    }
     ready.checks = crate::checks::checks_summary(&stage.checks);
     let failed = stage.blocking_failures();
     if !failed.is_empty() {
