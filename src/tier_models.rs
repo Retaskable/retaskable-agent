@@ -19,7 +19,7 @@ pub enum Tier {
 
 impl Tier {
     /// The tier a Claude Code model name stands for (`opus`, `sonnet`, `haiku`: what the store and the ladder name).
-    /// `local` and anything unknown are Fast, the normal building model.
+    /// Anything unknown is Fast, the normal building model.
     pub fn of_name(name: &str) -> Tier {
         match name {
             "opus" => Tier::Smart,
@@ -40,13 +40,13 @@ impl Tier {
 }
 
 /// A company's model for each tier when none is set. Claude Code: opus, sonnet, haiku. Cursor: `auto`, its own pick.
-/// Codex, pi, OpenCode and smart-coder (and the local model, which has the one model named under Local model): empty, which means the program's own
+/// Codex, pi, OpenCode and smart-coder: empty, which means the program's own
 /// default, so no model flag is sent.
 pub fn defaults(engine: Engine) -> [&'static str; 3] {
     match engine {
         Engine::Claude => ["opus", "sonnet", "haiku"],
         Engine::Cursor => ["auto", "auto", "auto"],
-        Engine::Pi | Engine::Codex | Engine::OpenCode | Engine::SmartCoder | Engine::Local => ["", "", ""],
+        Engine::Pi | Engine::Codex | Engine::OpenCode | Engine::SmartCoder => ["", "", ""],
     }
 }
 
@@ -84,10 +84,9 @@ pub fn set_global(engine: Engine, models: CursorModels) {
     let _ = CHOSEN.set((engine, models));
 }
 
-/// Whether `name` names a tier rather than a model: `opus`, `sonnet`, `haiku` (what the store and the ladder name), or
-/// `local`.
+/// Whether `name` names a tier rather than a model: `opus`, `sonnet`, `haiku` (what the store and the ladder name).
 pub fn is_tier_name(name: &str) -> bool {
-    matches!(name, "opus" | "sonnet" | "haiku" | "local")
+    matches!(name, "opus" | "sonnet" | "haiku")
 }
 
 /// The model a session on `program` runs when it was started on the model named `name` (`opus`, `sonnet`, `haiku`):
@@ -101,9 +100,7 @@ pub fn session_model(program: EngineId, name: &str) -> Option<String> {
     }
     let (engine, models) = CHOSEN.get()?;
     let chosen = crate::engines::program_of(*engine);
-    // With the local model as the company, the only Claude Code session not on it is kept on Anthropic (the final
-    // reviewer), and keeps its own name.
-    if chosen != program || name == "local" || *engine == Engine::Local {
+    if chosen != program {
         return None;
     }
     Some(model_for(*engine, models, Tier::of_name(name)))
@@ -127,7 +124,6 @@ mod tests {
         assert_eq!(Tier::of_name("opus"), Tier::Smart);
         assert_eq!(Tier::of_name("sonnet"), Tier::Fast);
         assert_eq!(Tier::of_name("haiku"), Tier::Cheap);
-        assert_eq!(Tier::of_name("local"), Tier::Fast);
     }
 
     #[test]
@@ -153,7 +149,7 @@ mod tests {
                 assert_eq!(session_model(program, name).as_deref(), Some(name), "{program} {name}");
             }
         }
-        assert!(["opus", "sonnet", "haiku", "local"].iter().all(|n| is_tier_name(n)));
+        assert!(["opus", "sonnet", "haiku"].iter().all(|n| is_tier_name(n)));
         assert!(!is_tier_name("") && !is_tier_name("sonnet-4.5"));
     }
 
@@ -171,7 +167,7 @@ mod tests {
     fn cursor_defaults_to_auto_and_the_others_to_the_programs_own() {
         let none = CursorModels::default();
         assert_eq!(model_for(Engine::Cursor, &none, Tier::Smart), "auto");
-        for e in [Engine::Codex, Engine::Pi, Engine::Local] {
+        for e in [Engine::Codex, Engine::Pi] {
             assert_eq!(model_for(e, &none, Tier::Fast), "", "{e:?}");
         }
     }

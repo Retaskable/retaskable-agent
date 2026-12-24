@@ -3,7 +3,7 @@ use std::path::Path;
 use std::sync::Arc;
 
 use retaskable_agent::env::Env;
-use retaskable_agent::{config, hello_settings, lane_pool, link, local_model, view};
+use retaskable_agent::{config, hello_settings, lane_pool, link, view};
 
 /// What the cloud sees of this computer.
 #[allow(clippy::too_many_arguments)]
@@ -13,7 +13,6 @@ pub fn agent_view(
     version: &str,
     env: &Env,
     dir: &Path,
-    local: &local_model::LocalModel,
     checks: Arc<retaskable_agent::setup_check::SetupCheckRunner>,
 ) -> view::AgentView {
     let settings = hello_settings::HelloSettings::new(dir.to_path_buf(), env.clone());
@@ -28,7 +27,6 @@ pub fn agent_view(
         version: version.to_string(),
         lanes: config::lanes(cfg, env),
         chore_lane: cfg.machine.chore_lane,
-        local: local.clone(),
         lane_sizes: lane_pool::LaneSizes::default(),
         paused: view::PauseState::persisted(&dir.join("paused.json")),
         store_paused: Default::default(),

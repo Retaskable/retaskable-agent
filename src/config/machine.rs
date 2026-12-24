@@ -1,10 +1,11 @@
 //! The machine's own settings (`MACHINE_KEYS` in the TypeScript agent): at the top of `config.json` in both
-//! versions (docs/specs/agent-settings.md). `port`, `poll_interval_sec`, `lanes`, `local_model`, `engine_choice`
+//! versions (docs/specs/agent-settings.md). `port`, `poll_interval_sec`, `lanes`, `engine_choice`
 //! and `cursor_models` read each computer-only setting's environment variable over the file (section 3.2,
 //! `withEnvSettings`).
 use crate::env::Env;
 use crate::trust::Trust;
 use std::fmt;
+use std::path::Path;
 
 use serde::Deserialize;
 use serde_json::Value;
@@ -47,10 +48,8 @@ pub struct MachineConfig {
     pub expert_idle_minutes: Option<u32>,
     #[serde(default)]
     pub models: ModelsConfig,
-    #[serde(default)]
-    pub local: LocalModelConfig,
     /// The one company this computer runs everything on (agent-settings.md section 3.1): `claude`, `codex`, `cursor`,
-    /// `pi` or `local`. Missing means "not chosen yet" (see [`engine_choice`]'s migration of the older keys).
+    /// `pi`, `opencode` or `smart-coder`. Missing means "not chosen yet" (see [`engine_choice`]'s migration of the older keys).
     #[serde(default, deserialize_with = "deserialize_lenient_engine")]
     pub engine: Option<Engine>,
     /// The older per-kind and per-lane engines; only read, to migrate them ([`engine_choice`]). Never written back.
@@ -100,7 +99,6 @@ impl Default for MachineConfig {
             max_turns: default_max_turns(),
             expert_idle_minutes: None,
             models: ModelsConfig::default(),
-            local: LocalModelConfig::default(),
             engine: None,
             engine_choice: EngineChoiceConfig::default(),
             cursor: CursorConfig::default(),
@@ -200,35 +198,9 @@ fn default_pause_below_pct() -> u32 {
     5
 }
 
-/// A local Anthropic-compatible model server (spec section 7.2). Missing or `enabled: false` means off.
-#[derive(Debug, Clone, PartialEq, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct LocalModelConfig {
-    #[serde(default)]
-    pub enabled: bool,
-    #[serde(default = "default_local_base_url")]
-    pub base_url: String,
-    #[serde(default)]
-    pub model: String,
-}
-
-impl Default for LocalModelConfig {
-    fn default() -> Self {
-        Self {
-            enabled: false,
-            base_url: default_local_base_url(),
-            model: String::new(),
-        }
-    }
-}
-
-fn default_local_base_url() -> String {
-    "http://localhost:11436".to_string()
-}
-
 /// Which program runs a kind of work: `engineChoice`'s `default` and each role in `roles`
-/// (agent-settings.md section 3.1, engines.md section 3.1, 13). `local` is Claude Code pinned to
-/// the local model.
+/// (agent-settings.md section 3.1, engines.md section 3.1, 13). Where the model it runs lives is the
+/// program's own business.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Engine {
@@ -240,7 +212,6 @@ pub enum Engine {
     OpenCode,
     #[serde(rename = "smart-coder")]
     SmartCoder,
-    Local,
 }
 
 impl fmt::Display for Engine {
@@ -252,7 +223,6 @@ impl fmt::Display for Engine {
             Engine::Codex => "codex",
             Engine::OpenCode => "opencode",
             Engine::SmartCoder => "smart-coder",
-            Engine::Local => "local",
         })
     }
 }
@@ -265,7 +235,6 @@ pub(crate) fn parse_engine(s: &str) -> Option<Engine> {
         "codex" => Some(Engine::Codex),
         "opencode" => Some(Engine::OpenCode),
         "smart-coder" | "smartcoder" => Some(Engine::SmartCoder),
-        "local" => Some(Engine::Local),
         _ => None,
     }
 }
@@ -566,47 +535,6 @@ pub fn no_experts_set(cfg: &ConfigFile, env: &Env) -> bool {
     flag(env, "RETASKABLE_NO_EXPERTS", cfg.machine.no_experts)
 }
 
-/// "Local model": `RETASKABLE_LOCAL_MODEL` turns it on with that model's name, or off with
-/// `off`, `false`, `0` or `no`; `RETASKABLE_LOCAL_URL` sets its address. Each is independent of
-/// the other and of the file's own value.
-pub fn local_model(cfg: &ConfigFile, env: &Env) -> LocalModelConfig {
-    let mut result = cfg.machine.local.clone();
-    if let Some(raw) = env.get("RETASKABLE_LOCAL_MODEL") {
-        if is_local_model_off(&raw) {
-            result.enabled = false;
-        } else if valid_model_name(&raw) {
-            result.enabled = true;
-            result.model = raw;
-        }
-    }
-    if let Some(url) = env.get("RETASKABLE_LOCAL_URL")
-        && valid_local_url(&url)
-    {
-        result.base_url = url;
-    }
-    result
-}
-
-fn is_local_model_off(raw: &str) -> bool {
-    matches!(raw.to_ascii_lowercase().as_str(), "off" | "false" | "0" | "no")
-}
-
-pub(crate) fn valid_model_name(s: &str) -> bool {
-    !s.is_empty()
-        && s.chars().count() <= 100
-        && s.chars()
-            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | ':' | '/' | '-'))
-}
-
-/// `http` or `https`, with no user or password in it (an `@` before the path means userinfo).
-pub(crate) fn valid_local_url(s: &str) -> bool {
-    let Some(authority_and_path) = s.strip_prefix("http://").or_else(|| s.strip_prefix("https://")) else {
-        return false;
-    };
-    let authority = authority_and_path.split('/').next().unwrap_or("");
-    !authority.is_empty() && !authority.contains('@')
-}
-
 /// The one company this computer runs on, in the shape the rest of the agent reads (`engine_for`): `default` is the
 /// chosen engine, with no per-role or per-lane override left. Where it comes from, first set wins:
 /// 1. `RETASKABLE_ENGINE` (one name);
@@ -632,6 +560,43 @@ pub fn engine_choice(cfg: &ConfigFile, env: &Env) -> EngineChoiceConfig {
         default: chosen,
         ..EngineChoiceConfig::default()
     }
+}
+
+/// Whether work on a project was set to run on `local`, the engine Retaskable had until 2026-12-24 (agent/07.2): the
+/// name reads as no choice now, which would be Claude, so the caller holds the project instead
+/// (`start_paused::hold_old_local`). The first source to name an engine decides, in [`engine_choice`]'s order, then the
+/// project's own older `engines`.
+pub fn was_local(dir: &Path, env: &Env, project_engines: Option<&Value>) -> bool {
+    /// The first of `names` that is an engine, or was one: whether it is `local`.
+    fn first<'a>(names: impl IntoIterator<Item = Option<&'a str>>) -> Option<bool> {
+        names.into_iter().flatten().find_map(|name| {
+            let local = name.trim().eq_ignore_ascii_case("local");
+            (local || parse_engine(name).is_some()).then_some(local)
+        })
+    }
+    fn chosen(choice: Option<&Value>) -> [Option<&str>; 2] {
+        let at = |path| choice.and_then(|c| c.pointer(path)).and_then(Value::as_str);
+        [at("/roles/implementer"), at("/default")]
+    }
+    if let Some(local) = first([env.get("RETASKABLE_ENGINE").as_deref()]) {
+        return local;
+    }
+    let of_computer = if let Some(raw) = env.get("RETASKABLE_ENGINES") {
+        let named = |key: &str| {
+            let mut pairs = raw.split(',').filter_map(|part| part.split_once('='));
+            pairs.rfind(|(name, _)| name.trim() == key).map(|(_, v)| v)
+        };
+        if raw.contains('=') {
+            first([named("implementer"), named("default")])
+        } else {
+            first([Some(raw.as_str())])
+        }
+    } else {
+        let file = std::fs::read_to_string(dir.join("config.json")).ok();
+        let file: Value = file.and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default();
+        first([file.get("engine").and_then(Value::as_str)]).or_else(|| first(chosen(file.get("engineChoice"))))
+    };
+    of_computer.or_else(|| first(chosen(project_engines))).unwrap_or(false)
 }
 
 /// Migrates the older per-kind and per-lane engines to the one company: the engine the building work ran on (its own

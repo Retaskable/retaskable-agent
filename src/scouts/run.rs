@@ -149,7 +149,6 @@ mod tests {
                 cwd,
                 budget_usd: 0.5,
                 model: "haiku".to_string(),
-                local: None,
                 engine: None,
                 cursor: None,
                 sandbox: false,

@@ -40,7 +40,6 @@ fn view(project: &str, repo: PathBuf, command: &str) -> AgentView {
         work: Default::default(),
         restart: Default::default(),
         settings: Default::default(),
-        local: Default::default(),
         live: Default::default(),
         checks: Default::default(),
         owner: Default::default(),

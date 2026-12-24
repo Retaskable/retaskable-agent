@@ -15,7 +15,7 @@ use super::a11y_sweep::{SweepRun, Sweeper};
 use super::lighthouse::{LighthouseRunner, NpxLighthouse};
 use super::probes::{Method, ProbeDeps, ProbeResponse, RealProbeDeps, TlsAnswer, TlsVersion};
 use crate::config::ProjectConfig;
-use crate::engines::engine::{CursorOptions, LocalTarget};
+use crate::engines::engine::CursorOptions;
 use crate::engines::{EngineId, EphemeralSessionConfig, SessionResult, SessionSpec};
 use crate::lighthouse::run::{LighthouseOutcome, Preset};
 
@@ -26,7 +26,7 @@ pub enum JobRole {
     TriageLook,
     /// Triage's check of a clear suggestion: the same, on the top tier.
     TriageCheck,
-    /// Vetting suggestions: the writer's engine on the scouts' tier (haiku, or the local model), `budget.scoutUsd`.
+    /// Vetting suggestions: the writer's engine on the scouts' tier (haiku), `budget.scoutUsd`.
     Vet,
     /// Release notes: the writer's engine, `budget.releaseNotesUsd`.
     Release,
@@ -40,7 +40,6 @@ pub struct JobSessionConfig {
     pub cwd: PathBuf,
     pub budget_usd: f64,
     pub model: String,
-    pub local: Option<LocalTarget>,
     pub engine: Option<EngineId>,
     pub cursor: Option<CursorOptions>,
     pub sandbox: bool,
@@ -53,7 +52,6 @@ impl JobSessionConfig {
             cwd: &self.cwd,
             budget_usd: self.budget_usd,
             model: self.model.clone(),
-            local: self.local.clone(),
             engine: self.engine,
             cursor: self.cursor.clone(),
             sandbox: self.sandbox,
@@ -63,7 +61,7 @@ impl JobSessionConfig {
 }
 
 /// One read-only session a job runs, listed on the Agents tab while it runs and counted against the computer's
-/// sessions. Dropping it frees the local model's slot and the session count.
+/// sessions. Dropping it frees the session count.
 pub trait JobSession: Send + Sync {
     fn config(&self) -> &JobSessionConfig;
     /// Runs `spec` (built from [`Self::config`]) to its end.

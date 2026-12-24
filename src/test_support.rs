@@ -406,7 +406,6 @@ pub(crate) fn agent_view(
         work: Default::default(),
         restart: Default::default(),
         settings: Default::default(),
-        local: Default::default(),
         live: Default::default(),
         checks: Default::default(),
         owner: Default::default(),

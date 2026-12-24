@@ -19,7 +19,7 @@ use crate::tags;
 
 /// agent-settings.md section 3.2: the environment variables that set a computer-only setting. The settings page greys
 /// each one out and the hello lists it as set or not.
-pub const AGENT_ENV_VARS: [&str; 13] = [
+pub const AGENT_ENV_VARS: [&str; 11] = [
     "RETASKABLE_PORT",
     "RETASKABLE_LANES",
     "RETASKABLE_CI_SLOTS",
@@ -28,8 +28,6 @@ pub const AGENT_ENV_VARS: [&str; 13] = [
     "RETASKABLE_TRUST",
     "RETASKABLE_POLL_SEC",
     "RETASKABLE_TAGS",
-    "RETASKABLE_LOCAL_MODEL",
-    "RETASKABLE_LOCAL_URL",
     "RETASKABLE_ENGINES",
     "RETASKABLE_CURSOR_MODELS",
     "RETASKABLE_NETWORK_PASSWORD",
@@ -38,14 +36,12 @@ pub const AGENT_ENV_VARS: [&str; 13] = [
 /// The environment variables the agent reads, by name, that `hello.computer.secrets` lists when set, never with a
 /// value (`AGENT_ENV_VARS` in `agent/src/computerView.ts`): the settings variables above, and the ones that point it at
 /// a cloud or a store, a tool or a config folder.
-pub const HELLO_ENV_VARS: [&str; 20] = [
+pub const HELLO_ENV_VARS: [&str; 18] = [
     "ANTHROPIC_API_KEY",
     "RETASKABLE_CLOUD_URL",
     "RETASKABLE_BACKLOG_URL",
     "RETASKABLE_PORT",
     "RETASKABLE_LANES",
-    "RETASKABLE_LOCAL_MODEL",
-    "RETASKABLE_LOCAL_URL",
     "RETASKABLE_POLL_SEC",
     "RETASKABLE_TAGS",
     "RETASKABLE_CURSOR_MODELS",
@@ -392,7 +388,7 @@ mod tests {
     #[tokio::test]
     async fn the_hello_lists_every_environment_variable_the_agent_reads_that_is_set_once_and_by_name() {
         use crate::secrets::fakes::{FakeHost, MemStore};
-        assert_eq!(HELLO_ENV_VARS.len(), 20);
+        assert_eq!(HELLO_ENV_VARS.len(), 18);
         let dir = tempfile::tempdir().unwrap();
         let secrets = Secrets::new(
             dir.path(),

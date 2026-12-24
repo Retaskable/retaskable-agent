@@ -7,9 +7,8 @@ use anyhow::Result;
 use super::model::{AssistantResult, assistant_result_schema, parse_assistant_result};
 use super::prompt::{AssistantInput, build_prompt};
 use crate::config::{Engine, ProjectBudget};
-use crate::engines::engine::{CursorOptions, EngineId, LocalTarget};
+use crate::engines::engine::{CursorOptions, EngineId};
 use crate::engines::{SessionResult, SessionSpec, describe_failure, ephemeral_readonly_spec};
-use crate::tiers::{LOCAL, claude_model};
 
 /// What an assistant session runs with.
 pub struct Session<'a> {
@@ -18,12 +17,11 @@ pub struct Session<'a> {
     pub input: AssistantInput<'a>,
     /// The engine `engines::engine_for(…, Role::Ask, None)` chose.
     pub engine: Engine,
-    /// `sonnet`, or `local` at Claude's limit (`tiers::floor`), used as it is.
+    /// The model's tier (`sonnet`).
     pub tier: &'static str,
     pub budget: &'a ProjectBudget,
     /// The project's base checkout, on the base branch.
     pub cwd: &'a Path,
-    pub local: Option<LocalTarget>,
     /// Only on Cursor: the `scout` model name (`engines::place`).
     pub cursor: Option<CursorOptions>,
 }
@@ -31,12 +29,11 @@ pub struct Session<'a> {
 /// The assistant's `SessionSpec`: fresh and read-only, in the base checkout.
 pub fn session_spec(s: &Session<'_>) -> Result<SessionSpec> {
     let (engine, model) = match s.engine {
-        Engine::Claude => (Some(EngineId::Claude), claude_model(s.tier)),
+        Engine::Claude => (Some(EngineId::Claude), s.tier),
         Engine::Cursor => (Some(EngineId::Cursor), s.tier),
         Engine::Pi | Engine::Codex | Engine::OpenCode | Engine::SmartCoder => {
             (Some(crate::engines::program_of(s.engine)), s.tier)
         }
-        Engine::Local => (None, "local"),
     };
     Ok(ephemeral_readonly_spec(
         engine,
@@ -46,11 +43,6 @@ pub fn session_spec(s: &Session<'_>) -> Result<SessionSpec> {
         s.cwd.to_path_buf(),
         s.budget.ask_usd,
         s.cursor.clone(),
-        if s.engine == Engine::Local || (s.engine == Engine::Claude && s.tier == LOCAL) {
-            s.local.clone()
-        } else {
-            None
-        },
         false,
         true,
     ))
@@ -87,29 +79,19 @@ mod tests {
         with_cursor(engine, tier, None, f)
     }
 
-    fn with_local<T>(
-        engine: Engine,
-        tier: &'static str,
-        local: Option<LocalTarget>,
-        f: impl FnOnce(SessionSpec) -> T,
-    ) -> T {
-        with_all(engine, tier, None, local, f)
-    }
-
     fn with_cursor<T>(
         engine: Engine,
         tier: &'static str,
         cursor: Option<CursorOptions>,
         f: impl FnOnce(SessionSpec) -> T,
     ) -> T {
-        with_all(engine, tier, cursor, None, f)
+        with_all(engine, tier, cursor, f)
     }
 
     fn with_all<T>(
         engine: Engine,
         tier: &'static str,
         cursor: Option<CursorOptions>,
-        local: Option<LocalTarget>,
         f: impl FnOnce(SessionSpec) -> T,
     ) -> T {
         let budget = ProjectBudget {
@@ -144,7 +126,6 @@ mod tests {
             tier,
             budget: &budget,
             cwd: Path::new("base"),
-            local,
             cursor,
         };
         f(session_spec(&s).unwrap())
@@ -166,29 +147,9 @@ mod tests {
     }
 
     #[test]
-    fn a_local_tier_runs_claude_on_sonnet_against_the_local_target() {
-        let target = LocalTarget {
-            base_url: "http://x".into(),
-            model: "m".into(),
-        };
-        let got = |engine| {
-            let mut got = None;
-            with_local(engine, "local", Some(target.clone()), |s| {
-                got = Some((s.model.clone(), s.local))
-            });
-            got.unwrap()
-        };
-        assert_eq!(got(Engine::Claude), ("sonnet".to_string(), Some(target.clone())));
-        assert_eq!(got(Engine::Cursor).1, None);
-    }
-
-    #[test]
-    fn each_engine_gets_its_own_id_and_local_gets_no_engine() {
+    fn an_engine_other_than_claude_gets_its_own_id() {
         with_session(Engine::Codex, "sonnet", |s| {
             assert_eq!((s.engine, s.model.as_str()), (Some(EngineId::Codex), "sonnet"));
-        });
-        with_session(Engine::Local, "opus", |s| {
-            assert_eq!((s.engine, s.model.as_str()), (None, "local"));
         });
     }
 

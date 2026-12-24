@@ -243,60 +243,6 @@ fn lanes_outside_1_to_64_falls_through_to_the_file() {
     assert_eq!(lanes(&cfg, &high_end), 64);
 }
 
-#[test]
-fn local_model_env_turns_it_on_with_that_models_name() {
-    let env = Env::from_pairs([("RETASKABLE_LOCAL_MODEL", "llama3.1")]);
-    let result = local_model(&ConfigFile::default(), &env);
-    assert!(result.enabled);
-    assert_eq!(result.model, "llama3.1");
-    // The file's own address is kept; RETASKABLE_LOCAL_URL wasn't set.
-    assert_eq!(result.base_url, default_local_base_url());
-}
-
-#[test]
-fn local_model_env_off_values_turn_it_off() {
-    let mut cfg = ConfigFile::default();
-    cfg.machine.local.enabled = true;
-    cfg.machine.local.model = "llama3.1".to_string();
-    for off in ["off", "false", "0", "no", "OFF"] {
-        let env = Env::from_pairs([("RETASKABLE_LOCAL_MODEL", off)]);
-        assert!(!local_model(&cfg, &env).enabled, "{off} should turn it off");
-    }
-}
-
-#[test]
-fn local_model_env_falls_through_to_the_file_when_invalid() {
-    let mut cfg = ConfigFile::default();
-    cfg.machine.local.enabled = true;
-    cfg.machine.local.model = "llama3.1".to_string();
-    // Over 100 characters, and a character outside the documented set.
-    let too_long = "a".repeat(101);
-    let env = Env::from_pairs([("RETASKABLE_LOCAL_MODEL", too_long)]);
-    let result = local_model(&cfg, &env);
-    assert!(result.enabled);
-    assert_eq!(result.model, "llama3.1");
-    let bad_char = Env::from_pairs([("RETASKABLE_LOCAL_MODEL", "model name")]);
-    assert_eq!(local_model(&cfg, &bad_char).model, "llama3.1");
-}
-
-#[test]
-fn local_model_url_env_sets_its_address() {
-    let env = Env::from_pairs([("RETASKABLE_LOCAL_URL", "http://10.0.0.5:11436")]);
-    assert_eq!(
-        local_model(&ConfigFile::default(), &env).base_url,
-        "http://10.0.0.5:11436"
-    );
-}
-
-#[test]
-fn local_model_url_env_with_no_scheme_or_a_user_falls_through_to_the_file() {
-    let cfg = ConfigFile::default();
-    let no_scheme = Env::from_pairs([("RETASKABLE_LOCAL_URL", "10.0.0.5:11436")]);
-    let with_user = Env::from_pairs([("RETASKABLE_LOCAL_URL", "http://me:pw@10.0.0.5:11436")]);
-    assert_eq!(local_model(&cfg, &no_scheme).base_url, default_local_base_url());
-    assert_eq!(local_model(&cfg, &with_user).base_url, default_local_base_url());
-}
-
 fn file_with(json: &str) -> ConfigFile {
     ConfigFile {
         machine: serde_json::from_str(json).unwrap(),
@@ -393,10 +339,10 @@ fn the_older_engines_variable_replaces_the_file_and_is_migrated_the_same_way() {
     let cfg = file_with(r#"{ "engine": "pi" }"#);
     let env = Env::from_pairs([(
         "RETASKABLE_ENGINES",
-        "default=cursor,implementer=local,lanes=claude+codex",
+        "default=cursor,implementer=codex,lanes=claude+codex",
     )]);
     let result = engine_choice(&cfg, &env);
-    assert_eq!(result.default, Some(Engine::Local));
+    assert_eq!(result.default, Some(Engine::Codex));
     assert_eq!(result.roles, RoleEngines::default());
     assert!(result.lanes.is_empty());
     // A bare engine, and one that is unknown (which leaves nothing named).
@@ -411,14 +357,14 @@ fn engine_choice_and_cursor_models_read_from_json_the_way_the_file_spells_them()
     let json = r#"{
         "engineChoice": {
             "default": "cursor",
-            "roles": { "implementer": "local" },
+            "roles": { "implementer": "pi" },
             "lanes": ["claude", "claude", "cursor", "default"]
         },
         "cursor": { "models": { "top": "gpt-5", "implementer": "auto", "scout": "" } }
     }"#;
     let cfg: MachineConfig = serde_json::from_str(json).unwrap();
     assert_eq!(cfg.engine_choice.default, Some(Engine::Cursor));
-    assert_eq!(cfg.engine_choice.roles.implementer, Some(Engine::Local));
+    assert_eq!(cfg.engine_choice.roles.implementer, Some(Engine::Pi));
     assert_eq!(cfg.engine_choice.roles.planner, None);
     // The file's lanes go through the same lenient reading as the environment's: a trailing
     // "default" entry is dropped (lanesOf).
@@ -573,7 +519,7 @@ fn engine_names_parse_trimmed_and_in_any_case_and_an_unknown_one_is_none() {
     assert_eq!(parse_engine("OpenCode"), Some(Engine::OpenCode));
     assert_eq!(parse_engine(" smart-coder "), Some(Engine::SmartCoder));
     assert_eq!(parse_engine("SmartCoder"), Some(Engine::SmartCoder));
-    assert_eq!(parse_engine("local"), Some(Engine::Local));
+    assert_eq!(parse_engine("local"), None); // removed 2026-12-24
     assert_eq!(parse_engine("smart coder"), None);
     assert_eq!(parse_engine(""), None);
     assert_eq!(parse_engine("default"), None);
@@ -586,7 +532,6 @@ fn engine_names_parse_trimmed_and_in_any_case_and_an_unknown_one_is_none() {
         Engine::Codex,
         Engine::OpenCode,
         Engine::SmartCoder,
-        Engine::Local,
     ] {
         assert_eq!(parse_engine(&e.to_string()), Some(e));
         // And the config file's own spelling is the shown name.
@@ -673,52 +618,6 @@ fn ci_slots_env_wins_and_a_file_value_out_of_range_is_the_default() {
 }
 
 #[test]
-fn model_names_allow_only_the_documented_characters_and_length() {
-    assert!(valid_model_name("llama3.1:8b-instruct_q4/x"));
-    assert!(!valid_model_name(""));
-    assert!(!valid_model_name("has space"));
-    assert!(!valid_model_name("semi;colon"));
-    assert!(valid_model_name(&"a".repeat(100)));
-    assert!(!valid_model_name(&"a".repeat(101)));
-}
-
-#[test]
-fn local_urls_must_be_http_with_a_host_and_no_userinfo() {
-    assert!(valid_local_url("http://localhost:11434"));
-    assert!(valid_local_url("https://example.com/v1"));
-    assert!(valid_local_url("http://host/path@with-at"));
-    assert!(!valid_local_url("ftp://localhost"));
-    assert!(!valid_local_url("localhost:11434"));
-    assert!(!valid_local_url("http://"));
-    assert!(!valid_local_url("http:///path"));
-    assert!(!valid_local_url("http://user:pw@host/"));
-}
-
-#[test]
-fn local_model_env_turns_it_on_or_off_and_ignores_invalid_values() {
-    let mut cfg = ConfigFile::default();
-    cfg.machine.local.enabled = true;
-    cfg.machine.local.model = "file-model".into();
-    let on = Env::from_pairs([("RETASKABLE_LOCAL_MODEL", "qwen:7b")]);
-    let r = local_model(&cfg, &on);
-    assert!(r.enabled);
-    assert_eq!(r.model, "qwen:7b");
-    for off in ["off", "FALSE", "0", "No"] {
-        let env = Env::from_pairs([("RETASKABLE_LOCAL_MODEL", off)]);
-        let r = local_model(&cfg, &env);
-        assert!(!r.enabled, "{off}");
-        assert_eq!(r.model, "file-model");
-    }
-    let bad = Env::from_pairs([
-        ("RETASKABLE_LOCAL_MODEL", "bad name"),
-        ("RETASKABLE_LOCAL_URL", "http://u:p@h"),
-    ]);
-    assert_eq!(local_model(&cfg, &bad), cfg.machine.local);
-    let url = Env::from_pairs([("RETASKABLE_LOCAL_URL", "http://127.0.0.1:9999")]);
-    assert_eq!(local_model(&cfg, &url).base_url, "http://127.0.0.1:9999");
-}
-
-#[test]
 fn collapsing_the_older_engine_choice_prefers_implementer_then_default_then_first_lane() {
     let mut old = EngineChoiceConfig::default();
     assert_eq!(collapse_engine_choice(&old), None);
@@ -728,4 +627,75 @@ fn collapsing_the_older_engine_choice_prefers_implementer_then_default_then_firs
     assert_eq!(collapse_engine_choice(&old), Some(Engine::Claude));
     old.roles.implementer = Some(Engine::Cursor);
     assert_eq!(collapse_engine_choice(&old), Some(Engine::Cursor));
+}
+
+#[test]
+fn a_file_from_when_there_was_a_local_model_still_loads() {
+    let cfg = file_with(
+        r#"{ "engine": "local", "engineChoice": { "default": "local", "roles": { "review": "local" }, "lanes": ["local"] },
+            "local": { "enabled": true, "model": "qwen", "baseUrl": 7 } }"#,
+    );
+    assert_eq!(engine_choice(&cfg, &Env::empty()), EngineChoiceConfig::default());
+}
+
+#[test]
+fn the_first_source_to_name_an_engine_says_whether_it_was_local() {
+    let dir = tempfile::tempdir().unwrap();
+    let was = |file: &str, env: &[(&'static str, &'static str)], project: Option<Value>| {
+        std::fs::write(dir.path().join("config.json"), file).unwrap();
+        was_local(dir.path(), &Env::from_pairs(env.iter().copied()), project.as_ref())
+    };
+    let local_project = || Some(serde_json::json!({ "default": "claude", "roles": { "implementer": "local" } }));
+    for (file, env, project, want) in [
+        ("{}", vec![], None, false),
+        (r#"{ "engine": "local" }"#, vec![], None, true),
+        (
+            r#"{ "engine": "claude", "local": { "enabled": true } }"#,
+            vec![],
+            None,
+            false,
+        ),
+        (
+            r#"{ "engine": "local" }"#,
+            vec![("RETASKABLE_ENGINE", "pi")],
+            None,
+            false,
+        ),
+        (
+            r#"{ "engine": "pi" }"#,
+            vec![("RETASKABLE_ENGINE", " Local ")],
+            None,
+            true,
+        ),
+        (
+            r#"{ "engine": "local" }"#,
+            vec![("RETASKABLE_ENGINES", "codex")],
+            None,
+            false,
+        ),
+        ("{}", vec![("RETASKABLE_ENGINES", "local")], None, true),
+        (
+            "{}",
+            vec![("RETASKABLE_ENGINES", "default=pi,implementer=local")],
+            None,
+            true,
+        ),
+        (
+            "{}",
+            vec![("RETASKABLE_ENGINES", "default=local,implementer=pi")],
+            None,
+            false,
+        ),
+        (r#"{ "engineChoice": { "default": "local" } }"#, vec![], None, true),
+        (
+            r#"{ "engine": "pi", "engineChoice": { "default": "local" } }"#,
+            vec![],
+            None,
+            false,
+        ),
+        ("{}", vec![], local_project(), true),
+        (r#"{ "engine": "claude" }"#, vec![], local_project(), false),
+    ] {
+        assert_eq!(was(file, &env, project), want, "{file} {env:?}");
+    }
 }

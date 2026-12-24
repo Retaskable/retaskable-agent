@@ -13,14 +13,14 @@ use super::session::watch_for;
 use crate::ask::code_answer::answer_from;
 use crate::ask::prompt::{AssistantInput, AudienceLine, StateDraft, StateItem, StateSummary};
 use crate::ask::session::{Session, session_spec};
-use crate::config::{CursorModels, Engine, EngineChoiceConfig};
+use crate::config::{CursorModels, EngineChoiceConfig};
 use crate::engines::cursor::with_project;
 use crate::engines::{Role, TranscriptSink, engine_for, engine_of, place, run_session, start_engine};
 use crate::env::Env;
 use crate::implementer::session::new_session_id;
 use crate::intents::Outcome;
 use crate::paths;
-use crate::tiers::{SONNET, floor};
+use crate::tiers::SONNET;
 use crate::view::AgentView;
 
 const TEMPLATE: &str = include_str!("../../prompts/assistant.md");
@@ -33,8 +33,6 @@ pub struct ClaudeAsks {
     /// The machine's `budget.dailyUsd`; 0 is no cap.
     daily_usd: f64,
     view: Arc<AgentView>,
-    /// The computer's local model, for the tier ladder.
-    local: crate::local_model::LocalModel,
 }
 
 impl ClaudeAsks {
@@ -46,7 +44,6 @@ impl ClaudeAsks {
         cursor_models: CursorModels,
         daily_usd: f64,
         view: Arc<AgentView>,
-        local: crate::local_model::LocalModel,
     ) -> Arc<Self> {
         Arc::new(Self {
             data_dir,
@@ -55,7 +52,6 @@ impl ClaudeAsks {
             cursor_models,
             daily_usd,
             view,
-            local,
         })
     }
 }
@@ -85,17 +81,16 @@ impl AskHost for ClaudeAsks {
     }
 
     fn run(&self, job: AskJob) -> BoxFuture<'static, Outcome> {
-        let (data_dir, choice, env, cursor_models, daily_usd, view, local) = (
+        let (data_dir, choice, env, cursor_models, daily_usd, view) = (
             self.data_dir.clone(),
             self.choice.clone(),
             self.env.clone(),
             self.cursor_models.clone(),
             self.daily_usd,
             self.view.clone(),
-            self.local.clone(),
         );
         Box::pin(async move {
-            match ask(job, data_dir, choice, env, cursor_models, daily_usd, view, local).await {
+            match ask(job, data_dir, choice, env, cursor_models, daily_usd, view).await {
                 Ok(outcome) => outcome,
                 // A store that can't be read leaves the row to fail: nothing is answered without it.
                 Err(e) => Outcome::Failed(crate::text::clip(&format!("Couldn't read the project: {e:#}"), 280)),
@@ -115,7 +110,6 @@ async fn ask(
     cursor_models: CursorModels,
     daily_usd: f64,
     view: Arc<AgentView>,
-    local: crate::local_model::LocalModel,
 ) -> Result<Outcome> {
     let AskJob {
         project,
@@ -183,23 +177,15 @@ async fn ask(
         format!("{question}\n\n{images_block}")
     };
     let sorry = |e: anyhow::Error| Ok(Outcome::Failed(crate::text::clip(&format!("{e:#}"), 280)));
-    // The local model places as Claude Code with no local target, like `place` says.
-    let chosen = match start_engine(
+    let chosen = start_engine(
         engine,
         engine_for(&choice, project.engines.as_ref(), Role::Assistant, None),
-    ) {
-        Engine::Local => Engine::Claude,
-        other => other,
-    };
+    );
     let placed = match place(chosen, Role::Assistant, &env, &cursor_models) {
         Ok(placed) => placed,
         Err(why) => return Ok(Outcome::Failed(crate::text::clip(&why, 280))),
     };
     let repo_path = PathBuf::from(&project.repo_path);
-    let up = local.ladder_for(chosen == Engine::Claude);
-    let tier = floor(SONNET, sessions.claude_at_limit(), up);
-    // Held until the session ends.
-    let claimed = local.claim(tier).await;
     let spec = match session_spec(&Session {
         template: TEMPLATE,
         input: AssistantInput {
@@ -215,10 +201,9 @@ async fn ask(
             question: &question,
         },
         engine: chosen,
-        tier,
+        tier: SONNET,
         budget: &project.budget,
         cwd: &repo_path,
-        local: claimed.as_ref().map(|(_, target)| target.clone()),
         cursor: placed.cursor.clone().map(|c| with_project(&project, c)),
     }) {
         Ok(spec) => spec,

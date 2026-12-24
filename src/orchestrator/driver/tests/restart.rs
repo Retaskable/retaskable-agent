@@ -413,9 +413,8 @@ async fn a_restart_readopts_the_other_needs_human_items() {
     }
 }
 
-/// "a" restarted with Claude limited, the model `local`;
-/// takeover exists. Its first transcript line names `model`. Returns what the pass started.
-async fn restarted_limited(model: &str, local: crate::local_model::LocalModel) -> Vec<StartRequest> {
+/// "a" restarted with Claude limited and no engine to take over. Its first transcript line names `model`. Returns what the pass started.
+async fn restarted_limited(model: &str) -> Vec<StartRequest> {
     let (base, _) = claim_stub(json!([item("a", "claimed")]), handed_out()).await;
     let mut rig = rig(2, &[&base]);
     let fake = rig.go_live();
@@ -433,7 +432,6 @@ async fn restarted_limited(model: &str, local: crate::local_model::LocalModel) -
     )
     .unwrap();
     rig.lp(0).data_dir = Some(dir);
-    rig.machine.local = local;
     rig.machine.links.engine_choice = serde_json::from_value(json!({ "lanes": ["claude", "claude"] })).unwrap();
     let limited_until = std::time::Instant::now() + Duration::from_secs(600);
     rig.machine.engine_limits.hit(EngineId::Claude, limited_until);
@@ -443,21 +441,10 @@ async fn restarted_limited(model: &str, local: crate::local_model::LocalModel) -
 }
 
 #[tokio::test]
-async fn at_the_limit_a_local_session_resumes_and_an_anthropic_one_waits() {
-    use crate::local_model::LocalModel;
-    let local = restarted_limited("local", LocalModel::up()).await;
-    assert_eq!(local.len(), 1);
-    assert!(local[0].resume);
-    assert_eq!(local[0].engine, EngineId::Claude);
-    assert_eq!(local[0].takeover, None);
-    // An Anthropic session is held until the reset, and never moves to the local model.
-    assert!(restarted_limited("sonnet", LocalModel::up()).await.is_empty());
-}
-
-#[tokio::test]
-async fn with_the_model_down_a_local_session_is_held_like_any_claude_one() {
-    use crate::local_model::LocalModel;
-    assert!(restarted_limited("local", LocalModel::off()).await.is_empty());
+async fn at_the_limit_a_session_waits_even_one_from_when_there_was_a_local_model() {
+    for model in ["sonnet", "local"] {
+        assert!(restarted_limited(model).await.is_empty(), "{model}");
+    }
 }
 
 /// `after_restart`, the saved run first naming change `#5` and the host saying (`landed`) whether it merged.

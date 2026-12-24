@@ -5,7 +5,7 @@
   --field: #c9ced6; --accent: #2949c6; --accent-hover: #1b3392; --on-accent: #ffffff; --step-now: #8fa3ec; --track-hatch: #f7f8fa;
   --ok-bg: #e3f2ea; --ok-fg: #17603c; --ok-dot: #1f8a55; --bad-bg: #fbe3e1; --bad-fg: #9b1c14; --bad-dot: #b42318; --warn-bg: #fbebd3; --warn-fg: #7a4300; --warn-dot: #b76e00;
   --bad-box: #fdf3f2; --bad-line: #f2c4bf; --warn-box: #fdf8ef; --warn-line: #e9d6b4; --neutral-bg: #f1f2f4; --neutral-fg: #4a515c;
-  --claude-bg: #e6ebfb; --claude-fg: #1f3a9e; --codex-bg: #ece6f8; --codex-fg: #4a2a8c; --cursor-bg: #e9ecef; --cursor-fg: #2f363f; --local-bg: #dff1f0; --local-fg: #14585a;
+  --claude-bg: #e6ebfb; --claude-fg: #1f3a9e; --codex-bg: #ece6f8; --codex-fg: #4a2a8c; --cursor-bg: #e9ecef; --cursor-fg: #2f363f;
 }
 @media (prefers-color-scheme: dark) {
   :root {
@@ -13,7 +13,7 @@
     --field: #454b55; --accent: #6f8af0; --accent-hover: #9db0f6; --on-accent: #0e1220; --step-now: #46549a; --track-hatch: #1b1e24;
     --ok-bg: #173a29; --ok-fg: #8fdcb2; --ok-dot: #4cc58a; --bad-bg: #4a1f1c; --bad-fg: #ffb4ad; --bad-dot: #ff7b70; --warn-bg: #46300f; --warn-fg: #f2c882; --warn-dot: #e5a03b;
     --bad-box: #2a1a19; --bad-line: #5a2b27; --warn-box: #2a2314; --warn-line: #54431f; --neutral-bg: #2a2e35; --neutral-fg: #c0c5ce;
-    --claude-bg: #232d55; --claude-fg: #b5c3f8; --codex-bg: #33274f; --codex-fg: #cdbcf2; --cursor-bg: #2a2e35; --cursor-fg: #d3d7de; --local-bg: #153b3c; --local-fg: #9be0df;
+    --claude-bg: #232d55; --claude-fg: #b5c3f8; --codex-bg: #33274f; --codex-fg: #cdbcf2; --cursor-bg: #2a2e35; --cursor-fg: #d3d7de;
   }
 }
 * { box-sizing: border-box; }
@@ -36,8 +36,7 @@ h3 { margin: 0; font-size: 13px; font-weight: 600; text-transform: uppercase; le
 .chip.warn { background: var(--warn-bg); color: var(--warn-fg); }
 .chip.claude { background: var(--claude-bg); color: var(--claude-fg); }
 .chip.codex { background: var(--codex-bg); color: var(--codex-fg); }
-.chip.cursor, .chip.pi { background: var(--cursor-bg); color: var(--cursor-fg); }
-.chip.local { background: var(--local-bg); color: var(--local-fg); }
+.chip.cursor, .chip.pi, .chip.opencode, .chip.smart-coder { background: var(--cursor-bg); color: var(--cursor-fg); }
 .dot { width: 8px; height: 8px; border-radius: 999px; background: currentColor; flex-shrink: 0; }
 .chip.ok .dot { background: var(--ok-dot); }
 .chip.bad .dot { background: var(--bad-dot); }

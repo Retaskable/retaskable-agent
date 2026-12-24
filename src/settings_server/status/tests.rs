@@ -51,7 +51,6 @@ fn source(projects: &[&str]) -> StatusSource {
 fn settled(choice: EngineChoiceConfig, lanes: u32) -> Settled {
     Settled {
         choice,
-        local: LocalModelConfig::default(),
         lanes,
         models: Default::default(),
         codex_tokens: Some(42),
@@ -93,10 +92,7 @@ fn engine_rows_say_what_each_is_used_for_and_what_was_found() {
     let c = checks(Some(true));
     let s = build(&settled(choice, 3), &source(&["a"]), Some(&c), &LiveState::default());
     let ids: Vec<&str> = s.engines.iter().map(|e| e.id.as_str()).collect();
-    assert_eq!(
-        ids,
-        ["claude", "cursor", "pi", "codex", "opencode", "smart-coder", "local"]
-    );
+    assert_eq!(ids, ["claude", "cursor", "pi", "codex", "opencode", "smart-coder"]);
     let codex = row(&s, "codex");
     assert_eq!(codex.used_for, vec!["Review", "Lane 2"]);
     assert_eq!(
@@ -118,8 +114,6 @@ fn engine_rows_say_what_each_is_used_for_and_what_was_found() {
         ("off", "Not installed")
     );
     assert_eq!(row(&s, "pi").found, Some(false));
-    assert_eq!(row(&s, "local").state_text, "Off");
-    assert!(row(&s, "local").limit.is_none());
 }
 
 #[test]

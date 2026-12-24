@@ -43,12 +43,10 @@ use save::{SettingsUpdate, save_error_response};
 pub use status::StatusSource;
 
 /// agent-settings.md section 3.2: the environment variables the settings page greys out.
-pub(crate) const AGENT_ENV_VARS: [&str; 8] = [
+pub(crate) const AGENT_ENV_VARS: [&str; 6] = [
     "RETASKABLE_PORT",
     "RETASKABLE_POLL_SEC",
     "RETASKABLE_TAGS",
-    "RETASKABLE_LOCAL_MODEL",
-    "RETASKABLE_LOCAL_URL",
     "RETASKABLE_ENGINES",
     "RETASKABLE_CURSOR_MODELS",
     "RETASKABLE_NETWORK_PASSWORD",
@@ -210,7 +208,6 @@ impl SettingsServer {
         let found = tags::found_tags(&facts);
         let overrides = machine.tags();
         let effective = tags::effective_tags(&found, overrides.as_ref(), env);
-        let local = config::local_model(&cfg, env);
         let engine = config::engine_choice(&cfg, env)
             .default
             .unwrap_or(config::Engine::Claude)
@@ -235,11 +232,6 @@ impl SettingsServer {
                 "removed": overrides.as_ref().map(|o| o.removed.clone()).unwrap_or_default(),
                 "effective": effective,
             },
-            "local": {
-                "enabled": local.enabled,
-                "model": local.model,
-                "baseUrl": local.base_url,
-            },
             // The one company, and the model for each tier (what is set; `modelDefaults` is what an empty one means).
             "engine": engine,
             "models": { "smart": cursor.top, "fast": cursor.implementer, "cheap": cursor.scout },
@@ -250,7 +242,6 @@ impl SettingsServer {
                 "pi": tier_models::defaults(config::Engine::Pi),
                 "opencode": tier_models::defaults(config::Engine::OpenCode),
                 "smart-coder": tier_models::defaults(config::Engine::SmartCoder),
-                "local": tier_models::defaults(config::Engine::Local),
             },
             "network": {
                 "enabled": net.enabled,

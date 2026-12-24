@@ -379,7 +379,7 @@ fn a_look_run_takes_the_stores_numbers_from_the_loops_project() {
     laid.max_check_rounds = 4;
     laid.code_gates.max_file_lines = 777;
     req.context.config = laid;
-    let (job, _guard) = roster.begin(Role::Triager, &req, &Slot::default(), |_| "opus").unwrap();
+    let (job, _guard) = roster.begin(Role::Triager, &req, &Slot::default(), "opus").unwrap();
     assert_eq!(
         (job.project.max_check_rounds, job.project.code_gates.max_file_lines),
         (4, 777)

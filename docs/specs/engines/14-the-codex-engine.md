@@ -1,6 +1,6 @@
 ## 14. The Codex engine
 
-Built, slice 1 (2026-10-29, the human: "add support for Codex"). [Codex](https://developers.openai.com/codex) (`codex`, OpenAI's Codex CLI) is a fourth engine beside Claude Code, Cursor and pi, picked per computer and per role like the others (section 3.1: `claude`, `cursor`, `pi`, `codex` or `local`). It is `agent/src/engines/codex.ts`, tested in `codex.test.ts` with a stubbed `codex`.
+Built, slice 1 (2026-10-29, the human: "add support for Codex"). [Codex](https://developers.openai.com/codex) (`codex`, OpenAI's Codex CLI) is a fourth engine beside Claude Code, Cursor and pi, picked per computer and per role like the others (section 3.1: `claude`, `cursor`, `pi` or `codex`). It is `agent/src/engines/codex.ts`, tested in `codex.test.ts` with a stubbed `codex`.
 
 - **Running it.** `codex exec --json --sandbox <mode> --ignore-user-config -`, with the prompt on stdin. The binary is `RETASKABLE_CODEX`, else `codex` on the PATH. Sign-in is Codex's own (`codex login`, ChatGPT or an API key); Retaskable never holds the key.
 - **Never the person's own Codex config.** `--ignore-user-config` leaves out `~/.codex/config.toml`: its model, plugins, MCP servers and computer use. It's the same reason every Claude session runs with `--setting-sources project` (section 3.4). Sign-in still comes from `CODEX_HOME`.

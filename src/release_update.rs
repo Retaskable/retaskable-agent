@@ -419,7 +419,7 @@ pub(crate) fn sha256_file(path: &Path) -> anyhow::Result<String> {
 
 /// Checks now and every hour after, until the process exits (`ReleaseUpdater.start`'s `setInterval` in
 /// the TypeScript agent); nothing here needs a `stop`, since nothing restarts this loop without
-/// restarting the process (the same pattern as `phone::watch`/`local_model::watch`).
+/// restarting the process (the same pattern as `phone::watch`).
 pub async fn watch(updater: Arc<ReleaseUpdater>) -> ! {
     loop {
         updater.check().await;

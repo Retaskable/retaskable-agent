@@ -33,8 +33,7 @@ Written by the agent when a project is linked and when a change to its settings 
   "maxSlicesPerItem": 10,
   "models": { "opusAbovePct": 50, "sonnetAbovePct": 20, "pauseBelowPct": 5 },
   "budget": { "plannerUsd": 1.5, "implementerUsd": 5, "scoutUsd": 0.3, "reviewerUsd": 1.5, "drafterUsd": 2, "askUsd": 0.5, "releaseNotesUsd": 0.5, "dailyUsd": 0 },
-  "port": 4700,
-  "local": { "enabled": false, "baseUrl": "http://localhost:11436", "model": "" }
+  "port": 4700
 }
 ```
 

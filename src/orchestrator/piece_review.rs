@@ -24,7 +24,6 @@ use crate::engines::{
 use crate::env::Env;
 use crate::implementer::publish::run as run_command;
 use crate::implementer::{Interrupted, Playtest};
-use crate::local_model::{LocalModel, LocalSlot};
 use crate::orchestrator::driver::RunContext;
 use crate::orchestrator::live::sessions::model_name;
 use crate::orchestrator::live::sessions::{SessionInfo, Sessions};
@@ -33,7 +32,7 @@ use crate::review_run::{StageInput, review_lane};
 use crate::reviewer::{Reviewer, ReviewerResult};
 use crate::runs::Pushed;
 use crate::scouts::{Scouts, parse_scout_info};
-use crate::tiers::{LOCAL, OPUS, SONNET, floor};
+use crate::tiers::{OPUS, SONNET};
 
 const SCOUT_TEMPLATE: &str = include_str!("../../prompts/scout.md");
 const SCOUT_INFO: &str = include_str!("../../prompts/scouts.json");
@@ -47,7 +46,6 @@ pub(super) struct ReviewEnv<'a> {
     pub env: &'a Env,
     pub cursor_models: &'a CursorModels,
     pub bin: &'a Path,
-    pub local: &'a LocalModel,
     pub sessions: &'a Sessions,
     /// Where an engine at its limit hands the review to the one that takes over (a run's context); `None` places the
     /// sessions as chosen and a limit hit ends the review at once.
@@ -102,8 +100,6 @@ pub(super) async fn run_lane_review(
             placement(env, Role::Reviewer, &out)?,
         );
         let info = parse_scout_info(SCOUT_INFO)?;
-        let up = |p: &Placement| env.local.available() && p.engine == EngineId::Claude;
-        let (scout_model, top_model) = review_models((up(&scout_at), up(&reviewer_at)), env.sessions.claude_at_limit());
         let input = StageInput {
             base_branch: &project.base_branch,
             review: project.review,
@@ -119,12 +115,12 @@ pub(super) async fn run_lane_review(
             },
             scouts: Scouts {
                 template: SCOUT_TEMPLATE,
-                session: session_config(env, cwd, scout_model, project.budget.scout_usd, &scout_at),
+                session: session_config(env, cwd, SONNET, project.budget.scout_usd, &scout_at),
             },
             scout_info: &info,
             reviewer: Reviewer {
                 template: REVIEWER_TEMPLATE,
-                session: session_config(env, cwd, top_model, project.budget.reviewer_usd, &reviewer_at),
+                session: session_config(env, cwd, OPUS, project.budget.reviewer_usd, &reviewer_at),
             },
             playtest: subject.playtest,
             manual_approvals: "(none)",
@@ -170,7 +166,6 @@ impl Job {
             env: &self.env,
             cursor_models: &self.cursor_models,
             bin: &self.bin,
-            local: &self.local,
             sessions: &self.sessions,
             context: Some(&self.context),
             label: &self.token,
@@ -222,29 +217,6 @@ fn placement(env: &ReviewEnv<'_>, role: Role, hit: &BTreeSet<EngineId>) -> Resul
     place(engine, role, env.env, env.cursor_models).map_err(anyhow::Error::msg)
 }
 
-/// The models the scouts (`sonnet`) and the final reviewer (`opus`) start on, each given whether the local model can run that role (`up`: scouts, reviewer). Claude at its limit reads as the floor for a role the model can run.
-fn review_models(up: (bool, bool), at_limit: bool) -> (&'static str, &'static str) {
-    (floor(SONNET, at_limit, up.0), floor(OPUS, at_limit, up.1))
-}
-
-/// The local model's slot for a review session, if it runs there: a session already set to `local`
-/// waits for the slot; a scout whose tier isn't `local` takes it when it is free
-/// right now (and then runs `local`), else carries on at once. Cursor never takes it. The slot is held until the returned value is dropped.
-async fn claim_local(local: &LocalModel, program: EngineId, role: Role, spec: &mut SessionSpec) -> Option<LocalSlot> {
-    if program != EngineId::Claude {
-        None
-    } else if spec.model == LOCAL {
-        Some(local.take().await)
-    } else if spec.model != LOCAL && role == Role::Scout && local.available() {
-        local.try_take().inspect(|_| {
-            spec.model = LOCAL.to_string();
-            spec.local = Some(local.target());
-        })
-    } else {
-        None
-    }
-}
-
 /// The engine a review session ended at the limit of, and how long until it lifts, when the usage reading said.
 type Hit = Mutex<Option<(EngineId, Option<Duration>)>>;
 
@@ -253,7 +225,7 @@ async fn run_session(
     bins: &[&Placement],
     hit: &Hit,
     role: Role,
-    mut spec: SessionSpec,
+    spec: SessionSpec,
 ) -> Result<SessionResult> {
     // A review that is going to re-run starts nothing more.
     if hit.lock().unwrap().is_some() {
@@ -263,7 +235,6 @@ async fn run_session(
     let bin = bins.iter().find(|p| p.engine == program).map_or(env.bin, |p| &p.bin);
     let engine = engine_of(Some(program))?;
     let quiet = watch_for(env.project, program);
-    let _slot = claim_local(env.local, program, role, &mut spec).await;
     let mut info = (env.row)(role, program, model_name(program, &spec.model, spec.cursor.as_ref()));
     // A scout holds no lane.
     if role == Role::Scout {
@@ -279,12 +250,7 @@ async fn run_session(
         env.tree.as_ref().map(|t| t()),
     );
     let tracked = env.sessions.track(info, run);
-    // The final reviewer stays on Anthropic even with the local model as the company (07.2-local-model.md).
-    let result = if role == Role::Reviewer {
-        crate::engines::all_local::on_anthropic(tracked).await
-    } else {
-        tracked.await
-    }?;
+    let result = tracked.await?;
     // A session at its engine's limit sends the whole review to another engine.
     if result.limit_hit && env.context.is_some_and(|c| c.fall.is_some()) {
         let wait = crate::engines::engine::resets_in(result.usage.as_ref());
@@ -308,7 +274,6 @@ fn session_config<'a>(
         cwd,
         budget_usd,
         model: model.to_string(),
-        local: (model == LOCAL).then(|| env.local.target()),
         engine: Some(placed.engine),
         cursor: placed.cursor.clone().map(|c| with_project(env.project, c)),
         sandbox: crate::engines::claude::sandbox_enabled(env.project.sandbox, cfg!(windows)),
@@ -455,82 +420,4 @@ pub(super) async fn review(
             "The review gave an unknown verdict, {other}"
         ))),
     })
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::engines::engine::test_spec;
-    use crate::tiers::{OPUS, SONNET};
-
-    fn up() -> LocalModel {
-        let local = LocalModel::new(crate::config::LocalModelConfig {
-            enabled: true,
-            base_url: "http://127.0.0.1:1".into(),
-            model: "m".into(),
-        });
-        local.set_up(true);
-        local
-    }
-
-    async fn claim(local: &LocalModel, program: EngineId, role: Role, model: &str) -> (SessionSpec, bool) {
-        let mut spec = test_spec(Path::new("."), "p");
-        spec.model = model.into();
-        let slot = claim_local(local, program, role, &mut spec).await;
-        (spec, slot.is_some())
-    }
-
-    #[tokio::test]
-    async fn one_scout_takes_the_free_slot_and_the_rest_stay_on_sonnet_without_waiting() {
-        let local = up();
-        let mut first = test_spec(Path::new("."), "p");
-        first.model = SONNET.into();
-        let held = claim_local(&local, EngineId::Claude, Role::Scout, &mut first).await;
-        assert!(held.is_some());
-        assert_eq!(first.model, LOCAL);
-        assert_eq!(first.local, Some(local.target()));
-        // The first still holds the slot while the others start.
-        let mut held = test_spec(Path::new("."), "p");
-        held.model = SONNET.into();
-        let slot = claim_local(&local, EngineId::Claude, Role::Scout, &mut held).await;
-        assert!(slot.is_none());
-        assert_eq!((held.model.as_str(), held.local), (SONNET, None));
-    }
-
-    #[tokio::test]
-    async fn scouts_stay_on_sonnet_with_local_down_or_on_cursor() {
-        let off = LocalModel::off();
-        for (local, program) in [
-            (&off, EngineId::Claude),
-            (&up(), EngineId::Cursor),
-            (&up(), EngineId::Codex),
-        ] {
-            let (spec, took) = claim(local, program, Role::Scout, SONNET).await;
-            assert_eq!((spec.model.as_str(), spec.local, took), (SONNET, None, false));
-        }
-    }
-
-    #[tokio::test]
-    async fn a_scout_takes_the_free_slot_when_local_is_up() {
-        let local = up();
-        let (spec, took) = claim(&local, EngineId::Claude, Role::Scout, SONNET).await;
-        assert_eq!((spec.model.as_str(), took), (LOCAL, true));
-    }
-
-    #[tokio::test]
-    async fn the_reviewer_never_takes_the_free_slot_and_waits_only_when_its_tier_is_local() {
-        let local = up();
-        let (spec, took) = claim(&local, EngineId::Claude, Role::Reviewer, OPUS).await;
-        assert_eq!((spec.model.as_str(), took), (OPUS, false));
-        let (spec, took) = claim(&local, EngineId::Claude, Role::Reviewer, LOCAL).await;
-        assert_eq!((spec.model.as_str(), took), (LOCAL, true));
-    }
-
-    #[test]
-    fn the_reviewer_is_local_only_at_the_limit_and_only_when_local_can_run_it() {
-        assert_eq!(review_models((true, true), true), (LOCAL, LOCAL));
-        assert_eq!(review_models((true, false), true), (LOCAL, OPUS)); // a Cursor reviewer
-        assert_eq!(review_models((false, false), true), (SONNET, OPUS)); // local down
-        assert_eq!(review_models((true, true), false), (SONNET, OPUS));
-    }
 }

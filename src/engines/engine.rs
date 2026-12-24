@@ -79,35 +79,13 @@ pub fn engine_id_from_str(id: Option<&str>) -> EngineId {
     }
 }
 
-/// How hard a session on the local model thinks (07-orchestrator-loop.md section 7.2): the server's tokens are free but
-/// slow, so small work asks for little and planning for much. Sessions elsewhere keep their engine's own default.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub enum Effort {
-    Low,
-    #[default]
-    Medium,
-    High,
-}
-
-impl Effort {
-    /// As Claude Code's `--effort` takes it.
-    pub fn name(self) -> &'static str {
-        match self {
-            Effort::Low => "low",
-            Effort::Medium => "medium",
-            Effort::High => "high",
-        }
-    }
-}
-
 /// What a session is asked to do, following `engine.ts`'s `SessionSpec`.
 #[derive(Debug, Clone)]
 pub struct SessionSpec {
     /// Missing means `EngineId::Claude` (`engineOf`, `runner.rs`).
     pub engine: Option<EngineId>,
-    /// "opus" | "sonnet" | "haiku", or "local" (a local server has no sign-in or usage limit, and
-    /// its tokens cost nothing). A local session's `local` field below carries where that server
-    /// is and which model it's running (07-orchestrator-loop.md section 7.2).
+    /// A tier's name ("opus" | "sonnet" | "haiku"), or a model's own as the engine knows it. Where that model runs is
+    /// the engine's own business.
     pub model: String,
     pub prompt: String,
     pub schema: Value,
@@ -130,18 +108,11 @@ pub struct SessionSpec {
     pub shell: bool,
     /// Cursor-only settings; `None` means none of a project's `cursor.*` config was given.
     pub cursor: Option<CursorOptions>,
-    /// Where this session's local server is, set alongside `model == "local"`
-    /// (07-orchestrator-loop.md section 7.2). `claude.rs`'s `local_target(spec)` is the one place
-    /// that reads `model` and `local` together to decide whether a session is actually local, so
-    /// the args, the environment and the reader can't disagree about it.
-    pub local: Option<LocalTarget>,
     /// Whether this session should run inside Claude Code's own sandbox
     /// (04-architecture.md section 4.2): `cfg.sandbox == Auto` and the platform supports it
     /// (`claude.rs`'s `sandbox_supported`/`sandbox_enabled`). Cursor and pi have no sandbox of
     /// their own, so they ignore this field.
     pub sandbox: bool,
-    /// Read for a local session only.
-    pub effort: Effort,
 }
 
 /// A `SessionSpec` for a read-only session with nothing to resume (a `writer`, e.g. release notes'
@@ -156,7 +127,6 @@ pub fn ephemeral_readonly_spec(
     cwd: PathBuf,
     budget_usd: f64,
     cursor: Option<CursorOptions>,
-    local: Option<LocalTarget>,
     sandbox: bool,
     shell: bool,
 ) -> SessionSpec {
@@ -172,13 +142,11 @@ pub fn ephemeral_readonly_spec(
         readonly: true,
         shell,
         cursor,
-        local,
         sandbox,
-        effort: Effort::default(),
     }
 }
 
-/// The engine/model/budget/local/cursor/sandbox bundle every read-only `writer`-style role
+/// The engine/model/budget/cursor/sandbox bundle every read-only `writer`-style role
 /// (release notes, ideas, scouts, the triager) carries alongside its own prompt inputs —
 /// factored out so each role's struct holds one `session: EphemeralSessionConfig` field instead
 /// of repeating these seven fields and the [`ephemeral_readonly_spec`] call that reads them back
@@ -189,7 +157,6 @@ pub struct EphemeralSessionConfig<'a> {
     pub cwd: &'a std::path::Path,
     pub budget_usd: f64,
     pub model: String,
-    pub local: Option<LocalTarget>,
     /// [`crate::engines::engine_for`] with the role's own [`crate::engines::Role`].
     pub engine: Option<EngineId>,
     pub cursor: Option<CursorOptions>,
@@ -210,7 +177,6 @@ impl EphemeralSessionConfig<'_> {
             self.cwd.to_path_buf(),
             self.budget_usd,
             self.cursor.clone(),
-            self.local.clone(),
             self.sandbox,
             self.shell,
         )
@@ -229,16 +195,6 @@ pub struct CursorOptions {
     /// remote. Only meaningful when this `CursorOptions` itself is present — a `SessionSpec` with
     /// no `cursor` at all defaults to `"gh"` (`cursor.rs`'s `allowlist`/`prepare_cursor`).
     pub cli: Option<String>,
-}
-
-/// Where a local session's server is and which model it's running
-/// (07-orchestrator-loop.md section 7.2's `local` config).
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct LocalTarget {
-    /// `http://` or `https://` (the computer's settings refuse anything else when local is on).
-    pub base_url: String,
-    /// The local server's model name, mapped onto Claude Code's own model env vars.
-    pub model: String,
 }
 
 /// How this session begins, following docs/specs/agent/06.2-implementer.md: a fresh invocation
@@ -287,8 +243,7 @@ pub struct SessionResult {
     pub structured: Option<Value>,
     pub error: Option<String>,
     /// `None` means unknown, not free — Cursor never reports a cost (`can.cost: false`), so this
-    /// is never `0.0` standing in for "didn't say."  Claude Code always knows its own (`Some`,
-    /// `0.0` for a local model, which really does cost nothing).
+    /// is never `0.0` standing in for "didn't say."  Claude Code always knows its own (`Some`).
     pub cost_usd: Option<f64>,
     pub session_id: String,
     /// The session ended because the usage limit was hit (`limitHit` in `claude.ts`).
@@ -440,7 +395,7 @@ pub trait Engine: Send + Sync {
     /// The prompt as sent to this engine (as is for Claude Code; Cursor appends its own result
     /// instructions, section 5).
     fn prompt(&self, spec: &SessionSpec) -> String;
-    /// Readies anything a session needs before it's spawned (Claude Code: a local session's git ignore file; Cursor: the
+    /// Readies anything a session needs before it's spawned (Claude Code: a sandboxed session's git ignore file; Cursor: the
     /// lane's allowlist and isolate config dirs, sections 4 and 6).
     fn prepare(&self, _spec: &SessionSpec) -> Result<()> {
         Ok(())
@@ -463,8 +418,8 @@ pub trait Engine: Send + Sync {
     }
 }
 
-/// A `SessionSpec` test fixture shared by every engine module's tests: cloud, ephemeral, no
-/// Cursor or local target. Callers override `prompt`, and whatever else their test needs, on the
+/// A `SessionSpec` test fixture shared by every engine module's tests: ephemeral, no
+/// Cursor options. Callers override `prompt`, and whatever else their test needs, on the
 /// result.
 #[cfg(test)]
 pub(crate) fn test_spec(cwd: &std::path::Path, prompt: &str) -> SessionSpec {
@@ -480,23 +435,20 @@ pub(crate) fn test_spec(cwd: &std::path::Path, prompt: &str) -> SessionSpec {
         readonly: false,
         shell: true,
         cursor: None,
-        local: None,
         sandbox: false,
-        effort: Effort::default(),
     }
 }
 
 /// A `SessionResult` test fixture shared by `write_note`'s and `run_round`'s own tests: a result
 /// with a cost, and nothing else interesting. Callers set `ok`, `subtype`, `structured` and `error`.
 #[cfg(test)]
-/// A read-only session config for tests: sonnet, $1, no engine, local or cursor settings.
+/// A read-only session config for tests: sonnet, $1, no engine or cursor settings.
 #[cfg(test)]
 pub(crate) fn test_config() -> EphemeralSessionConfig<'static> {
     EphemeralSessionConfig {
         cwd: std::path::Path::new("."),
         budget_usd: 1.0,
         model: "sonnet".into(),
-        local: None,
         engine: None,
         cursor: None,
         sandbox: false,

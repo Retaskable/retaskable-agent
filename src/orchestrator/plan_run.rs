@@ -17,7 +17,7 @@ use crate::backlog::runs::{RunKind, RunOutcome, RunPiece};
 use crate::config::{CursorModels, EngineChoiceConfig, ProjectConfig};
 use crate::engines::claude::sandbox_enabled;
 use crate::engines::cursor::with_project;
-use crate::engines::engine::{CursorOptions, Effort};
+use crate::engines::engine::CursorOptions;
 use crate::engines::{
     EngineId, EphemeralSessionConfig, Role, TranscriptSink, describe_failure, engine_for, engine_of, place,
     run_session_tracked, start_engine,
@@ -241,8 +241,6 @@ pub struct Roster {
     pub cursor_models: CursorModels,
     /// The sessions running now: a plan or look lists itself while it runs.
     pub sessions: Sessions,
-    /// The computer's local model, for the tier ladder.
-    pub local: crate::local_model::LocalModel,
 }
 
 /// What a plan or look session runs with.
@@ -256,7 +254,6 @@ pub(super) struct Job {
     pub sessions: Sessions,
     /// The row the session lists itself as.
     pub info: SessionInfo,
-    pub local: crate::local_model::LocalModel,
 }
 
 impl Roster {
@@ -273,7 +270,7 @@ impl Roster {
         role: Role,
         request: &RunRequest,
         slot: &Slot,
-        tier: impl FnOnce(bool) -> &'static str,
+        tier: &'static str,
     ) -> Result<(Job, SlotGuard), String> {
         let project = self
             .projects
@@ -288,8 +285,6 @@ impl Roster {
             engine_for(&self.choice, project.engines.as_ref(), role, None),
         );
         let placed = place(engine, role, &self.env, &self.cursor_models)?;
-        // `local` only where the role is on Claude, the model is up.
-        let tier = tier(self.local.ladder_for(placed.engine == EngineId::Claude));
         let model = tier.to_string();
         let guard = slot
             .take()
@@ -314,7 +309,6 @@ impl Roster {
             bin: placed.bin,
             cursor,
             model,
-            local: self.local.clone(),
         };
         Ok((job, guard))
     }
@@ -339,9 +333,7 @@ impl RunStarter for PlanRuns {
     }
 
     fn start(&self, request: RunRequest) -> Result<(), String> {
-        let (job, guard) = self.roster.begin(Role::Planner, &request, &self.slot, |local| {
-            tiers::floor(tiers::OPUS, self.roster.sessions.claude_at_limit(), local)
-        })?;
+        let (job, guard) = self.roster.begin(Role::Planner, &request, &self.slot, tiers::OPUS)?;
         let cut = Cut::default();
         spawn_run(guard, request.clone(), cut.clone(), plan(job, request, cut));
         Ok(())
@@ -402,20 +394,16 @@ async fn plan(job: Job, request: RunRequest, cut: Cut) -> Option<(RunOutcome, Va
     } else {
         PathBuf::from(&project.repo_path)
     };
-    // Waits for the local model's slot when the tier is `local`; held until the session ends.
-    let claimed = job.local.claim(&job.model).await;
-    let mut spec = EphemeralSessionConfig {
+    let spec = EphemeralSessionConfig {
         cwd: &cwd,
         budget_usd: project.budget.planner_usd,
-        model: tiers::claude_model_for(job.engine, &job.model),
-        local: claimed.as_ref().map(|(_, target)| target.clone()),
+        model: job.model.clone(),
         engine: Some(job.engine),
         cursor: job.cursor.clone(),
         sandbox: sandbox_enabled(project.sandbox, cfg!(windows)),
         shell: true,
     }
     .spec(prompt, plan_schema());
-    spec.effort = Effort::High;
     let sink = TranscriptSink {
         path: paths::run_dir(&job.data_dir, &project.id_or_derived(), piece_id(&request.piece))
             .join(format!("plan-{}.jsonl", crate::telemetry::now_ms())),

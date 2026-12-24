@@ -8,26 +8,18 @@ use crate::backlog::Item;
 
 pub const OPUS: &str = "opus";
 pub const SONNET: &str = "sonnet";
-pub const LOCAL: &str = "local";
 
-/// The tier the server named for a claim (section 7.1, "How the tier arrives"): `opus`, `sonnet` or `local`.
+/// The tier the server named for a claim (section 7.1, "How the tier arrives"): `opus` or `sonnet`.
 /// A missing name is `sonnet`; an unknown one is `sonnet` too, and logged.
 pub fn named_tier(name: Option<&str>) -> &'static str {
     match name {
         None | Some("sonnet") => SONNET,
         Some("opus") => OPUS,
-        Some("local") => LOCAL,
         Some(other) => {
             tracing::warn!("the store named the unknown tier {other:?}; reading it as sonnet");
             SONNET
         }
     }
-}
-
-/// `tier`, or `local` when Claude is `at_limit` on this computer (`EngineLimits::claude_at_limit`) and the local
-/// model is `local_available` (section 7.1: the floor row, never with the model down).
-pub fn floor(tier: &'static str, at_limit: bool, local_available: bool) -> &'static str {
-    if at_limit && local_available { LOCAL } else { tier }
 }
 
 /// Whether a `rate_limit_info` reading is one to keep as the usage reading (`parseRateLimit` in the TypeScript
@@ -134,22 +126,6 @@ pub fn note_usage(usage: &Value) {
     }
 }
 
-/// The model name `--model` gets for a Claude session on `tier`: `sonnet` for `local`, which the local session's
-/// environment maps onto the local model (section 7.2).
-pub fn claude_model(tier: &'static str) -> &'static str {
-    if tier == LOCAL { SONNET } else { tier }
-}
-
-/// The model name a session on `engine` gets for `tier`: [`claude_model`] on Claude, the tier as it is elsewhere.
-pub fn claude_model_for(engine: crate::engines::engine::EngineId, tier: &str) -> String {
-    if engine == crate::engines::engine::EngineId::Claude && tier == LOCAL {
-        SONNET
-    } else {
-        tier
-    }
-    .to_string()
-}
-
 /// The machine-wide signal alone: some project has saved a five-hour reading from the last week.
 pub fn signal_on(now_epoch: i64) -> bool {
     let resets_at = latest_reset();
@@ -170,8 +146,7 @@ pub fn chore_tier() -> &'static str {
 /// `implementerModel` (agent/src/orchestratorHelpers.ts in the TypeScript agent): where
 /// the tier is `opus`, a roadmap item's first try instead runs on `sonnet`, so Opus is
 /// kept for a reopened item, a retry (`attempt` over 0: this agent
-/// counts Start over from 0) and an item of size L or XL (any case). Only a tier of `opus` is ever moved; a tier already below it (from a usage reading, section 7.1's
-/// table, or `local`) is returned unchanged.
+/// counts Start over from 0) and an item of size L or XL (any case). Only a tier of `opus` is ever moved; a tier already below it (section 7.1's table) is returned unchanged.
 pub fn implementer_model(tier: &'static str, item: &Item, attempt: u32) -> &'static str {
     if tier != OPUS {
         return tier;
@@ -212,7 +187,7 @@ mod tests {
     #[test]
     fn a_named_tier_maps_and_an_unknown_one_is_sonnet() {
         assert_eq!(super::named_tier(Some("opus")), "opus");
-        assert_eq!(super::named_tier(Some("local")), "local");
+        assert_eq!(super::named_tier(Some("local")), "sonnet");
         assert_eq!(super::named_tier(Some("gpt")), "sonnet");
         assert_eq!(super::named_tier(None), "sonnet");
     }
@@ -287,19 +262,6 @@ mod tests {
         assert!(!on_subscription(Some(&old_window), NOW));
     }
 
-    #[test]
-    fn a_limited_claude_reads_the_floor_only_with_the_model() {
-        assert_eq!(floor(OPUS, true, true), LOCAL);
-        assert_eq!(floor(SONNET, true, true), LOCAL);
-        assert_eq!(floor(OPUS, false, true), OPUS);
-        assert_eq!(floor(OPUS, true, false), OPUS);
-    }
-
-    #[test]
-    fn implementer_model_keeps_local() {
-        assert_eq!(implementer_model(LOCAL, &item(true), 0), LOCAL);
-    }
-
     fn item(reopened: bool) -> Item {
         Item {
             issue: None,
@@ -356,10 +318,8 @@ mod tests {
         assert_eq!(implementer_model(OPUS, &sized(Some("L")), 0), OPUS);
         assert_eq!(implementer_model(OPUS, &sized(Some("xl")), 0), OPUS);
         assert_eq!(implementer_model(OPUS, &item(true), 0), OPUS);
-        for tier in [SONNET, LOCAL] {
-            for (it, attempt) in [(item(true), 0), (sized(Some("XL")), 0), (sized(None), 2)] {
-                assert_eq!(implementer_model(tier, &it, attempt), tier);
-            }
+        for (it, attempt) in [(item(true), 0), (sized(Some("XL")), 0), (sized(None), 2)] {
+            assert_eq!(implementer_model(SONNET, &it, attempt), SONNET);
         }
     }
 
@@ -451,7 +411,6 @@ mod tests {
     fn the_mid_tier_is_never_opus() {
         assert_eq!(mid_tier(OPUS), SONNET);
         assert_eq!(mid_tier(SONNET), SONNET);
-        assert_eq!(mid_tier(LOCAL), LOCAL);
         assert_eq!(chore_tier(), SONNET);
     }
 }

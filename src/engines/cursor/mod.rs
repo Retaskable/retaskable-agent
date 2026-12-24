@@ -184,9 +184,7 @@ fn base_spec(cwd: &Path) -> SessionSpec {
         readonly: true,
         shell: true,
         cursor: None,
-        local: None,
         sandbox: false,
-        effort: crate::engines::Effort::default(),
     }
 }
 

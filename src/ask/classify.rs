@@ -132,7 +132,6 @@ pub fn session_spec(text: &str, o: &Options, cwd: &Path) -> Result<SessionSpec> 
         cwd.to_path_buf(),
         budget,
         None,
-        None,
         false,
         false,
     );

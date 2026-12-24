@@ -13,12 +13,12 @@ use std::path::PathBuf;
 use anyhow::{Context, Result};
 use serde_json::Value;
 
-use super::claude_local;
 use super::engine::{
-    Effort, Engine, EngineId, EngineReader, LocalTarget, SessionEvent, SessionResult, SessionSpec, SessionStart,
-    Tokens, exited_without_result, is_signed_out, signed_out_text,
+    Engine, EngineId, EngineReader, SessionEvent, SessionResult, SessionSpec, SessionStart, Tokens,
+    exited_without_result, is_signed_out, signed_out_text,
 };
 use super::resolve::resolve_claude;
+use super::sandbox_ignore;
 
 /// `noDeploy.ts`: the fake Cloudflare token every session runs with, so a deploy command fails
 /// instead of actually shipping anything.
@@ -67,55 +67,25 @@ pub fn sandbox_enabled(mode: crate::config::SandboxMode, windows: bool) -> bool 
     mode == crate::config::SandboxMode::Auto && sandbox_supported(windows)
 }
 
-/// `spec.model == "local"` with `spec.local` actually naming a server: the one check the args,
-/// the environment and the reader all share, following `claude.ts`, so they can't disagree about
-/// which session is local (07-orchestrator-loop.md section 7.2).
-fn local_target(spec: &SessionSpec) -> Option<&LocalTarget> {
-    (spec.model == "local").then_some(spec.local.as_ref()).flatten()
-}
-
 /// `buildArgs(spec)`: the full `claude -p` argument list for one session. The prompt itself isn't
 /// here — docs/specs/agent/04-architecture.md says it goes in on stdin, to stay clear of Windows's
 /// command-line length limit.
 fn build_args(spec: &SessionSpec) -> Vec<String> {
-    let local = local_target(spec);
-    // section 7.2: a local session still starts with `--model sonnet`; its environment remaps that.
-    let model = if local.is_some() {
-        "sonnet".to_string()
-    } else {
-        // The chosen company's model for this tier (`models.smart/fast/cheap`), else the name as given.
-        crate::tier_models::session_model(EngineId::Claude, &spec.model).unwrap_or_else(|| spec.model.clone())
-    };
+    // The chosen company's model for this tier (`models.smart/fast/cheap`), else the name as given.
+    let model = crate::tier_models::session_model(EngineId::Claude, &spec.model).unwrap_or_else(|| spec.model.clone());
     let mut args = vec![
         "-p".to_string(),
         "--model".to_string(),
         model,
         "--permission-mode".to_string(),
-        // section 7.2: auto mode's safety check doesn't run against a local server.
-        if local.is_some() {
-            claude_local::PERMISSION_MODE
-        } else {
-            "auto"
-        }
-        .to_string(),
+        "auto".to_string(),
         "--output-format".to_string(),
         "stream-json".to_string(),
         "--verbose".to_string(),
         "--json-schema".to_string(),
         spec.schema.to_string(),
     ];
-    // section 7.2: Claude Code's default effort (`high`) isn't a level every local chat template
-    // offers, and one that lacks it refuses the session with a 400.
-    if local.is_some() {
-        args.push("--effort".to_string());
-        args.push(spec.effort.name().to_string());
-        if spec.effort == Effort::Low && !spec.readonly {
-            args.extend(claude_local::planner_args());
-        }
-    }
-    // section 7.2: "no dollar caps" — a local session's tokens are free, so the budget cap never
-    // applies to it.
-    if spec.budget_usd > 0.0 && local.is_none() {
+    if spec.budget_usd > 0.0 {
         args.push("--max-budget-usd".to_string());
         args.push(spec.budget_usd.to_string());
     }
@@ -142,16 +112,9 @@ fn build_args(spec: &SessionSpec) -> Vec<String> {
             args.push(id.clone());
         }
     }
-    if local.is_some() {
-        args.push("--allowedTools".to_string());
-        args.extend(claude_local::allowed_tools(spec.sandbox));
-    }
     args.push("--disallowedTools".to_string());
     for tool in NO_DEPLOY_TOOLS {
         args.push(tool.to_string());
-    }
-    if local.is_some() {
-        args.push(claude_local::NO_SERVER_TOOLS.to_string());
     }
     if spec.readonly {
         for tool in READONLY_DISALLOWED_TOOLS {
@@ -167,10 +130,7 @@ fn build_args(spec: &SessionSpec) -> Vec<String> {
     }
     if spec.sandbox {
         args.push("--settings".to_string());
-        let mut sandbox = sandbox_settings(cfg!(target_os = "macos"));
-        if local.is_some() {
-            sandbox = claude_local::sandbox_settings(sandbox);
-        }
+        let sandbox = sandbox_settings(cfg!(target_os = "macos"));
         args.push(serde_json::json!({ "sandbox": sandbox }).to_string());
     }
     args
@@ -190,42 +150,21 @@ fn sandbox_settings(macos: bool) -> Value {
 
 /// `sessionEnv(spec)`: environment variables layered on top of the agent's own for one session —
 /// no MCP servers from claude.ai and `noDeploy.ts`'s fake deploy token for every session, plus
-/// either a cloud session's auto-compact window and sonnet/haiku subagents, or (section 7.2) a
-/// local one's own model env vars in their place.
+/// the auto-compact window, sonnet/haiku subagents, and the sandbox's git ignore file.
 fn session_env(spec: &SessionSpec) -> Vec<(String, String)> {
     let mut env = vec![
         ("ENABLE_CLAUDEAI_MCP_SERVERS".to_string(), "false".to_string()),
         ("CLOUDFLARE_API_TOKEN".to_string(), NO_DEPLOY_TOKEN.to_string()),
         ("CF_API_TOKEN".to_string(), NO_DEPLOY_TOKEN.to_string()),
     ];
-    match local_target(spec) {
-        Some(local) => {
-            env.push(("ANTHROPIC_BASE_URL".to_string(), local.base_url.clone()));
-            env.push(("ANTHROPIC_AUTH_TOKEN".to_string(), "local".to_string()));
-            env.push(("CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC".to_string(), "1".to_string()));
-            // The planner is waited for: one started in the background left the session sleeping in a loop until it was done.
-            env.push(("CLAUDE_CODE_DISABLE_BACKGROUND_TASKS".to_string(), "1".to_string()));
-            // And what it thinks shows as the session's own does. The variable of `--forward-subagent-text`, which an older
-            // Claude Code leaves alone where it would refuse the flag.
-            env.push(("CLAUDE_CODE_FORWARD_SUBAGENT_TEXT".to_string(), "1".to_string()));
-            for var in [
-                "ANTHROPIC_DEFAULT_OPUS_MODEL",
-                "ANTHROPIC_DEFAULT_SONNET_MODEL",
-                "ANTHROPIC_DEFAULT_HAIKU_MODEL",
-                "ANTHROPIC_SMALL_FAST_MODEL",
-                "CLAUDE_CODE_SUBAGENT_MODEL",
-            ] {
-                env.push((var.to_string(), local.model.clone()));
-            }
-            if spec.sandbox {
-                env.extend(claude_local::git_env(spec));
-            }
-        }
-        None => {
-            let subagent_model = if spec.model == "haiku" { "haiku" } else { "sonnet" };
-            env.push(("CLAUDE_CODE_AUTO_COMPACT_WINDOW".to_string(), COMPACT_AT.to_string()));
-            env.push(("CLAUDE_CODE_SUBAGENT_MODEL".to_string(), subagent_model.to_string()));
-        }
+    let subagent_model = if spec.model == "haiku" { "haiku" } else { "sonnet" };
+    env.push(("CLAUDE_CODE_AUTO_COMPACT_WINDOW".to_string(), COMPACT_AT.to_string()));
+    env.push(("CLAUDE_CODE_SUBAGENT_MODEL".to_string(), subagent_model.to_string()));
+    // What a subagent thinks and says shows in the live steps as the session's own does. The variable of
+    // `--forward-subagent-text`, which an older Claude Code leaves alone where it would refuse the flag.
+    env.push(("CLAUDE_CODE_FORWARD_SUBAGENT_TEXT".to_string(), "1".to_string()));
+    if spec.sandbox {
+        env.extend(sandbox_ignore::git_env(spec));
     }
     env
 }
@@ -235,9 +174,6 @@ fn session_env(spec: &SessionSpec) -> Vec<(String, String)> {
 /// `parent_tool_use_id`, don't count), and turns the final `result` event into a `SessionResult`.
 #[derive(Default)]
 pub struct SessionReader {
-    /// `local_target(spec).is_some()`: a local server signs nothing in and has no Anthropic usage
-    /// limit.
-    local: bool,
     context_tokens: Option<u64>,
     /// The latest `rate_limit_info` seen so far (section 7.1: "the latest one is kept"); a
     /// session can report it more than once, one per turn.
@@ -245,13 +181,6 @@ pub struct SessionReader {
 }
 
 impl SessionReader {
-    pub fn new(local: bool) -> Self {
-        Self {
-            local,
-            ..Self::default()
-        }
-    }
-
     fn usage_rejected(&self) -> bool {
         self.usage
             .as_ref()
@@ -273,12 +202,7 @@ impl SessionReader {
             .and_then(Value::as_str)
             .unwrap_or(known_session_id)
             .to_string();
-        // Claude Code prices local tokens at Anthropic's rates; they cost nothing.
-        let cost_usd = Some(if self.local {
-            0.0
-        } else {
-            event.get("total_cost_usd").and_then(Value::as_f64).unwrap_or(0.0)
-        });
+        let cost_usd = Some(event.get("total_cost_usd").and_then(Value::as_f64).unwrap_or(0.0));
 
         // `claude.ts`: ok needs subtype "success", and an is_error+success pair becomes subtype "error".
         let ok = raw_subtype == "success" && !is_error && structured.is_some();
@@ -309,11 +233,10 @@ impl SessionReader {
             None
         };
 
-        // A local server has no usage limit; a 429 from it is not a reason to wait for a reset.
         let api_429 = event.get("api_error_status").and_then(Value::as_u64) == Some(429);
-        let limit_hit = !self.local && (api_429 || (self.usage_rejected() && is_error));
-        // Its sign-in ran out (claude-signed-out.md section 3.1). A local server signs nothing in.
-        let signed_out = !self.local && !limit_hit && is_signed_out(ok, error.as_deref(), None);
+        let limit_hit = api_429 || (self.usage_rejected() && is_error);
+        // Its sign-in ran out (claude-signed-out.md section 3.1).
+        let signed_out = !limit_hit && is_signed_out(ok, error.as_deref(), None);
 
         SessionResult {
             ok,
@@ -375,8 +298,8 @@ impl EngineReader for SessionReader {
     /// finish): report that as a failure naming the exit code, with the end of stderr attached.
     fn no_result(&self, exit_code: Option<i32>, stderr: &str, known_session_id: &str) -> SessionResult {
         let mut result = exited_without_result("claude", exit_code, stderr, known_session_id);
-        result.limit_hit = !self.local && self.usage_rejected();
-        result.signed_out = !self.local && !result.limit_hit && signed_out_text(result.error.as_deref());
+        result.limit_hit = self.usage_rejected();
+        result.signed_out = !result.limit_hit && signed_out_text(result.error.as_deref());
         result.cost_usd = Some(0.0);
         result.context_tokens = self.context_tokens;
         result.usage = self.usage.clone();
@@ -421,14 +344,17 @@ impl Engine for ClaudeEngine {
     }
 
     fn prepare(&self, spec: &SessionSpec) -> Result<()> {
-        if spec.sandbox && local_target(spec).is_some() {
-            claude_local::prepare(spec)?;
+        if spec.sandbox {
+            // Without the file the session still runs, only with the placeholders in its git status.
+            if let Err(e) = sandbox_ignore::prepare(spec) {
+                tracing::warn!("The sandbox's files show in this session's git: {e:#}");
+            }
         }
         Ok(())
     }
 
-    fn reader(&self, spec: &SessionSpec) -> Box<dyn EngineReader> {
-        Box::new(SessionReader::new(local_target(spec).is_some()))
+    fn reader(&self, _spec: &SessionSpec) -> Box<dyn EngineReader> {
+        Box::new(SessionReader::default())
     }
 
     fn summarize(&self, event: &Value, at: i64) -> Vec<SessionEvent> {

@@ -5,7 +5,6 @@ use std::time::Instant;
 
 use super::Shared;
 use super::project::ProjectLoop;
-use super::signed_out::signed_out;
 use crate::engines::start_rules::{engine_now, engines_out, engines_out_for_fall_over, engines_used_here, may_start};
 use crate::engines::{EngineId, Role, engine_for, program_of};
 use crate::lane_pool::LanePool;
@@ -17,8 +16,6 @@ pub(super) struct StartGate {
     out: BTreeSet<EngineId>,
     /// `out` plus Claude at the weekly cutoff: what `engine_now` falls over from (the cutoff holds nothing back).
     fall: BTreeSet<EngineId>,
-    /// The limit fallback (see [`ProjectLoop::limit_fallback`]): Claude being limited doesn't hold its lanes.
-    fallback: bool,
 }
 
 impl StartGate {
@@ -32,13 +29,7 @@ impl StartGate {
         let now = Instant::now();
         let out = engines_out(shared.engine_limits, *shared.claude_signed_out_until, now);
         let fall = engines_out_for_fall_over(shared.engine_limits, *shared.claude_signed_out_until, now);
-        let fallback = ProjectLoop::limit_fallback(shared);
-        StartGate {
-            used,
-            out,
-            fall,
-            fallback,
-        }
+        StartGate { used, out, fall }
     }
 
     /// Whether new work may start in `lane`: its engine, after `engine_now`, isn't out.
@@ -78,7 +69,7 @@ impl StartGate {
         } else {
             chosen
         };
-        self.may_start_fresh(now).then_some((now != chosen).then_some(now))
+        self.may_start(now).then_some((now != chosen).then_some(now))
     }
 
     /// Whether `engine` may start now.
@@ -89,13 +80,7 @@ impl StartGate {
     /// Whether a fresh implementer in `lane` is held back: its engine is still out after `engine_now`.
     pub(super) fn holds(&self, lp: &ProjectLoop, shared: &Shared<'_>, lane: u32) -> bool {
         let engine = self.engine_now(lp, shared, lane);
-        !self.may_start_fresh(engine)
-    }
-
-    /// Whether a fresh session may start on `engine`: it isn't out, or it is Claude held only by its usage limit
-    /// with the fallback in force (the session then starts on the local model).
-    fn may_start_fresh(&self, engine: EngineId) -> bool {
-        may_start(engine, &self.out) || (self.fallback && engine == EngineId::Claude)
+        !self.may_start(engine)
     }
 }
 
@@ -134,20 +119,6 @@ impl ProjectLoop {
 }
 
 impl ProjectLoop {
-    /// Section 7.2's fallback: with the model up, Claude being limited (not signed
-    /// out) holds no fresh work for a Claude lane, which starts on the local model.
-    pub(super) fn limit_fallback(shared: &Shared<'_>) -> bool {
-        shared.local.ladder() && !signed_out(shared)
-    }
-
-    /// Whether Claude is limited now with the fallback in force and the one local slot already has a session
-    /// queued for it (or this pass started one): Claude lanes take no more tasks.
-    pub(super) fn local_queue_full(&self, shared: &Shared<'_>) -> bool {
-        Self::limit_fallback(shared)
-            && shared.engine_limits.is_limited(EngineId::Claude, Instant::now())
-            && (shared.local.waiting() > 0 || self.claude_starts > 0)
-    }
-
     /// Tells the live state when Claude's limit lifts, while `start_blocked` says the usage limit or the weekly
     /// cutoff holds new work; otherwise clears it.
     pub(super) fn report_limit(

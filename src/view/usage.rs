@@ -34,7 +34,7 @@ pub(crate) fn five_hour(usage: &Value) -> Option<&Value> {
 }
 
 /// The window fields, tiers and flags of `usage` at `now` (epoch seconds).
-pub(super) fn usage_view(five: Option<&Value>, week: Option<&Value>, now: i64, local_up: Option<bool>) -> Value {
+pub(super) fn usage_view(five: Option<&Value>, week: Option<&Value>, now: i64) -> Value {
     let window = five.and_then(five_hour);
     let resets_at = window.and_then(|w| w.get("resetsAt")).and_then(Value::as_i64);
     let fresh = resets_at.is_some_and(|r| r > now);
@@ -60,7 +60,8 @@ pub(super) fn usage_view(five: Option<&Value>, week: Option<&Value>, now: i64, l
         "resetsAt": iso_if_future(resets_at, now),
         "weekUsedPct": week_used.filter(|_| week_live).map(|u| (u * 100.0).round()),
         "weekResetsAt": iso_if_future(week_resets, now),
-        "localUp": local_up,
+        // Always null: the site still requires the key, from when this agent could run a local model.
+        "localUp": null,
         "subscription": tiers::on_subscription(five, now),
     })
 }
@@ -73,12 +74,10 @@ impl AgentView {
         }
         let store = Store::load(&paths::project_dir(data_dir, project)).ok();
         let now = OffsetDateTime::now_utc().unix_timestamp();
-        let local_up = self.local.enabled().then(|| self.local.available());
         Some(usage_view(
             store.as_ref().and_then(Store::usage).as_ref(),
             store.as_ref().and_then(Store::week_usage).as_ref(),
             now,
-            local_up,
         ))
     }
 }
@@ -89,8 +88,8 @@ mod tests {
 
     const NOW: i64 = 1_700_000_000;
 
-    fn view(five: Option<Value>, week: Option<Value>, local_up: Option<bool>) -> Value {
-        usage_view(five.as_ref(), week.as_ref(), NOW, local_up)
+    fn view(five: Option<Value>, week: Option<Value>) -> Value {
+        usage_view(five.as_ref(), week.as_ref(), NOW)
     }
 
     fn five(left_used: f64, resets: i64) -> Value {
@@ -103,7 +102,7 @@ mod tests {
 
     #[test]
     fn both_windows_give_percentages_resets_and_tiers() {
-        let v = view(Some(five(0.25, NOW + 3600)), Some(week(0.4, NOW + 86_400)), None);
+        let v = view(Some(five(0.25, NOW + 3600)), Some(week(0.4, NOW + 86_400)));
         assert_eq!(v["leftPct"], 75.0);
         assert_eq!(v["status"], "allowed");
         assert_eq!(v["resetsAt"], "2023-11-14T23:13:20Z");
@@ -115,7 +114,7 @@ mod tests {
 
     #[test]
     fn a_reading_past_its_reset_has_null_resets() {
-        let v = view(Some(five(0.9, NOW - 10)), Some(week(0.4, NOW - 10)), None);
+        let v = view(Some(five(0.9, NOW - 10)), Some(week(0.4, NOW - 10)));
         assert_eq!(v["resetsAt"], Value::Null);
         assert_eq!(v["weekResetsAt"], Value::Null);
         assert_eq!(v["leftPct"], Value::Null);
@@ -124,18 +123,14 @@ mod tests {
 
     #[test]
     fn a_week_reading_with_no_reset_time_has_no_used_share() {
-        let v = view(
-            None,
-            Some(json!({"rateLimitType": "seven_day", "utilization": 0.9})),
-            None,
-        );
+        let v = view(None, Some(json!({"rateLimitType": "seven_day", "utilization": 0.9})));
         assert_eq!(v["weekUsedPct"], Value::Null);
         assert_eq!(v["weekResetsAt"], Value::Null);
     }
 
     #[test]
     fn no_reading_gives_nulls() {
-        let v = view(None, None, None);
+        let v = view(None, None);
         for key in [
             "leftPct",
             "status",
@@ -150,11 +145,9 @@ mod tests {
     }
 
     #[test]
-    fn a_lone_weekly_reading_and_the_local_model_show() {
-        let v = view(Some(week(0.5, NOW + 100)), None, Some(true));
+    fn a_lone_weekly_reading_shows() {
+        let v = view(Some(week(0.5, NOW + 100)), None);
         assert_eq!(v["weekUsedPct"], 50.0);
         assert_eq!(v["leftPct"], Value::Null);
-        assert_eq!(v["localUp"], true);
-        assert_eq!(view(None, None, Some(false))["localUp"], false);
     }
 }

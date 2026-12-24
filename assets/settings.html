@@ -245,14 +245,6 @@
             </div>
             <span class="hint" id="lanesNote"></span>
           </section>
-          <section class="card group" id="localGroup" hidden>
-            <h2>Local model</h2>
-            <div class="check"><input id="localEnabled" type="checkbox" /><label for="localEnabled">Use a local model</label></div>
-            <div class="field"><label for="localModel">Model</label><input id="localModel" type="text" placeholder="qwen3-coder" /></div>
-            <div class="field"><label for="localBaseUrl">Address</label><input id="localBaseUrl" type="text" placeholder="http://127.0.0.1:11434" /></div>
-            <p class="hint" id="localHint" hidden></p>
-            <button type="button" class="btn save" id="saveLocal">Save</button>
-          </section>
           <section class="card group" id="cursorAllowGroup" hidden>
             <h2>Cursor may also run</h2>
             <p class="hint">Separate entries with commas or new lines.</p>
@@ -350,7 +342,7 @@
   });
 
   // ---- Settings tab (agent-settings.md section 3.1: one company, and the model for each of three tiers) ----
-  var COMPANIES = [["claude", "Claude Code"], ["codex", "Codex"], ["cursor", "Cursor"], ["pi", "pi"], ["local", "Local model"]];
+  var COMPANIES = [["claude", "Claude Code"], ["codex", "Codex"], ["cursor", "Cursor"], ["pi", "pi"], ["opencode", "OpenCode"], ["smart-coder", "smart-coder"]];
   var TIERS = [
     ["smart", "Smart", "The strongest: plans, reviews and escalations."],
     ["fast", "Fast", "The normal building model."],
@@ -361,13 +353,13 @@
     codex: "Codex, in its own sandbox.",
     cursor: "Cursor. auto is Cursor's own pick.",
     pi: "pi. Empty uses pi's own default.",
-    local: "A model on this computer or network: set it under Local model below.",
+    opencode: "OpenCode. Empty uses OpenCode's own default.",
+    "smart-coder": "smart-coder. Empty uses smart-coder's own default.",
   };
-  var chosen = { engine: "claude", defaults: {}, localOn: false };
+  var chosen = { engine: "claude", defaults: {} };
 
   function renderEngines(s) {
     chosen.defaults = s.modelDefaults || {};
-    chosen.localOn = !!(s.local && s.local.enabled);
     var pick = $("engine");
     pick.replaceChildren();
     COMPANIES.forEach(function (c) {
@@ -391,8 +383,8 @@
     paintCompany();
   }
 
-  // The tiers' placeholders say what an empty one means for the company chosen; the panels that belong to one company only
-  // are there only while it is the one chosen (the local model's also while it is on as the floor behind Claude).
+  // The tiers' placeholders say what an empty one means for the company chosen; Cursor's own panel
+  // is there only while it is the one chosen.
   function paintCompany() {
     var engine = $("engine").value, defaults = chosen.defaults[engine] || ["", "", ""];
     chosen.engine = engine;
@@ -400,7 +392,6 @@
       $("tier_" + t[0]).placeholder = defaults[i] ? "Default " + defaults[i] : "The program's own default";
     });
     $("engineWhat").textContent = COMPANY_NOTE[engine] || "";
-    $("localGroup").hidden = !(engine === "local" || chosen.localOn);
     var allow = $("cursorAllowGroup");
     if (engine !== "cursor") allow.hidden = true;
     else if (lastSettings && lastSettings.cursorAllow) allow.hidden = false;
@@ -416,7 +407,6 @@
     { groupId: "ciGroup", hintId: "ciHint", vars: ["RETASKABLE_CI_SLOTS"] }, { groupId: "trustGroup", hintId: "trustHint", vars: ["RETASKABLE_TRUST"] },
     { groupId: "expertOnlyGroup", hintId: "expertOnlyHint", vars: ["RETASKABLE_EXPERT_ONLY"] },
     { groupId: "noExpertsGroup", hintId: "noExpertsHint", vars: ["RETASKABLE_NO_EXPERTS"] },
-    { groupId: "localGroup", hintId: "localHint", vars: ["RETASKABLE_LOCAL_MODEL", "RETASKABLE_LOCAL_URL"] },
     { groupId: "engineGroup", hintId: "engineHint", vars: ["RETASKABLE_ENGINE", "RETASKABLE_ENGINES", "RETASKABLE_CURSOR_MODELS"] },
     { groupId: "networkGroup", hintId: "networkHint", vars: ["RETASKABLE_NETWORK_PASSWORD"] },
   ];
@@ -471,9 +461,6 @@
     RT.trust.show(s); $("expertOnly").checked = !!s.expertOnly;
     $("noExperts").checked = !!s.noExperts;
     $("lanesNote").textContent = s.lanes + (s.lanes === 1 ? " lane" : " lanes") + " (set on retaskable.com or in config.json).";
-    $("localEnabled").checked = s.local.enabled;
-    $("localModel").value = s.local.model;
-    $("localBaseUrl").value = s.local.baseUrl;
     lastSettings = s;
     renderEngines(s);
     renderCursorAllow(s);
@@ -667,7 +654,7 @@
     return n >= 1e6 ? (n / 1e6).toFixed(1) + "M tokens" : n >= 1e3 ? Math.round(n / 1e3) + "k tokens" : n + " tokens";
   }
   function plural(n, one, many) { return n + " " + (n === 1 ? one : many); }
-  var ENGINE_WORD = { claude: "Claude Code", codex: "Codex", cursor: "Cursor", pi: "pi", local: "Local model" };
+  var ENGINE_WORD = { claude: "Claude Code", codex: "Codex", cursor: "Cursor", pi: "pi", opencode: "OpenCode", "smart-coder": "smart-coder" };
 
   function renderHeader(st) {
     var hd = st.header;
@@ -773,9 +760,7 @@
           e.version ? h("span", "mono ver", e.version) : null,
           h("span", "used", usedForText(e)),
           h("span", "extra", "Nothing running on it")),
-        e.id === "local"
-          ? h("div", "limit", h("div", "line", h("span", "meta", "Limit"), h("span", "mono", "None")), h("div", "line under", "Runs on this computer"))
-          : engineLimit(e),
+        engineLimit(e),
         h("div", "today", h("span", "lbl", "Today"), today[0], today[1] || null));
     });
     var box = $("engines");
@@ -783,7 +768,7 @@
     if (idle.length) {
       var idleLine = h("div", "idle-engines", h("b", "", "Not in use"));
       idle.forEach(function (e) {
-        var why = e.id === "local" ? "off" : e.found === false ? "not installed" : e.found === null ? "not checked yet" : "installed, no work set to it";
+        var why = e.found === false ? "not installed" : e.found === null ? "not checked yet" : "installed, no work set to it";
         idleLine.append(h("span", "", e.name + " — " + why));
       });
       box.append(idleLine);
@@ -938,9 +923,6 @@
   $("saveNoExperts").addEventListener("click", function () { save({ noExperts: $("noExperts").checked }); });
   $("savePoll").addEventListener("click", function () {
     save({ pollIntervalSec: Number($("pollIntervalSec").value) });
-  });
-  $("saveLocal").addEventListener("click", function () {
-    save({ local: { enabled: $("localEnabled").checked, model: $("localModel").value, baseUrl: $("localBaseUrl").value } });
   });
   $("saveEngine").addEventListener("click", function () {
     var models = {};

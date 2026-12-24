@@ -45,7 +45,6 @@ Store op names are the ones Retaskable.com's specs use. A few (for example do_ne
 | agent/06.9-triage-claude-looks-at-needs-you-first.md | claudeOnIt | UI treatment of an item Claude is looking into | app: under-way display |
 | agent/06.9-triage-claude-looks-at-needs-you-first.md | card and bell | Suggested button on the card, bell and Needs you visibility | app: Needs you and item cards |
 | agent/07-orchestrator-loop.md | 7.1 Auto concurrency | The Agents tab status light's tooltip with the reason for the number | app: Expo app Agents screen |
-| agent/07-orchestrator-loop.md | 7.2 Local model | Setup's advanced toggle, URL and model-name form | app: Expo app / site project settings (agent-settings for the machine's own) |
 | agent/07-orchestrator-loop.md | 7.3 Every button works from any computer | Which computer may take over a parked item with which button | hub: cloud commands and store claim rules (claim-while-working.md) |
 | agent/07-orchestrator-loop.md | 7 The fetch | The top strip's sync button, its Syncing / Out of sync states and the account menu's sync rows | app: Expo app status strip and account menu |
 | agent/07-orchestrator-loop.md | 7 Do next (priority) | How "do next" moves an item to the front and up the spec-draft queue | store op: claim_next ordering and the spec queue (spec-queue.md) |

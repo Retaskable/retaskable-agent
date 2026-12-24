@@ -1,5 +1,5 @@
 //! Per-model session caps (`modelConcurrency`, docs/specs/agent/07.1-model-tiers.md): only `opus` and `sonnet` can be
-//! capped; `haiku`, `local` and any other model never wait.
+//! capped; `haiku` and any other model never wait.
 use std::sync::{Arc, OnceLock};
 
 use tokio::sync::{OwnedSemaphorePermit, Semaphore};

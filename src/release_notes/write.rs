@@ -10,17 +10,16 @@ use anyhow::{Result, bail};
 use chrono::{DateTime, NaiveDate, SecondsFormat, Utc};
 
 use crate::config::ProjectType;
-use crate::engines::engine::{CursorOptions, EngineId, LocalTarget};
+use crate::engines::engine::{CursorOptions, EngineId};
 use crate::engines::{SessionResult, SessionSpec, describe_failure, ephemeral_readonly_spec};
 
 use super::group::{counts, facts, for_users};
 use super::model::{Counts, Range, ReleaseNotesResult, Section, release_notes_result_schema};
 use super::render::{build_prompt, empty_note, markdown};
 
-/// `writerModel` (orchestratorHelpers.ts): the writer runs on the scouts' tier when that's the local model, else on
-/// haiku.
-pub fn writer_model(scout_tier: &str) -> &'static str {
-    if scout_tier == "local" { "local" } else { "haiku" }
+/// `writerModel` (orchestratorHelpers.ts): the writer runs on haiku.
+pub fn writer_model() -> &'static str {
+    "haiku"
 }
 
 /// An ISO instant or a bare `YYYY-MM-DD` (midnight UTC, as `Date.parse` reads one).
@@ -67,9 +66,8 @@ pub struct Writer<'a> {
     pub max_full_entries: usize,
     /// `budget.releaseNotesUsd`.
     pub budget_usd: f64,
-    /// [`writer_model`], or `"local"` only while the local model is free.
+    /// [`writer_model`].
     pub model: String,
-    pub local: Option<LocalTarget>,
     /// [`crate::engines::engine_for`] with `Role::Writer`.
     pub engine: Option<EngineId>,
     pub cursor: Option<CursorOptions>,
@@ -100,7 +98,6 @@ pub fn session_spec(w: &Writer<'_>, sections: &[Section], range: &Range) -> Resu
         w.cwd.to_path_buf(),
         w.budget_usd,
         w.cursor.clone(),
-        w.local.clone(),
         w.sandbox,
         true, // shell: its facts are gathered before the session runs, but nothing stops it reading more with one
     ))

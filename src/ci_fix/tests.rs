@@ -20,7 +20,6 @@ fn spec_for(p: &ProjectConfig, cwd: &Path) -> SessionSpec {
         max_turns: 300,
         engine: Some(EngineId::Claude),
         cursor: None,
-        local: None,
     };
     session_spec(
         12,
@@ -119,7 +118,6 @@ fn earlier_attempts_and_their_ci_failures_are_in_the_prompt_with_a_different_app
         max_turns: 300,
         engine: Some(EngineId::Claude),
         cursor: None,
-        local: None,
     };
     let spec = session_spec(12, "T", "b", &FixTask::Red("what failed".into()), &prior(), &s).unwrap();
     let t = &spec.prompt;

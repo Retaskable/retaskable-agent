@@ -76,15 +76,7 @@ async fn ask_listed(root: &std::path::Path, choice: EngineChoiceConfig, env: Env
     let base = empty_store().await;
     let repo = crate::test_support::repo_with_origin(root);
     let view = Arc::new(AgentView::blank());
-    let host = ClaudeAsks::new(
-        root.join("data"),
-        choice,
-        env,
-        models(),
-        0.0,
-        view,
-        crate::local_model::LocalModel::off(),
-    );
+    let host = ClaudeAsks::new(root.join("data"), choice, env, models(), 0.0, view);
     let job = AskJob {
         engine: None,
         project: project_in(root, &repo),
@@ -151,14 +143,7 @@ async fn job_session(
     role: JobRole,
 ) -> Result<Box<dyn JobSession>, String> {
     let repo = crate::test_support::repo_with_origin(root);
-    let host = ClaudeJobs::new(
-        root.join("data"),
-        choice,
-        env,
-        models(),
-        crate::local_model::LocalModel::off(),
-        Sessions::default(),
-    );
+    let host = ClaudeJobs::new(root.join("data"), choice, env, models(), Sessions::default());
     host.session(&project_in(root, &repo), role).await
 }
 

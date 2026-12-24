@@ -1,7 +1,6 @@
 //! `hello.computer` (`ComputerView` in `shared/computerView.ts`, built by `agent/src/computerView.ts`): every
 //! machine-level setting but file paths, for Settings -> Agents. The secrets ride beside it ([`crate::hello_settings`]);
-//! a value is never read into any of it. `local.server` is the configured address even while the model is off (the
-//! TypeScript agent says "" with no `local` at all).
+//! a value is never read into any of it.
 //!
 //! Not sent, as the TypeScript view's optional fields: `lanesAuto` (the lane count doesn't follow the Claude plan
 //! here) and `usesEngines` (there is no `work` setting to read it from), each "none from an older agent". `releases`
@@ -82,8 +81,7 @@ pub fn links(ctx: &ComputerContext, cfg: &ConfigFile, env: &Env) -> Vec<Value> {
 /// What the store's two tiers mean on this computer (`tiersOf` in `agent/src/computerView.ts`; pools-on-server.md section 7, decided
 /// 2026-11-17: the store names a tier only, and this computer picks the engine and model from its own settings): the engine the
 /// one company this computer runs on, and its model for the two tiers the store names, `smart` and `fast` (cheap is the agent's own; `models.smart/fast/cheap`, else the company's
-/// default: Claude opus, sonnet, haiku; Cursor auto; Codex, pi and the local model "", their own). The local model, when on, is a
-/// floor while Claude is at its limit, not a tier.
+/// default: Claude opus, sonnet, haiku; Cursor auto; the others "", their own).
 /// Reported, not chosen: the map is the agent's own (`tiers.rs`, `engine_choice`).
 pub fn tiers(choice: &config::EngineChoiceConfig, models: &config::CursorModels) -> Value {
     let first = choice.default.unwrap_or(Engine::Claude);
@@ -145,11 +143,8 @@ pub fn view(
             "pauseBelowPct": m.models.pause_below_pct,
         }),
     );
-    let local = config::local_model(cfg, env);
-    out.insert(
-        "local".into(),
-        json!({ "enabled": local.enabled, "model": local.model, "server": bare_address(&local.base_url, false) }),
-    );
+    // Always off and empty: the site still requires the object, from when this agent could run a local model.
+    out.insert("local".into(), json!({ "enabled": false, "model": "", "server": "" }));
     out.insert("dailyUsd".into(), json!(m.budget.daily_usd));
     let cursor = config::tier_models(cfg, env);
     out.insert(

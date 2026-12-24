@@ -66,11 +66,9 @@ pub struct TranscriptSink {
 /// The transcript's own header line, following `transcripts.rs`'s `started_on`/`read_transcripts`:
 /// the engine and model this session started on, its lane when it has one, and when it started.
 fn meta_line(spec: &SessionSpec, sink: &TranscriptSink) -> String {
-    // A Claude session on the local model records `local`, whatever Claude Code model name it was started with.
-    let local = spec.local.is_some() && spec.engine.unwrap_or(EngineId::Claude) == EngineId::Claude;
     let mut meta = json!({
         "type": "retaskable_meta",
-        "model": if local { "local" } else { spec.model.as_str() },
+        "model": spec.model,
         "engine": spec.engine.unwrap_or(EngineId::Claude).to_string(),
         "at": now_ms(),
     });
@@ -407,9 +405,6 @@ async fn run_session_with(
     tree_tx: Option<tokio::sync::oneshot::Sender<Arc<ProcessTree>>>,
     steer: Option<super::steer::Steer>,
 ) -> Result<SessionResult> {
-    // With the local model as the company, a Claude session runs on it unless it's kept on Anthropic.
-    let moved = super::all_local::moved(spec);
-    let spec = moved.as_ref().unwrap_or(spec);
     // A Claude session is held to its model's slot until it ends; Cursor, pi and Codex count toward `concurrency` only.
     let _slot = match super::model_slots::global() {
         Some(slots) if spec.engine.unwrap_or_default() == EngineId::Claude => Some(slots.acquire(&spec.model).await),

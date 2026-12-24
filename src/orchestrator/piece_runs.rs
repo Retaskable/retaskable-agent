@@ -8,7 +8,6 @@
 use std::ops::Not;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
-use std::sync::atomic::{AtomicBool, Ordering};
 
 use anyhow::{Context, Result};
 use serde_json::{Value, json};
@@ -32,7 +31,7 @@ use crate::engines::{Placement, place};
 use crate::env::Env;
 use crate::implementer::{Session, Start, publish, run_implementer, session_spec, start_files};
 use crate::orchestrator::live::sessions::{SessionInfo, Sessions, model_name};
-use crate::runs::chore::{Chore, ChoreKind, Outside, chore_end, chore_lock_name, chore_of, model_for, tier_for};
+use crate::runs::chore::{Chore, ChoreKind, Outside, chore_end, chore_lock_name, chore_of, model_for};
 use crate::runs::{Pushed, end_from_answer, needs_push, person_steps_end};
 use crate::{lanes, paths};
 
@@ -53,8 +52,6 @@ pub struct PieceStarter {
     pub machine: String,
     /// The sessions running now: a run's sessions list themselves while they run.
     pub sessions: Sessions,
-    /// The computer's local model, for the tier ladder.
-    pub local: crate::local_model::LocalModel,
 }
 
 impl PieceStarter {
@@ -159,8 +156,6 @@ impl PieceStarter {
             context: request.context,
             machine: self.machine.clone(),
             sessions: self.sessions.clone(),
-            local: self.local.clone(),
-            wants_local: placement.local,
             lock: None,
         };
         let ends = request.ends;
@@ -178,9 +173,6 @@ impl PieceStarter {
 }
 
 pub(super) struct Job {
-    pub(super) local: crate::local_model::LocalModel,
-    /// The engine was set to `local` (`Placement::local`).
-    pub(super) wants_local: bool,
     pub(super) data_dir: PathBuf,
     pub(super) project: ProjectConfig,
     pub(super) bin: PathBuf,
@@ -415,31 +407,11 @@ async fn session(
     start: Start<'_>,
     where_to_start: &str,
     ids: &Mutex<String>,
-    started_local: &AtomicBool,
 ) -> Result<Attempt> {
     let project = &job.project;
     let item = piece_item(&job.piece);
     let chore = chore_of(&job.piece);
-    // Held until the session ends. Only a Claude session may use the model. A fresh session picks as `tier_for` says;
-    // a resume (a gate round's fix) stays on the backend its run started on: `local` while the model is up, else its
-    // Anthropic tier, and an Anthropic session is never resumed against the local server.
-    let resumed = matches!(start, Start::Resume { .. });
-    let claude = job.engine == EngineId::Claude;
-    let (tier, local_run) = if resumed && claude && started_local.load(Ordering::SeqCst) && job.local.available() {
-        (crate::tiers::LOCAL, Some(job.local.run().await))
-    } else {
-        tier_for(
-            chore.as_ref(),
-            (claude && !resumed).then_some(&job.local),
-            job.wants_local,
-            !resumed && job.sessions.claude_at_limit(),
-        )
-        .await
-    };
-    if !resumed {
-        started_local.store(local_run.is_some(), Ordering::SeqCst);
-    }
-    let model = model_for(chore.as_ref(), tier, &item, is_retry(&job.piece)).to_string();
+    let model = model_for(chore.as_ref(), crate::tiers::SONNET, &item, is_retry(&job.piece)).to_string();
     let own_prompt = matches!(start, Start::Chore { .. });
     let spec = session_spec(
         &Session {
@@ -460,7 +432,6 @@ async fn session(
             max_turns: Some(job.max_turns),
             engine: Some(job.engine),
             cursor: job.cursor.clone(),
-            local: local_run.as_ref().map(|r| r.target.clone()),
             sandbox: sandbox_enabled(project.sandbox, cfg!(windows)),
         },
         start,
@@ -492,11 +463,7 @@ async fn session(
     let info = job.session_info(
         Role::Implementer,
         job.engine,
-        if local_run.is_some() {
-            crate::tiers::LOCAL.to_string()
-        } else {
-            model_name(job.engine, &spec.model, job.cursor.as_ref())
-        },
+        model_name(job.engine, &spec.model, job.cursor.as_ref()),
     );
     let (answer, usage) = job
         .sessions
@@ -554,10 +521,8 @@ async fn build(job: &Job, cwd: &Path, branch: &str) -> Result<(RunOutcome, Value
         },
     };
     let ids = Mutex::new(String::new());
-    let started_local = AtomicBool::new(false);
-    let started_local = &started_local;
     let head_before = head_of(cwd).await;
-    let mut first = session(job, cwd, branch, start, &where_to_start, &ids, started_local).await?;
+    let mut first = session(job, cwd, branch, start, &where_to_start, &ids).await?;
     // Nothing left on a branch that has work the base doesn't is that work, opened as the change (`nothing_left.rs`).
     super::nothing_left::keep_unmerged_work(cwd, &base_ref, base, &mut first).await;
     // A gate round resumes the session of this same run (section 2: a fix round inside a run may resume).
@@ -604,7 +569,7 @@ async fn build(job: &Job, cwd: &Path, branch: &str) -> Result<(RunOutcome, Value
                 follow_up: &follow_up,
                 decisions: &[],
             };
-            session(job, cwd, branch, start, "", ids, started_local).await
+            session(job, cwd, branch, start, "", ids).await
         }
     };
     let decisions = crate::implementer::piece_decision_list(&job.piece);
@@ -631,7 +596,7 @@ async fn build(job: &Job, cwd: &Path, branch: &str) -> Result<(RunOutcome, Value
                 follow_up: crate::obvious::SEND_BACK,
                 decisions: &[],
             };
-            let next = session(job, cwd, branch, start, "", ids, started_local).await?;
+            let next = session(job, cwd, branch, start, "", ids).await?;
             gated = gate_rounds(&rounds, next, &resume).await?;
             continue;
         }
@@ -770,7 +735,7 @@ async fn build(job: &Job, cwd: &Path, branch: &str) -> Result<(RunOutcome, Value
                     follow_up: &follow_up,
                     decisions: &[],
                 };
-                let next = session(job, cwd, branch, start, "", ids, started_local).await?;
+                let next = session(job, cwd, branch, start, "", ids).await?;
                 gated = gate_rounds(&rounds, next, &resume).await?;
             }
         }

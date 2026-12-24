@@ -188,7 +188,7 @@ fn computer(v: &Value) -> Check {
     })?;
     let engines = required(c, "engines")?;
     record(engines, "computer.engines", &["default", "roles"])?;
-    let pick = ["claude", "cursor", "pi", "codex", "local"];
+    let pick = ["claude", "cursor", "pi", "codex", "opencode", "smart-coder"];
     one_of(&engines["default"], "engines.default", &pick)?;
     let roles = ["planner", "implementer", "review", "drafter", "chat", "writer"];
     record(&engines["roles"], "engines.roles", &roles)?;

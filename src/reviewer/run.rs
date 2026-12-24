@@ -98,7 +98,6 @@ mod tests {
                 cwd,
                 budget_usd: 2.0,
                 model: "opus".to_string(),
-                local: None,
                 engine: None,
                 cursor: None,
                 sandbox: false,

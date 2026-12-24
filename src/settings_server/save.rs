@@ -188,45 +188,13 @@ impl Saver<'_> {
         Ok(())
     }
 
-    /// agent-settings.md section 3.1: "Local model: on or off; its model's name ...; its
-    /// address, http or https, with no user or password in it."
-    pub(crate) fn validate_local(&self, update: &LocalUpdate) -> Result<(), SaveError> {
-        self.env_gate("RETASKABLE_LOCAL_MODEL")?;
-        self.env_gate("RETASKABLE_LOCAL_URL")?;
-        if update.enabled && !config::valid_model_name(&update.model) {
-            return Err(SaveError::Invalid(
-                "Local model's name must be 1 to 100 letters, digits, '.', '_', ':', '/' or '-'.".to_string(),
-            ));
-        }
-        if !config::valid_local_url(&update.base_url) {
-            return Err(SaveError::Invalid(
-                "Local model's address must be http or https, with no user or password in it.".to_string(),
-            ));
-        }
-        Ok(())
-    }
-
-    pub(crate) fn save_local(&self, update: &LocalUpdate) -> Result<(), SaveError> {
-        self.validate_local(update)?;
-        config::save_machine_settings(self.dir, |obj| {
-            obj.insert(
-                "local".to_string(),
-                json!({
-                    "enabled": update.enabled,
-                    "model": update.model,
-                    "baseUrl": update.base_url,
-                }),
-            );
-        })?;
-        Ok(())
-    }
-
-    /// agent-settings.md section 3.1: "Company: one of claude, codex, cursor, pi or local", the one program all work runs on.
+    /// agent-settings.md section 3.1: "Company: one of claude, codex, cursor, pi, opencode or smart-coder", the one program all work runs on.
     pub(crate) fn validate_engine(&self, name: &str) -> Result<config::Engine, SaveError> {
         self.env_gate("RETASKABLE_ENGINE")?;
         self.env_gate("RETASKABLE_ENGINES")?;
-        config::parse_engine(name)
-            .ok_or_else(|| SaveError::Invalid("Company must be claude, codex, cursor, pi or local.".to_string()))
+        config::parse_engine(name).ok_or_else(|| {
+            SaveError::Invalid("Company must be claude, codex, cursor, pi, opencode or smart-coder.".to_string())
+        })
     }
 
     /// Saves the one company and drops the older per-kind and per-lane `engineChoice`, which it replaces (the older
@@ -411,9 +379,6 @@ impl Saver<'_> {
                 ));
             }
         }
-        if let Some(local) = &update.local {
-            self.validate_local(local)?;
-        }
         if let Some(engine) = &update.engine {
             self.validate_engine(engine)?;
         }
@@ -453,9 +418,6 @@ impl Saver<'_> {
         }
         if let Some(on) = update.no_experts {
             self.save_no_experts(on)?;
-        }
-        if let Some(local) = &update.local {
-            self.save_local(local)?;
         }
         if let Some(engine) = &update.engine {
             self.save_engine(engine)?;
@@ -503,14 +465,6 @@ pub(crate) fn save_error_response(e: SaveError) -> Response {
         SaveError::Invalid(message) => bad_request(&message),
         SaveError::Io(e) => internal_error(&e.to_string()),
     }
-}
-
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub(crate) struct LocalUpdate {
-    pub(crate) enabled: bool,
-    pub(crate) model: String,
-    pub(crate) base_url: String,
 }
 
 /// `models` in a save: the model each tier runs on; empty is the company's default.
@@ -580,7 +534,6 @@ pub(crate) struct SettingsUpdate {
     pub(super) no_experts: Option<bool>,
     /// `full`, `guarded` or `ask`.
     pub(super) trust: Option<String>,
-    pub(super) local: Option<LocalUpdate>,
     pub(super) engine: Option<String>,
     pub(super) models: Option<TierModelsUpdate>,
     pub(super) network: Option<NetworkUpdate>,

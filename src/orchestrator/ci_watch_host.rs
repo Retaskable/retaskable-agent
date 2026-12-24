@@ -21,18 +21,15 @@ use crate::ci_pass::{CiHost, host_for};
 use crate::config::{CursorModels, EngineChoiceConfig, ProjectConfig};
 use crate::engines::claude::sandbox_enabled;
 use crate::engines::cursor::with_project;
-use crate::engines::engine::LocalTarget;
 use crate::engines::{
-    EngineId, EphemeralSessionConfig, Placement, Role, engine_for, engine_of, place, run_session, start_engine,
+    EphemeralSessionConfig, Placement, Role, engine_for, engine_of, place, run_session, start_engine,
 };
 use crate::env::Env;
-use crate::local_model::LocalModel;
 use crate::release_notes::writer_model;
-use crate::tiers::{LOCAL, OPUS, SONNET, claude_model_for, floor};
+use crate::tiers::{OPUS, SONNET};
 
 /// The tier of a fix or merge session: the store names normal or strong only; this computer's tiers say which model that is
-/// (`strong` is the strongest, Opus, as for a piece's final review; `normal` the implementer's Sonnet). The floor tier
-/// still replaces either when Claude is at its limit and the local model is up.
+/// (`strong` is the strongest, Opus, as for a piece's final review; `normal` the implementer's Sonnet).
 pub(crate) fn tier_for(tier: CiTier) -> &'static str {
     match tier {
         CiTier::Strong => OPUS,
@@ -46,13 +43,11 @@ fn session_config<'a>(
     placed: &Placement,
     tier: &str,
     cwd: &'a Path,
-    local: Option<LocalTarget>,
 ) -> EphemeralSessionConfig<'a> {
     EphemeralSessionConfig {
         cwd,
         budget_usd: project.budget.scout_usd,
-        model: claude_model_for(placed.engine, tier),
-        local,
+        model: tier.to_string(),
         engine: Some(placed.engine),
         cursor: placed.cursor.clone().map(|c| with_project(project, c)),
         sandbox: sandbox_enabled(project.sandbox, cfg!(windows)),
@@ -65,7 +60,6 @@ pub struct ClaudeCiWatch {
     choice: EngineChoiceConfig,
     env: Env,
     cursor_models: CursorModels,
-    local: LocalModel,
     sessions: Sessions,
     /// `machine.maxTurns`, the implementer's.
     max_turns: u32,
@@ -76,7 +70,6 @@ impl ClaudeCiWatch {
         choice: EngineChoiceConfig,
         env: Env,
         cursor_models: CursorModels,
-        local: LocalModel,
         sessions: Sessions,
         max_turns: u32,
     ) -> Arc<Self> {
@@ -84,7 +77,6 @@ impl ClaudeCiWatch {
             choice,
             env,
             cursor_models,
-            local,
             sessions,
             max_turns,
         })
@@ -114,19 +106,11 @@ impl ClaudeCiWatch {
                 return None;
             }
         };
-        // The scouts' tier: the local model when it can run the role, else haiku.
-        let scout = if self.local.ladder_for(placed.engine == EngineId::Claude) {
-            LOCAL
-        } else {
-            SONNET
-        };
-        let tier = writer_model(scout);
-        // Waits for the local model's slot when the tier is `local`; held until the session ends.
-        let claimed = self.local.claim(tier).await;
+        // The cheap tier.
+        let tier = writer_model();
         let cwd = judge_cwd(Path::new(&project.worktrees_dir), Path::new(&project.repo_path));
-        let local = claimed.as_ref().map(|(_, target)| target.clone());
-        let cfg = session_config(project, &placed, tier, &cwd, local);
-        let verdict = ci_judge::judge(pr, title, branch, what, &cfg, |spec| async move {
+        let cfg = session_config(project, &placed, tier, &cwd);
+        ci_judge::judge(pr, title, branch, what, &cfg, |spec| async move {
             let engine = engine_of(Some(placed.engine))?;
             let quiet = watch_for(project, placed.engine);
             let listed = self
@@ -136,13 +120,11 @@ impl ClaudeCiWatch {
                 .scope(run_session(engine.as_ref(), &placed.bin, &spec, "", None, quiet))
                 .await
         })
-        .await;
-        drop(claimed);
-        verdict
+        .await
     }
 
-    /// The fix session in `dir`: true when it went ok. The implementer's engine, tier (the floor tier when Claude is at
-    /// its limit and the local model is up, else sonnet: this computer works no usage tier out), budget and turns.
+    /// The fix session in `dir`: true when it went ok. The implementer's engine, tier (this computer works no usage tier
+    /// out), budget and turns.
     #[allow(clippy::too_many_arguments)]
     async fn fix_session(
         &self,
@@ -167,18 +149,14 @@ impl ClaudeCiWatch {
                 return none;
             }
         };
-        let up = self.local.ladder_for(placed.engine == EngineId::Claude);
-        let tier = floor(tier_for(ctx.tier), self.sessions.claude_at_limit(), up);
-        // Waits for the local model's slot when the tier is `local`; held until the session ends.
-        let claimed = self.local.claim(tier).await;
+        let tier = tier_for(ctx.tier);
         let session = FixSession {
             project,
             cwd: dir,
-            model: claude_model_for(placed.engine, tier),
+            model: tier.to_string(),
             max_turns: self.max_turns,
             engine: Some(placed.engine),
             cursor: placed.cursor.clone().map(|c| with_project(project, c)),
-            local: claimed.as_ref().map(|(_, target)| target.clone()),
         };
         let spec = match ci_fix::session_spec(pr, title, branch, task, &ctx.prior, &session) {
             Ok(spec) => spec,
@@ -197,7 +175,6 @@ impl ClaudeCiWatch {
         let ran = listed
             .scope(run_session(engine.as_ref(), &placed.bin, &spec, "", None, quiet))
             .await;
-        drop(claimed);
         match ran {
             Ok(r) => FixOutcome {
                 ok: r.ok,

@@ -688,28 +688,19 @@ async fn a_draft_report_the_store_refuses_is_logged_as_a_store_error_for_the_dra
     assert_eq!(logged[0]["code"], "boom");
 }
 
-/// Claude at its usage limit holds a draft only without the model or sign-in.
+/// Claude at its usage limit holds a draft.
 #[tokio::test]
-async fn at_the_limit_a_draft_starts_with_the_fallback_and_waits_without_it() {
-    use crate::local_model::LocalModel;
-    for (model, signed_out, starts) in [
-        (LocalModel::up(), false, true),
-        (LocalModel::off(), false, false),
-        (LocalModel::up(), true, false),
-    ] {
-        let (mut rig, host, _asked) = rig_with(claimed(), vec![charts()]).await;
-        start_rules(&mut rig, json!({}), signed_out, false);
-        rig.machine.local = model;
-        rig.machine
-            .engine_limits
-            .hit(crate::engines::EngineId::Claude, out_for(600));
-        for _ in 0..4 {
-            rig.machine.pass().await;
-            tokio::time::sleep(Duration::from_millis(10)).await;
-        }
-        let case = signed_out;
-        assert_eq!(host.engines.lock().unwrap().len(), usize::from(starts), "{case:?}");
+async fn at_the_limit_a_draft_waits() {
+    let (mut rig, host, _asked) = rig_with(claimed(), vec![charts()]).await;
+    start_rules(&mut rig, json!({}), false, false);
+    rig.machine
+        .engine_limits
+        .hit(crate::engines::EngineId::Claude, out_for(600));
+    for _ in 0..4 {
+        rig.machine.pass().await;
+        tokio::time::sleep(Duration::from_millis(10)).await;
     }
+    assert!(host.engines.lock().unwrap().is_empty());
 }
 
 fn idea_plan() -> Value {

@@ -321,7 +321,6 @@ mod tests {
                 cwd: Path::new("base"),
                 budget_usd: 1.5,
                 model: "sonnet".to_string(),
-                local: None,
                 engine: None,
                 cursor: None,
                 sandbox: false,

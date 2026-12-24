@@ -52,9 +52,7 @@ fn spec(engine: EngineId, cwd: &Path, prompt: &str, schema: Value, readonly: boo
         readonly,
         shell: readonly,
         cursor: None,
-        local: None,
         sandbox: false,
-        effort: Default::default(),
     }
 }
 

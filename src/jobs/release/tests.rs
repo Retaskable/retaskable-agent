@@ -41,7 +41,6 @@ fn writer(cwd: &Path) -> Writer<'_> {
         max_full_entries: 120,
         budget_usd: 1.0,
         model: "haiku".to_string(),
-        local: None,
         engine: None,
         cursor: None,
         sandbox: false,

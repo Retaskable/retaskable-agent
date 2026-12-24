@@ -21,7 +21,7 @@ Built (`prepareCursor`), with the extra entries of section 6.4. The repo's rules
 
 ### 6.3 The rules
 
-agent.md section 2's **Permissions** principle and the repo's `CLAUDE.md` rules say (changed with this spec): Claude Code sessions always run with `--permission-mode auto`, or on the local model `acceptEdits` in the sandbox (agent.md section 7.2), never `--dangerously-skip-permissions` or `bypassPermissions`; Cursor sessions always run under the allowlist of this section, never `--force`; and orchestration uses only `claude -p` or `cursor-agent -p`, `git` and `gh`.
+agent.md section 2's **Permissions** principle and the repo's `CLAUDE.md` rules say (changed with this spec): Claude Code sessions always run with `--permission-mode auto`, never `--dangerously-skip-permissions` or `bypassPermissions`; Cursor sessions always run under the allowlist of this section, never `--force`; and orchestration uses only `claude -p` or `cursor-agent -p`, `git` and `gh`.
 
 **In this Rust agent**, `src/engines/cursor/allowlist.rs` ports `prepareCursor`, `allowlistProblem` and `userAllowlistProblem` above (sections 6.1 and 6.2), called from `CursorEngine::prepare` (`src/engines/cursor/mod.rs`) before every Cursor session starts:
 

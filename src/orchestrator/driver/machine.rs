@@ -70,8 +70,6 @@ pub struct Shared<'a> {
     pub claude_signed_out_until: &'a mut Option<Instant>,
     /// Which engines are at their usage limit on this computer ([`Machine::engine_limits`]).
     pub engine_limits: &'a mut EngineLimits,
-    /// The local model, for the limit fallback ([`StartGate`]).
-    pub local: &'a crate::local_model::LocalModel,
     /// [`process_tree::stopping`] as of this pass's start: a restart or Quit cutting every
     /// session, so no project claims or starts new work either
     /// (docs/specs/agent/07.4-stopping-and-restarting.md, `restart-cuts-sessions`).
@@ -135,8 +133,6 @@ pub struct Machine {
     pub(super) run_starters: RunStarters,
     /// How many sessions may run at once, across every project (`concurrency`).
     pub(super) concurrency: u32,
-    /// The computer's local model: its slot holder doesn't count toward `concurrency`.
-    pub(super) local: crate::local_model::LocalModel,
     /// The disk guard and cleanup (`disk_pass`). With none, nothing is checked or cleaned.
     pub(super) disk: Option<crate::disk_keeper::Keeper>,
     /// Sessions report their end here; the receiver is read on each wake.
@@ -154,7 +150,6 @@ macro_rules! shared {
     ($m:ident, $stopping:expr) => {
         Shared {
             links: &$m.links,
-            local: &$m.local,
             own_failure: &mut $m.own_failure,
             claude_signed_out_until: &mut $m.claude_signed_out_until,
             engine_limits: &mut $m.engine_limits,
@@ -203,25 +198,12 @@ impl Machine {
             merge_wait: super::land::MERGE_WAIT,
             run_starters: RunStarters::default(),
             concurrency,
-            local: crate::local_model::LocalModel::off(),
             disk: None,
             outcomes,
             outcome_sender: OutcomeSender(sender),
             #[cfg(test)]
             stopping_override: None,
         }
-    }
-
-    /// Shares the computer's local model, so the session holding its slot can be left out of the count.
-    pub fn with_local(mut self, local: crate::local_model::LocalModel) -> Self {
-        self.local = local;
-        self
-    }
-
-    /// `concurrency` plus the session holding the local slot (already in the starter's counts). Applied once, to
-    /// the base number, so it can't be added back twice.
-    fn room_total(&self, concurrency: u32) -> u32 {
-        concurrency + self.local.holding()
     }
 
     /// [`process_tree::stopping`], unless a test has overridden it.
@@ -374,7 +356,6 @@ impl Machine {
             }
             let mut shared = Shared {
                 links: &self.links,
-                local: &self.local,
                 own_failure: &mut self.own_failure,
                 claude_signed_out_until: &mut self.claude_signed_out_until,
                 engine_limits: &mut self.engine_limits,
@@ -399,7 +380,7 @@ impl Machine {
         let on: Vec<bool> = (self.projects.iter())
             .map(|lp| lp.mode == OrchestratorMode::Runs && self.acts(lp) && !self.claims(lp))
             .collect();
-        let mut slots = self.room_total(self.concurrency).saturating_sub(self.sessions());
+        let mut slots = self.concurrency.saturating_sub(self.sessions());
         self.ask_passes(&on, &paused, stopping, &mut slots).await;
         // A computer that takes only expert sessions merges and opens no pull requests either.
         if !self.links.expert_only.get() {
@@ -648,7 +629,7 @@ impl Machine {
         if starter.is_some() {
             self.settle_outcomes().await;
         }
-        let concurrency = self.room_total(self.concurrency);
+        let concurrency = self.concurrency;
         if let Some(starter) = starter.as_deref() {
             for (i, (&live, &paused)) in live.iter().zip(paused).enumerate() {
                 self.hear_experts().await;

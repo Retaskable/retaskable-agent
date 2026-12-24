@@ -2,7 +2,7 @@
 use std::sync::Arc;
 
 use retaskable_agent::env::Env;
-use retaskable_agent::{config, local_model, store, tags};
+use retaskable_agent::{config, store, tags};
 
 pub(crate) fn log_tags(tag_list: &[String]) {
     tracing::info!(
@@ -15,38 +15,21 @@ pub(crate) fn log_tags(tag_list: &[String]) {
     );
 }
 
-/// Resolves and logs this run's settings: this computer's tags, the poll interval, the local
-/// model and Cursor's models, and watches the local model if it's on. Returns the effective tags,
-/// since [`serve`] needs them for the cloud view.
+/// Resolves and logs this run's settings: this computer's tags, the poll interval
+/// and Cursor's models. Returns the effective tags, since [`serve`] needs them for the cloud view.
 pub(crate) fn log_runtime_settings(
     cfg: &config::ConfigFile,
     machine: &store::MachineStore,
     engine_choice: &config::EngineChoiceConfig,
     lane_count: u32,
     env: &Env,
-    local: &local_model::LocalModel,
 ) -> tags::LiveTags {
     let found = tags::found_tags(&tags::machine_facts(env));
     let overrides = machine.tags();
     let tag_list = tags::effective_tags(&found, overrides.as_ref(), env);
     log_tags(&tag_list);
     let poll_interval_sec = config::poll_interval_sec(cfg, env);
-    let local_model = config::local_model(cfg, env);
-    tracing::info!(
-        "Settings: {lane_count} lane(s), checking every {poll_interval_sec}s, local model {}",
-        if local_model.enabled {
-            format!("{} at {}", local_model.model, local_model.base_url)
-        } else {
-            "off".to_string()
-        }
-    );
-    // 07-orchestrator-loop.md section 7.2: while local is on, watch whether it's up, once per
-    // computer (not per project) — a local session running against it is a later slice, since no
-    // orchestrator exists yet to start one.
-    if local_model.enabled {
-        tracing::info!("Watching the local model at {}", local_model.base_url);
-        tokio::spawn(local_model::watch(local.clone()));
-    }
+    tracing::info!("Settings: {lane_count} lane(s), checking every {poll_interval_sec}s");
     // agent-settings.md section 3.1: the computer-wide shape of `engineChoice` (resolved per
     // project and role group above), and Cursor's model per tier. Cursor's models aren't read by
     // anything yet (engines.md section 3.4, a later slice), so still only logged.

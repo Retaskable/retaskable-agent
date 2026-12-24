@@ -54,7 +54,6 @@ fn rig(steps: &[&str], answer: &str) -> Rig {
         max_turns: 50,
         machine: "pc".into(),
         sessions: Default::default(),
-        local: crate::local_model::LocalModel::off(),
     });
     Rig {
         fall: None,
@@ -930,9 +929,6 @@ async fn a_main_sync_that_asks_questions_ends_questions() {
     let r = rig(&[COMMIT], &answer("needs_clarification", q));
     assert_eq!(sync_run(&r).await.outcome, RunOutcome::Questions);
 }
-
-#[path = "piece_runs_local_tests.rs"]
-mod local_tests;
 
 #[path = "piece_runs_model_tests.rs"]
 mod model_tests;

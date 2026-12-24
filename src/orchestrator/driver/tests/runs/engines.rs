@@ -57,35 +57,14 @@ async fn a_build_takes_a_cursor_lane_when_claude_is_signed_out_and_claude_lanes_
     assert!(lane(&rig, &starter), "Claude's lane first");
 }
 
-/// Claude at its usage limit holds a plan or build only without the model or
-/// sign-in; with it they are asked for like any run (they start on the local model).
+/// Claude at its usage limit holds a plan or build.
 #[tokio::test]
-async fn at_the_limit_runs_are_asked_for_with_the_fallback_and_held_without_it() {
-    use crate::engines::EngineId::Claude;
-    use crate::local_model::LocalModel;
-    for (model, signed_out, asks) in [
-        (LocalModel::up(), false, true),
-        (LocalModel::off(), false, false),
-        (LocalModel::up(), true, false),
-    ] {
-        let (mut rig, script) = setup(1).await;
-        both_engines(&mut rig, json!({ "default": "claude" }));
-        rig.machine.local = model;
-        let starter = FakeRuns::new(&[RunKind::Build, RunKind::Plan]);
-        start_rules_pass(&mut rig, &starter, &[Claude], signed_out).await;
-        let takes = script.lock().unwrap().args("run_take");
-        let case = signed_out;
-        assert_eq!(takes.is_empty(), !asks, "{case:?}");
-        if asks {
-            assert_eq!(takes[0]["kinds"], json!(["build", "plan"]));
-            assert!(
-                takes[0]["agent"]["engines"]
-                    .as_array()
-                    .unwrap()
-                    .contains(&json!("claude"))
-            );
-        }
-    }
+async fn at_the_limit_runs_are_held() {
+    let (mut rig, script) = setup(1).await;
+    both_engines(&mut rig, json!({ "default": "claude" }));
+    let starter = FakeRuns::new(&[RunKind::Build, RunKind::Plan]);
+    start_rules_pass(&mut rig, &starter, &[crate::engines::EngineId::Claude], false).await;
+    assert!(script.lock().unwrap().args("run_take").is_empty());
 }
 
 /// `run_take` after one `run_passes` on a `runs` project that has the two engines.

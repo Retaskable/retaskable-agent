@@ -3,7 +3,7 @@
 use serde::{Deserialize, Deserializer};
 use serde_json::Value;
 
-/// Per-model session caps; `haiku` has none and `local` is always 1. `None` is no cap of its own.
+/// Per-model session caps; `haiku` has none. `None` is no cap of its own.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct ModelConcurrency {
     pub opus: Option<u32>,

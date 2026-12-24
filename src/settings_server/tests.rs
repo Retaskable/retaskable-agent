@@ -619,7 +619,6 @@ async fn the_status_route_answers_the_now_tab_once_the_agent_gave_it_a_source() 
             work: Default::default(),
             restart: Default::default(),
             settings: Default::default(),
-            local: Default::default(),
             live: Default::default(),
             checks: Default::default(),
             owner: Default::default(),
@@ -643,7 +642,7 @@ async fn the_status_route_answers_the_now_tab_once_the_agent_gave_it_a_source() 
         2,
         "the config's lane count, re-read now"
     );
-    assert_eq!(body["engines"].as_array().unwrap().len(), 7);
+    assert_eq!(body["engines"].as_array().unwrap().len(), 6);
 }
 
 #[tokio::test]
@@ -714,8 +713,8 @@ async fn the_page_has_one_company_three_tiers_one_secrets_tab_and_no_per_kind_en
     ] {
         assert!(!body.contains(gone), "{gone} is gone from the page");
     }
-    // The Local model panel is hidden unless that company is chosen; Secrets is a tab, not a Settings card.
-    assert!(body.contains(r#"id="localGroup" hidden"#));
+    assert!(!body.contains("localGroup") && !body.contains("Local model"));
+    // Secrets is a tab, not a Settings card.
     let (settings_panel, secrets_panel) = body
         .split_once(r#"id="panel-secrets""#)
         .map(|(a, b)| (a.to_string(), b.to_string()))

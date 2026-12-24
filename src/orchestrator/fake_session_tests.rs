@@ -92,7 +92,6 @@ pub(super) fn roster(
         env,
         cursor_models: Default::default(),
         sessions: Default::default(),
-        local: crate::local_model::LocalModel::off(),
     };
     (dir, root, roster)
 }

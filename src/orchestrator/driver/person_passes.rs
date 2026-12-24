@@ -34,7 +34,6 @@ impl Machine {
             if on {
                 let shared = Shared {
                     links: &self.links,
-                    local: &self.local,
                     own_failure: &mut self.own_failure,
                     claude_signed_out_until: &mut self.claude_signed_out_until,
                     engine_limits: &mut self.engine_limits,
@@ -57,7 +56,6 @@ impl Machine {
             if on {
                 let shared = Shared {
                     links: &self.links,
-                    local: &self.local,
                     own_failure: &mut self.own_failure,
                     claude_signed_out_until: &mut self.claude_signed_out_until,
                     engine_limits: &mut self.engine_limits,
@@ -86,7 +84,6 @@ impl Machine {
             let stopping = self.stopping() || (!claims && crate::runs::winding_down());
             let shared = Shared {
                 links: &self.links,
-                local: &self.local,
                 own_failure: &mut self.own_failure,
                 claude_signed_out_until: &mut self.claude_signed_out_until,
                 engine_limits: &mut self.engine_limits,
@@ -111,7 +108,6 @@ impl Machine {
             }
             let shared = Shared {
                 links: &self.links,
-                local: &self.local,
                 own_failure: &mut self.own_failure,
                 claude_signed_out_until: &mut self.claude_signed_out_until,
                 engine_limits: &mut self.engine_limits,
@@ -134,7 +130,6 @@ impl Machine {
             if on {
                 let shared = Shared {
                     links: &self.links,
-                    local: &self.local,
                     own_failure: &mut self.own_failure,
                     claude_signed_out_until: &mut self.claude_signed_out_until,
                     engine_limits: &mut self.engine_limits,
@@ -164,7 +159,6 @@ impl Machine {
             }
             let shared = Shared {
                 links: &self.links,
-                local: &self.local,
                 own_failure: &mut self.own_failure,
                 claude_signed_out_until: &mut self.claude_signed_out_until,
                 engine_limits: &mut self.engine_limits,
@@ -207,7 +201,6 @@ impl Machine {
                 // The Fix button's rows: only the runner takes them, and not while paused or signed out.
                 let shared = Shared {
                     links: &self.links,
-                    local: &self.local,
                     own_failure: &mut self.own_failure,
                     claude_signed_out_until: &mut self.claude_signed_out_until,
                     engine_limits: &mut self.engine_limits,
@@ -229,7 +222,6 @@ impl Machine {
             if on {
                 let shared = Shared {
                     links: &self.links,
-                    local: &self.local,
                     own_failure: &mut self.own_failure,
                     claude_signed_out_until: &mut self.claude_signed_out_until,
                     engine_limits: &mut self.engine_limits,
@@ -249,7 +241,6 @@ impl Machine {
             if on {
                 let shared = Shared {
                     links: &self.links,
-                    local: &self.local,
                     own_failure: &mut self.own_failure,
                     claude_signed_out_until: &mut self.claude_signed_out_until,
                     engine_limits: &mut self.engine_limits,

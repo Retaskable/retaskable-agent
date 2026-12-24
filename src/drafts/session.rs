@@ -9,11 +9,11 @@ use super::model::{DrafterResult, DrafterStatus, Question, drafter_result_schema
 use super::prompt::build_prompt;
 use crate::config::{Engine, ProjectBudget};
 use crate::decisions::{Decision, decisions_text};
-use crate::engines::engine::{CursorOptions, Effort, EngineId, LocalTarget};
+use crate::engines::engine::{CursorOptions, EngineId};
 use crate::engines::{SessionResult, SessionSpec, SessionStart, describe_failure};
 use crate::implementer::session::new_session_id;
 use crate::lighthouse::is_lighthouse_request;
-use crate::tiers::{LOCAL, chore_tier, claude_model, mid_tier};
+use crate::tiers::{chore_tier, mid_tier};
 
 /// What a drafter session runs with.
 pub struct Session<'a> {
@@ -28,13 +28,12 @@ pub struct Session<'a> {
     pub retry: &'a str,
     /// The engine `engines::engine_for(…, Role::Drafter, None)` chose.
     pub engine: Engine,
-    /// `sonnet`, or `local` at Claude's limit (`tiers::floor`); the drafter runs
+    /// `sonnet`; the drafter runs
     /// on [`mid_tier`] of it, so never Opus.
     pub tier: &'static str,
     pub budget: &'a ProjectBudget,
     /// The draft's worktree.
     pub cwd: &'a Path,
-    pub local: Option<LocalTarget>,
     /// On Cursor, the `top` model from `engines::place`.
     pub cursor: Option<CursorOptions>,
 }
@@ -51,7 +50,7 @@ pub enum Start<'a> {
 }
 
 /// The drafter's tier from the given `tier`: a `[Lighthouse]` draft runs on the chore tier, others on
-/// the mid tier (never Opus; `local` stays `local`).
+/// the mid tier (never Opus).
 pub fn drafter_tier(request: &str, tier: &'static str) -> &'static str {
     if is_lighthouse_request(request) {
         chore_tier()
@@ -81,14 +80,12 @@ pub fn session_spec(s: &Session<'_>, start: Start<'_>) -> Result<SessionSpec> {
         ),
     };
     let tier = drafter_tier(s.request, s.tier);
-    let local_tier = s.engine == Engine::Claude && tier == LOCAL;
     let (engine, model) = match s.engine {
-        Engine::Claude => (Some(EngineId::Claude), claude_model(tier)),
+        Engine::Claude => (Some(EngineId::Claude), tier),
         Engine::Cursor => (Some(EngineId::Cursor), tier),
         Engine::Pi | Engine::Codex | Engine::OpenCode | Engine::SmartCoder => {
             (Some(crate::engines::program_of(s.engine)), tier)
         }
-        Engine::Local => (None, "local"),
     };
     Ok(SessionSpec {
         engine,
@@ -106,13 +103,7 @@ pub fn session_spec(s: &Session<'_>, start: Start<'_>) -> Result<SessionSpec> {
         } else {
             None
         },
-        local: if s.engine == Engine::Local || local_tier {
-            s.local.clone()
-        } else {
-            None
-        },
         sandbox: false,
-        effort: Effort::High,
     })
 }
 
@@ -218,7 +209,6 @@ mod tests {
             tier: "opus",
             budget,
             cwd,
-            local: None,
             cursor: None,
         }
     }
@@ -238,30 +228,6 @@ mod tests {
         lh.tier = "haiku";
         lh.request = "[Lighthouse] fix it";
         assert_eq!(session_spec(&lh, Start::Fresh).unwrap().model, "sonnet");
-    }
-
-    #[test]
-    fn a_local_tier_runs_claude_on_sonnet_against_the_local_target_except_for_a_lighthouse_draft() {
-        let budget = ProjectBudget::default();
-        let cwd = Path::new("wt");
-        let target = LocalTarget {
-            base_url: "http://x".into(),
-            model: "m".into(),
-        };
-        let mut local = s(&budget, cwd);
-        local.tier = "local";
-        local.local = Some(target.clone());
-        let spec = session_spec(&local, Start::Fresh).unwrap();
-        assert_eq!((spec.model.as_str(), spec.engine), ("sonnet", Some(EngineId::Claude)));
-        assert_eq!(spec.local, Some(target));
-        local.request = "[Lighthouse] fix it";
-        let lh = session_spec(&local, Start::Fresh).unwrap();
-        assert_eq!(lh.model, "sonnet");
-        assert_eq!(drafter_tier(local.request, "local"), chore_tier());
-        let mut cursor = s(&budget, cwd);
-        cursor.tier = "sonnet";
-        cursor.engine = Engine::Cursor;
-        assert_eq!(session_spec(&cursor, Start::Fresh).unwrap().local, None);
     }
 
     #[test]
