@@ -8,6 +8,7 @@
 pub mod all_local;
 pub mod choose;
 pub mod claude;
+mod claude_local;
 pub mod codex;
 pub mod cursor;
 pub mod engine;

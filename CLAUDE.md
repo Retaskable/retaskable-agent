@@ -8,7 +8,7 @@ The Retaskable agent, in Rust: the only agent since 2026-11-19, when the TypeScr
 - Keep the same rules as the TypeScript agent:
   - Orchestration uses only `claude -p`, `cursor-agent -p`, `pi`, `codex exec`, `opencode run` or `smart-coder agent`, plus `git` and the code host's CLI (`gh` or `glab`).
   - There is no DB and no queue.
-  - Claude runs with `--permission-mode auto`. Never use `--dangerously-skip-permissions`.
+  - Claude runs with `--permission-mode auto`, and on the local model `acceptEdits` inside Claude Code's sandbox (auto mode's safety check doesn't run there; docs/specs/agent/07.2-local-model.md). Never use `--dangerously-skip-permissions`.
   - Codex sessions always run in Codex's own sandbox (`read-only` or `workspace-write`). Never use `--dangerously-bypass-approvals-and-sandbox` or `danger-full-access`.
   - Never OpenCode's `--auto` or smart-coder's `--yolo`.
   - State transitions are plain code.

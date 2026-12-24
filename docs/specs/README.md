@@ -60,7 +60,7 @@ Specs about the cloud, the store, the app or the site stay in Retaskable.com. Wh
 - The server never sees or touches the user's code. The computer sends only derived results.
 - Approved specs are committed to the user's repo, and spec content never goes to the store.
 - The port binds `127.0.0.1` and never takes a command.
-- Claude runs with `--permission-mode auto`.
+- Claude runs with `--permission-mode auto`, and on the local model `acceptEdits` inside its sandbox ([agent/07.2-local-model.md](agent/07.2-local-model.md)).
 - The agent reads no release flag: a new feature ships On ([no-agent-flags.md](no-agent-flags.md)).
 - Every project has a shared backlog. There is no local mode, and the agent fails closed when it can't reach it.
 

@@ -414,7 +414,7 @@ pub trait Engine: Send + Sync {
     /// The prompt as sent to this engine (as is for Claude Code; Cursor appends its own result
     /// instructions, section 5).
     fn prompt(&self, spec: &SessionSpec) -> String;
-    /// Readies anything a session needs before it's spawned (Claude Code: nothing; Cursor: the
+    /// Readies anything a session needs before it's spawned (Claude Code: a local session's git ignore file; Cursor: the
     /// lane's allowlist and isolate config dirs, sections 4 and 6).
     fn prepare(&self, _spec: &SessionSpec) -> Result<()> {
         Ok(())
