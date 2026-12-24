@@ -131,6 +131,7 @@ pub fn read_transcripts(data_dir: &Path, project: &str, item_id: &str) -> Vec<Tr
                     at,
                     kind: EventKind::Result,
                     text: format!("— {role} on {model} —"),
+                    extra: Default::default(),
                 });
                 continue;
             }
@@ -234,6 +235,7 @@ mod tests {
                         at: 1000,
                         kind: EventKind::Result,
                         text: "— reviewer: security on sonnet —".to_string(),
+                        extra: Default::default()
                     }],
                 },
                 Transcript {
@@ -244,17 +246,20 @@ mod tests {
                         SessionEvent {
                             at: 2000,
                             kind: EventKind::Result,
-                            text: "— implementer on opus —".to_string()
+                            text: "— implementer on opus —".to_string(),
+                            extra: Default::default()
                         },
                         SessionEvent {
                             at: 2000,
                             kind: EventKind::Tool,
-                            text: "Bash: npm test".to_string()
+                            text: "Bash: npm test".to_string(),
+                            extra: Default::default()
                         },
                         SessionEvent {
                             at: 2000,
                             kind: EventKind::Result,
-                            text: "Finished: done".to_string()
+                            text: "Finished: done".to_string(),
+                            extra: Default::default()
                         },
                     ],
                 },

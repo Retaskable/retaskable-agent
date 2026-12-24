@@ -6,12 +6,16 @@ use std::path::Path;
 use serde_json::{Value, json};
 
 use super::claude_sessions::{self, person_text};
+use super::detail;
 use crate::engines::engine::{EngineId, EventKind, SessionEvent};
 use crate::engines::summarize::summarize;
 use crate::text::clip;
 
 /// The most steps one answer carries: whole turns, newest first, the oldest one cut to fit.
-pub const HISTORY_LIMIT: usize = 200;
+pub const HISTORY_LIMIT: usize = 600;
+
+/// The most bytes of steps one message carries: the hub's sockets take 1 MB.
+pub const STEPS_BYTES: usize = 400 * 1024;
 
 /// The refusal of an item that isn't an expert session.
 pub const NOT_A_SESSION: &str = "That's not an expert session.";
@@ -38,7 +42,11 @@ impl Turn {
             EventKind::Text => "text",
             EventKind::Result => "result",
         };
-        json!({ "at": e.at, "kind": kind, "text": e.text })
+        let mut out = json!({ "at": e.at, "kind": kind, "text": e.text });
+        if let Some(o) = out.as_object_mut() {
+            o.extend(e.extra.clone());
+        }
+        out
     }
 
     pub fn to_json(&self) -> Value {
@@ -138,8 +146,8 @@ pub fn steps_on(engine: EngineId, ev: &Value, at: i64) -> Vec<SessionEvent> {
     if engine == EngineId::Claude {
         return steps(ev, at);
     }
-    let engine = crate::engines::transcripts::engine_for(engine);
-    let steps = engine.summarize(ev, at);
+    let (id, engine) = (engine, crate::engines::transcripts::engine_for(engine));
+    let steps = detail::other(id, ev, at).unwrap_or_else(|| engine.summarize(ev, at));
     let Some((answer, prose)) = engine.reply_text(ev).as_deref().and_then(answer_in) else {
         return steps;
     };
@@ -147,12 +155,16 @@ pub fn steps_on(engine: EngineId, ev: &Value, at: i64) -> Vec<SessionEvent> {
         at,
         kind: EventKind::Text,
         text,
+        extra: Default::default(),
     };
-    let prose = Some(prose.trim()).filter(|p| !p.is_empty()).map(|p| text(clip(p, 800)));
+    let prose = Some(prose.trim())
+        .filter(|p| !p.is_empty())
+        .map(|p| text(clip(p, 8000)));
     let answer = Some(answer).filter(|a| !a.is_empty()).map(text);
-    (prose.into_iter().chain(answer))
-        .chain(steps.into_iter().filter(|s| s.kind != EventKind::Text))
-        .collect()
+    let (first, rest): (Vec<_>, Vec<_>) = (steps.into_iter())
+        .filter(|s| s.kind != EventKind::Text)
+        .partition(|s| s.extra.contains_key("thinking"));
+    (first.into_iter().chain(prose).chain(answer).chain(rest)).collect()
 }
 
 /// The answer line of a reply that ends with an expert turn's result (an object with its `summary`), and the reply's
@@ -166,7 +178,12 @@ fn answer_in(reply: &str) -> Option<(String, String)> {
 /// What one line of a session's run shows: its steps, and, where the turn ends, the answer it handed over, as the item's
 /// history gets it. That answer is the reply the person waits for, and its tool call shows nothing of it.
 pub fn steps(ev: &Value, at: i64) -> Vec<SessionEvent> {
-    let mut steps = summarize(ev, at);
+    let is_end = ev.get("type").and_then(Value::as_str) == Some("result");
+    let mut steps = if is_end {
+        summarize(ev, at)
+    } else {
+        detail::claude(ev, at)
+    };
     if ev.get("type").and_then(Value::as_str) == Some("result")
         && let Some(answer) = ev
             .get("structured_output")
@@ -174,7 +191,15 @@ pub fn steps(ev: &Value, at: i64) -> Vec<SessionEvent> {
         && !answer.is_empty()
     {
         let (kind, text) = (EventKind::Text, answer);
-        steps.insert(0, SessionEvent { at, kind, text });
+        steps.insert(
+            0,
+            SessionEvent {
+                at,
+                kind,
+                text,
+                extra: Default::default(),
+            },
+        );
     }
     steps
 }
@@ -268,6 +293,7 @@ pub fn claude_turns(file: &Path) -> Vec<Turn> {
                     at,
                     kind: EventKind::Text,
                     text: clip(&notice, 800),
+                    extra: Default::default(),
                 });
         } else if ev.get("type").and_then(Value::as_str) == Some("assistant")
             && ev.get("isSidechain").and_then(Value::as_bool) != Some(true)
@@ -319,7 +345,16 @@ pub fn pick_turns(turns: &[Turn], pick: Pick) -> (Vec<Turn>, bool) {
 /// The answer, `{ turns, more }`.
 pub fn answer(turns: &[Turn], pick: Pick) -> Value {
     let (turns, more) = pick_turns(turns, pick);
-    json!({ "turns": turns.iter().map(Turn::to_json).collect::<Vec<_>>(), "more": more })
+    let mut turns: Vec<Value> = turns.iter().map(Turn::to_json).collect();
+    // The newest turns keep their detail; what is left of the room goes to the older ones.
+    let mut left = STEPS_BYTES;
+    for t in turns.iter_mut().rev() {
+        if let Some(events) = t.get_mut("events").and_then(Value::as_array_mut) {
+            detail::fit(events, left);
+            left = left.saturating_sub(events.iter().map(|e| e.to_string().len()).sum());
+        }
+    }
+    json!({ "turns": turns, "more": more })
 }
 
 /// What the loop's memory knows of a session that its files don't say, as the live snapshot keeps it
@@ -350,7 +385,7 @@ pub fn session(
     }
     // The running turn is `watch`'s: its meta line is the last, so it goes. One with its result has finished, whatever
     // the snapshot, which can be a pass old, still says.
-    let finished = |t: &Turn| t.events.iter().any(|e| e.kind == EventKind::Result);
+    let finished = |t: &Turn| (t.events.iter()).any(|e| e.kind == EventKind::Result && !detail::is_detail(e));
     if held.is_some_and(|h| h.running) && own.last().is_some_and(|t| !finished(t)) {
         while own.pop().is_some_and(|t| t.joined) {}
     }

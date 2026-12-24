@@ -127,7 +127,14 @@ fn stop_text(reason: &Value) -> Option<String> {
 }
 
 fn smart_coder_summarize(event: &Value, at: i64) -> Vec<SessionEvent> {
-    let one = |kind, text: String| vec![SessionEvent { at, kind, text }];
+    let one = |kind, text: String| {
+        vec![SessionEvent {
+            at,
+            kind,
+            text,
+            extra: Default::default(),
+        }]
+    };
     match event_type(event) {
         "ModelTurn" if !is_blank(str_of(event, "raw")) => one(EventKind::Text, clip(str_of(event, "raw").trim(), 800)),
         "ToolCall" => {
@@ -552,7 +559,8 @@ mod tests {
             vec![SessionEvent {
                 at: 1,
                 kind: EventKind::Text,
-                text: "thinking".into()
+                text: "thinking".into(),
+                extra: Default::default()
             }]
         );
         assert!(summarize(&turn("")).is_empty());

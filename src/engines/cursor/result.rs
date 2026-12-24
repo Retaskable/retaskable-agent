@@ -130,6 +130,7 @@ pub(super) fn summarize_cursor(event: &Value, at: i64) -> Vec<SessionEvent> {
                     at,
                     kind: EventKind::Text,
                     text: clip(&text, 800),
+                    extra: Default::default(),
                 }]
             }
         }
@@ -138,6 +139,7 @@ pub(super) fn summarize_cursor(event: &Value, at: i64) -> Vec<SessionEvent> {
                 at,
                 kind: EventKind::Tool,
                 text: tool_text(event),
+                extra: Default::default(),
             }]
         }
         Some("tool_call")
@@ -152,6 +154,7 @@ pub(super) fn summarize_cursor(event: &Value, at: i64) -> Vec<SessionEvent> {
                         at,
                         kind: EventKind::Tool,
                         text: format!("Bash refused: {}", clip(&why, 200)),
+                        extra: Default::default(),
                     }]
                 })
                 .unwrap_or_default()
@@ -168,6 +171,7 @@ pub(super) fn summarize_cursor(event: &Value, at: i64) -> Vec<SessionEvent> {
                 at,
                 kind: EventKind::Result,
                 text: format!("Finished: {text}"),
+                extra: Default::default(),
             }]
         }
         _ => Vec::new(),

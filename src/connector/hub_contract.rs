@@ -678,13 +678,16 @@ fn state(v: &Value, patch: bool) -> Check {
 }
 
 fn session_events(o: &Map<String, Value>) -> Check {
-    unknown_keys(o, &["type", "sessionId", "events", "full"], "session_events")?;
+    unknown_keys(o, &["type", "sessionId", "events", "full", "now"], "session_events")?;
     id(required(o, "sessionId")?, "sessionId")?;
     for e in required(o, "events")?.as_array().ok_or("events must be a list")? {
         let e = object(e, "an event")?;
         unknown_keys(
             e,
-            &["at", "kind", "text", "id", "parent", "ended", "diff", "todos"],
+            &[
+                "at", "kind", "text", "id", "parent", "ended", "diff", "todos", "call", "note", "input", "of",
+                "failed", "thinking",
+            ],
             "event",
         )?;
         number(required(e, "at")?, "at", f64::MIN)?;
@@ -693,6 +696,12 @@ fn session_events(o: &Map<String, Value>) -> Check {
         optional(e, "id", |v| text(v, "id", 0, 200))?;
         optional(e, "parent", |v| text(v, "parent", 0, 200))?;
         optional(e, "ended", |v| text(v, "ended", 0, 40))?;
+        optional(e, "call", |v| text(v, "call", 0, 200))?;
+        optional(e, "of", |v| text(v, "of", 0, 200))?;
+        optional(e, "note", |v| text(v, "note", 0, 400))?;
+        optional(e, "input", |v| text(v, "input", 0, 4000))?;
+        optional(e, "failed", |v| boolean(v, "failed"))?;
+        optional(e, "thinking", |v| boolean(v, "thinking"))?;
         optional(e, "diff", |v| {
             let d = object(v, "diff")?;
             text(required(d, "path")?, "path", 0, 1000)?;
@@ -718,6 +727,12 @@ fn session_events(o: &Map<String, Value>) -> Check {
             Ok(())
         })?;
     }
+    optional(o, "now", |v| {
+        let now = object(v, "now")?;
+        unknown_keys(now, &["doing", "tokens"], "now")?;
+        text(required(now, "doing")?, "doing", 0, 40)?;
+        int(required(now, "tokens")?, "tokens", 0)
+    })?;
     optional(o, "full", |v| boolean(v, "full"))
 }
 

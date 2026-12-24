@@ -419,6 +419,8 @@ pub struct SessionEvent {
     pub at: i64,
     pub kind: EventKind,
     pub text: String,
+    /// A Direct Drive step's detail (`expert/detail.rs`), as the page's optional fields; empty everywhere else.
+    pub extra: serde_json::Map<String, Value>,
 }
 
 /// What differs per AI tool a session can run on, following `engine.ts`'s `Engine` interface.

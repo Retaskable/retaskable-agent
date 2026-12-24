@@ -5,6 +5,7 @@
 use crate::text::truncate;
 
 pub mod claude_sessions;
+pub mod detail;
 pub mod engines;
 pub mod helpers;
 pub mod history;

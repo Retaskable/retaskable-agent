@@ -35,6 +35,19 @@ static KEY_SECRET: LazyLock<Regex> = LazyLock::new(|| {
 static DAY_NAME: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^(\d{4}-\d{2}-\d{2})\.jsonl$").expect("day name"));
 static WHITESPACE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\s+").expect("whitespace"));
 
+static ENV_SECRET: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r#"\b([A-Z0-9_]*(?:TOKEN|SECRET|PASSWORD|PASSWD|API_?KEY|PRIVATE_KEY|ACCESS_KEY)[A-Z0-9_]*\s*[=:]\s*["']?)[^\s"',;$(){}]{6,}"#)
+        .expect("env secret pattern")
+});
+
+/// `text`, its lines as they are, with what looks like a secret taken out: a token's own shape, a bearer header's value and
+/// an environment variable named as one (`API_KEY=…`). Not every `token: …`, as [`scrub`] does: this text is code.
+pub fn hide_secrets(text: &str) -> String {
+    let t = TOKEN_SECRET.replace_all(text, "[redacted]");
+    let t = BEARER_SECRET.replace_all(&t, "$1 [redacted]");
+    ENV_SECRET.replace_all(&t, "$1[redacted]").into_owned()
+}
+
 /// A text fit for the log: secrets replaced, one line's worth, at most `MAX_TEXT` characters.
 pub fn scrub(text: &str, max: usize) -> String {
     let mut t = TOKEN_SECRET.replace_all(text, "[redacted]").into_owned();
