@@ -90,7 +90,7 @@ impl Budget {
         let run = raw
             .get("run")
             .and_then(Value::as_str)
-            .map(|s| s.split_whitespace().collect::<Vec<_>>().join(" "))
+            .map(crate::text::squish)
             .map(|s| crate::text::truncate_utf16(&s, RUN_MAX))
             .filter(|s| !s.is_empty());
         Some(Budget {

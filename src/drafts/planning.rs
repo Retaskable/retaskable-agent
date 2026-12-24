@@ -4,7 +4,7 @@
 //! the prompt then gains nothing.
 use serde_json::{Map, Value};
 
-use crate::text::truncate;
+use crate::text::{squish, truncate};
 
 /// The most lines of either list that reach the prompt, and the longest line.
 const LINES_MAX: usize = 20;
@@ -26,7 +26,7 @@ fn lines(planning: &Value, key: &str) -> Vec<String> {
 }
 
 fn one_line(s: &str) -> String {
-    truncate(&s.split_whitespace().collect::<Vec<_>>().join(" "), LINE_MAX)
+    truncate(&squish(s), LINE_MAX)
 }
 
 /// The block that goes after the pieces in the drafter's prompt: the project's phase with what every plan in it

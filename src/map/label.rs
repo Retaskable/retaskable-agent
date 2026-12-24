@@ -90,7 +90,7 @@ impl Cache {
 
 fn clean(s: &str, max: usize) -> String {
     let flat: String = s.chars().map(|c| if c.is_control() { ' ' } else { c }).collect();
-    truncate_utf16(flat.split_whitespace().collect::<Vec<_>>().join(" ").trim(), max)
+    truncate_utf16(crate::text::squish(&flat).trim(), max)
         .trim()
         .to_string()
 }

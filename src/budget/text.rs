@@ -3,7 +3,7 @@
 use serde_json::{Map, Value};
 
 use super::model::{Budget, ENVELOPE_KEYS, KEYS, envelope_of};
-use crate::text::truncate;
+use crate::text::{squish, truncate};
 
 /// The rule the implementer prompts carry, with or without a budget named.
 pub const RULE: &str = "trim, do not add; remove what this replaces; do not add a dependency unless the plan says so";
@@ -29,7 +29,7 @@ pub fn words(key: &str) -> &'static str {
 }
 
 fn one_line(s: &str) -> String {
-    truncate(&s.split_whitespace().collect::<Vec<_>>().join(" "), NOTE_MAX)
+    truncate(&squish(s), NOTE_MAX)
 }
 
 fn number(n: f64) -> String {
