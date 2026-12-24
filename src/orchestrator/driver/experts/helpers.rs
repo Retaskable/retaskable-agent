@@ -244,3 +244,93 @@ pub(super) fn tell(cx: &Cx<'_>, id: &str, s: &mut Session) {
     s.tell_now = false;
     begin_turn(cx, id, s, lane, message, Pictures::default(), None);
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn session() -> Session {
+        Session::new(
+            "them".into(),
+            "item-1",
+            "A title",
+            String::new(),
+            crate::backlog::Item::default(),
+            "a request".into(),
+        )
+    }
+
+    #[test]
+    fn a_helper_holds_its_lane_under_the_session_item_and_its_name() {
+        assert_eq!(holder_item("item-1", 3), "item-1/helper-3");
+    }
+
+    #[test]
+    fn a_result_is_told_at_once_only_to_a_session_idle_in_its_lane() {
+        let mut s = session();
+        s.detail = Detail::Idle;
+        deliver(&mut s, "early".into());
+        assert!(!s.tell_now, "no lane yet");
+
+        s.lane = Some(2);
+        deliver(&mut s, "now".into());
+        assert!(s.tell_now);
+        assert_eq!(s.results, ["early", "now"]);
+    }
+
+    #[test]
+    fn a_result_never_interrupts_a_working_session_or_a_waiting_question() {
+        for detail in [Detail::Working, Detail::Asking, Detail::Parked, Detail::Handed] {
+            let mut s = session();
+            s.lane = Some(1);
+            s.detail = detail;
+            deliver(&mut s, "later".into());
+            assert!(!s.tell_now, "{detail:?}");
+            assert_eq!(s.results, ["later"]);
+        }
+    }
+
+    #[tokio::test]
+    async fn a_result_does_not_interrupt_a_running_turn_even_when_idle_is_stale() {
+        let mut s = session();
+        s.lane = Some(1);
+        s.detail = Detail::Idle;
+        s.turn = Some(Turn {
+            task: tokio::spawn(std::future::pending()),
+            stop: Arc::new(Notify::new()),
+            ids: Vec::new(),
+            steering: None,
+            started_ms: 0,
+        });
+        deliver(&mut s, "later".into());
+        assert!(!s.tell_now);
+        s.turn.take().unwrap().task.abort();
+    }
+
+    #[test]
+    fn a_tell_now_flag_stays_set_once_a_later_result_arrives_while_busy() {
+        let mut s = session();
+        s.lane = Some(1);
+        s.detail = Detail::Idle;
+        deliver(&mut s, "one".into());
+        s.detail = Detail::Working;
+        deliver(&mut s, "two".into());
+        assert!(s.tell_now, "the earlier result is still owed at once");
+    }
+
+    #[test]
+    fn the_results_go_ahead_of_the_message_and_are_then_cleared() {
+        let mut s = session();
+        s.tell_now = true;
+        s.results = vec!["first".into(), "second".into()];
+        assert_eq!(with_results(&mut s, "hello".into()), "first\n\nsecond\n\nhello");
+        assert!(s.results.is_empty());
+        assert!(!s.tell_now);
+    }
+
+    #[test]
+    fn a_message_with_no_results_goes_through_unchanged() {
+        let mut s = session();
+        assert_eq!(with_results(&mut s, "hello".into()), "hello");
+    }
+}
