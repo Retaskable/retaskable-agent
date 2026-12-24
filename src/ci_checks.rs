@@ -311,7 +311,12 @@ pub fn keep_end(log: &str, max: usize) -> String {
         return log.to_string();
     }
     // A log's closing newline ends its last line; it doesn't start an empty one.
-    let lines: Vec<&str> = log.trim_end_matches('\n').split('\n').collect();
+    let trimmed = log.trim_end_matches('\n');
+    if trimmed.chars().count() <= max {
+        // Only closing newlines pushed the log over: nothing real is left out, so no marker is needed.
+        return trimmed.to_string();
+    }
+    let lines: Vec<&str> = trimmed.split('\n').collect();
     let mark = |left: usize| {
         format!(
             "... ({left} earlier line{} left out)\n",
@@ -325,8 +330,8 @@ pub fn keep_end(log: &str, max: usize) -> String {
         kept -= 1;
     }
     if kept == 0 {
-        // Only trailing blank lines pushed the log over: everything real fits, nothing was left out.
-        return lines.join("\n");
+        // Only the marker's room was short: everything real fits, nothing was left out.
+        return trimmed.to_string();
     }
     if kept == lines.len() {
         // Not even the last line fits: its own end.
