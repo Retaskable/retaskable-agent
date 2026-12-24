@@ -180,3 +180,114 @@ impl Stubs {
         self.0.again.notified().await;
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn stub(id: &str) -> Stub {
+        Stub {
+            id: id.into(),
+            repo: format!("acme/{id}"),
+            organisation_slug: None,
+            organisation_id: None,
+            base_branch: None,
+        }
+    }
+
+    #[test]
+    fn a_stub_reads_as_a_project_with_no_folders() {
+        let mut s = stub("app");
+        s.organisation_id = Some(7);
+        s.organisation_slug = Some("acme".into());
+        let v = s.view();
+        assert_eq!(
+            (v.id.as_str(), v.github_repo.as_str(), v.code_host_ref.as_str()),
+            ("app", "acme/app", "acme/app")
+        );
+        assert_eq!(v.code_host, "github");
+        assert!(v.backlog_path.is_empty() && v.repo_path.as_os_str().is_empty());
+        assert_eq!(v.base_branch, "");
+        assert_eq!(
+            (v.organisation_id, v.organisation_slug.as_deref()),
+            (Some(7), Some("acme"))
+        );
+        s.base_branch = Some("develop".into());
+        assert_eq!(s.view().base_branch, "develop");
+    }
+
+    #[test]
+    fn clone_failures_are_worded_kept_and_cleared() {
+        let stubs = Stubs::default();
+        stubs.set_clone_failed("app", Some("no space".into()));
+        assert_eq!(stubs.clone_failure("app").as_deref(), Some("Can't clone: no space"));
+        assert_eq!(stubs.clone_failure("other"), None);
+        stubs.set_clone_failed("app", None);
+        assert_eq!(stubs.clone_failure("app"), None);
+    }
+
+    #[test]
+    fn replace_forgets_clone_failures_of_stubs_that_went_and_tells_watchers_only_of_changes() {
+        let stubs = Stubs::default();
+        let mut rx = stubs.subscribe();
+        stubs.replace(vec![stub("a"), stub("b")], vec![]);
+        assert!(rx.has_changed().unwrap());
+        rx.borrow_and_update();
+        stubs.set_clone_failed("a", Some("x".into()));
+        stubs.set_clone_failed("b", Some("y".into()));
+        let cant = vec![Cant {
+            repo: "acme/c".into(),
+            why: "no access".into(),
+        }];
+        stubs.replace(vec![stub("a"), stub("b")], cant.clone());
+        assert!(!rx.has_changed().unwrap(), "same stubs, no wake-up");
+        assert_eq!(stubs.cant(), cant);
+        stubs.replace(vec![stub("b")], vec![]);
+        assert!(rx.has_changed().unwrap());
+        assert_eq!(stubs.clone_failure("a"), None);
+        assert!(stubs.clone_failure("b").is_some());
+    }
+
+    #[test]
+    fn remove_drops_the_stub_its_failure_and_the_file_entry() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("stubs.json");
+        let stubs = Stubs::persisted(&file);
+        stubs.replace(vec![stub("a"), stub("b")], vec![]);
+        stubs.set_clone_failed("a", Some("x".into()));
+        stubs.remove("a");
+        assert_eq!(stubs.get("a"), None);
+        assert_eq!(stubs.clone_failure("a"), None);
+        assert_eq!(stubs.get("b"), Some(stub("b")));
+        assert_eq!(Stubs::persisted(&file).list(), vec![stub("b")]);
+        let rx = stubs.subscribe();
+        stubs.remove("missing");
+        assert!(!rx.has_changed().unwrap());
+    }
+
+    #[test]
+    fn persisted_starts_empty_from_a_missing_or_garbled_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("stubs.json");
+        assert!(Stubs::persisted(&file).list().is_empty());
+        std::fs::write(&file, "{ not json").unwrap();
+        assert!(Stubs::persisted(&file).list().is_empty());
+        std::fs::write(&file, r#"{"stubs": 5}"#).unwrap();
+        assert!(Stubs::persisted(&file).list().is_empty());
+    }
+
+    #[test]
+    fn stubs_are_kept_in_camel_case_without_empty_options() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("stubs.json");
+        let mut s = stub("a");
+        s.base_branch = Some("main".into());
+        Stubs::persisted(&file).replace(vec![s], vec![]);
+        let text = std::fs::read_to_string(&file).unwrap();
+        assert!(text.contains("\"baseBranch\""), "{text}");
+        assert!(
+            !text.contains("organisationSlug") && !text.contains("organisationId"),
+            "{text}"
+        );
+    }
+}
