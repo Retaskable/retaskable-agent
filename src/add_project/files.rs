@@ -105,7 +105,7 @@ pub fn folder_problem(dest: &Path, data_dir: &Path, projects: &[ProjectConfig]) 
         bail!("The folder can't be inside a project's worktrees folder.");
     }
     if dest.exists() {
-        let empty = dest.is_dir() && std::fs::read_dir(dest).map(|mut d| d.next().is_none()).unwrap_or(false);
+        let empty = dest.is_dir() && std::fs::read_dir(dest).is_ok_and(|mut d| d.next().is_none());
         if !empty {
             bail!(
                 "{} already exists and isn't a copy of this repo: move it, or clone the repo somewhere else first.",

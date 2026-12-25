@@ -141,8 +141,7 @@ fn tracked_allowlist(cwd: &Path) -> bool {
     git_cwd(cwd)
         .args(["ls-files", "--error-unmatch", ".cursor/cli.json"])
         .output()
-        .map(|o| o.status.success())
-        .unwrap_or(false)
+        .is_ok_and(|o| o.status.success())
 }
 
 /// Adds session-only Cursor files to the lane's git exclude, so a writing session can't commit
