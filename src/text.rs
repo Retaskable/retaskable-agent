@@ -148,12 +148,24 @@ pub fn iso8601_ago(before: std::time::Duration) -> String {
         .unwrap_or_default()
 }
 
-/// `text` without ANSI escape sequences.
+/// `text` without ANSI escape sequences: CSI (`ESC [ ... final`) and OSC (`ESC ] ... BEL` or `ESC ] ... ESC \`, as in a
+/// terminal hyperlink).
 pub fn plain(text: &str) -> String {
     let mut out = String::new();
     let mut chars = text.chars().peekable();
     while let Some(c) = chars.next() {
-        if c == '\x1b' && chars.peek() == Some(&'[') {
+        if c == '\x1b' && chars.peek() == Some(&']') {
+            chars.next();
+            while let Some(n) = chars.next() {
+                if n == '\x07' {
+                    break;
+                }
+                if n == '\x1b' && chars.peek() == Some(&'\\') {
+                    chars.next();
+                    break;
+                }
+            }
+        } else if c == '\x1b' && chars.peek() == Some(&'[') {
             chars.next();
             while let Some(&n) = chars.peek() {
                 chars.next();
@@ -178,6 +190,15 @@ mod tests {
         assert_eq!(plain("a\x1b[3~b c"), "ab c");
         assert_eq!(plain("a\x1b[2@b c"), "ab c");
         assert_eq!(plain("a\x1b[1`b c"), "ab c");
+    }
+
+    #[test]
+    fn plain_strips_an_osc_sequence_ended_by_bel_or_st() {
+        assert_eq!(plain("a\x1b]0;title\x07b"), "ab");
+        assert_eq!(
+            plain("\x1b]8;;https://claude.ai/x\x1b\\open\x1b]8;;\x1b\\ now"),
+            "open now"
+        );
     }
 
     #[test]
