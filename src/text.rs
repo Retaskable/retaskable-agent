@@ -157,7 +157,7 @@ pub fn plain(text: &str) -> String {
             chars.next();
             while let Some(&n) = chars.peek() {
                 chars.next();
-                if n.is_ascii_alphabetic() {
+                if ('\x40'..='\x7e').contains(&n) {
                     break;
                 }
             }
@@ -171,6 +171,14 @@ pub fn plain(text: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn plain_ends_a_sequence_at_any_final_byte_not_only_a_letter() {
+        assert_eq!(plain("a\x1b[31mred\x1b[0m b"), "ared b");
+        assert_eq!(plain("a\x1b[3~b c"), "ab c");
+        assert_eq!(plain("a\x1b[2@b c"), "ab c");
+        assert_eq!(plain("a\x1b[1`b c"), "ab c");
+    }
 
     #[test]
     fn truncate_utf16_counts_an_emoji_as_two_units_and_drops_one_the_limit_splits() {
