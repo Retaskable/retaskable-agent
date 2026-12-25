@@ -360,10 +360,7 @@ fn handle_request(
         // "More settings": the agent's own page, for what the app's pages don't hold yet, in a window of its own.
         if path == MORE_SETTINGS {
             std::thread::spawn(move || {
-                let ok = bridge
-                    .page_link()
-                    .map(|url| open_settings_window(&url))
-                    .unwrap_or(false);
+                let ok = bridge.page_link().is_some_and(|url| open_settings_window(&url));
                 responder.respond(
                     Response::builder()
                         .status(if ok { 200 } else { 502 })

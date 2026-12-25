@@ -284,7 +284,7 @@ pub(crate) fn grandchild_tick_shell_command(dir: &Path) -> (String, PathBuf) {
 pub(crate) fn wait_for_first_tick(path: &Path) {
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
     loop {
-        if std::fs::metadata(path).map(|m| m.len() > 0).unwrap_or(false) {
+        if std::fs::metadata(path).is_ok_and(|m| m.len() > 0) {
             return;
         }
         assert!(std::time::Instant::now() < deadline, "the grandchild never ticked");

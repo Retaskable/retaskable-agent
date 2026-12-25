@@ -174,7 +174,7 @@ impl MacInstaller {
     pub fn new(exe_path: PathBuf) -> Self {
         let app_path = exe_path
             .ancestors()
-            .find(|p| p.extension().map(|e| e == "app").unwrap_or(false))
+            .find(|p| p.extension().is_some_and(|e| e == "app"))
             .map(PathBuf::from);
         Self { exe_path, app_path }
     }
@@ -206,7 +206,7 @@ impl Installer for MacInstaller {
             .map_err(|e| format!("reading {}: {e}", dir.display()))?
             .filter_map(|e| e.ok())
             .map(|e| e.path())
-            .filter(|p| p.extension().map(|e| e == "app").unwrap_or(false))
+            .filter(|p| p.extension().is_some_and(|e| e == "app"))
             .collect();
         let [new_app] = apps.as_slice() else {
             return Err(format!("{} didn't unpack to one .app", file.display()));
@@ -250,8 +250,7 @@ fn codesign_signature(path: &Path) -> Signature {
         .args(["--verify", "--deep", "--strict"])
         .arg(path)
         .status()
-        .map(|s| s.success())
-        .unwrap_or(false);
+        .is_ok_and(|s| s.success());
     if !valid {
         return Signature {
             valid: false,
