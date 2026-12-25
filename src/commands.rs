@@ -176,7 +176,7 @@ pub fn run(cmd: &Command, project: &str, seen: &mut Seen, view: &AgentView, exit
         "skip" => skip(cmd, project, view),
         "playtest" => playtest(cmd, project, view),
         "play" | "stop" | "stop_play" | "restart_play" => play(cmd, project, view),
-        "expert_start" if crate::add_project::promote::is_stub(view, project) => {
+        "expert_start" | "drive_start" if crate::add_project::promote::is_stub(view, project) => {
             nack(&cmd.id, crate::add_project::promote::expert_start(view, project, cmd))
         }
         "expert_start" | "expert_say" | "expert_stop" | "expert_end" | "expert_helper" | "drive_start"
@@ -206,7 +206,7 @@ pub fn run(cmd: &Command, project: &str, seen: &mut Seen, view: &AgentView, exit
     }
 }
 
-/// An `expert_start` kept while its project was cloned (agent-settings.md section 4.9), started now the agent has it.
+/// An `expert_start` or `drive_start` kept while its project was cloned (agent-settings.md section 4.9), started now the agent has it.
 pub fn expert_start_after_clone(cmd: &Command, project: &str, view: &AgentView) -> Value {
     expert::expert(cmd, project, view)
 }
