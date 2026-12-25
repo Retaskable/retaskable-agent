@@ -311,4 +311,112 @@ mod tests {
             Vec::<String>::new()
         );
     }
+
+    // extract_json: braces inside strings and invalid fences
+
+    #[test]
+    fn extract_json_ignores_braces_inside_strings_and_skips_a_fence_that_does_not_parse() {
+        assert_eq!(
+            extract_json(r#"say {"text":"a } and { b \" }","n":1} done"#),
+            Some(json!({"text": "a } and { b \" }", "n": 1}))
+        );
+        assert_eq!(
+            extract_json("```json\n{\"ok\":false}\n```\n```json\nnot json\n```"),
+            Some(json!({"ok": false})),
+            "falls back to an earlier fence that parses"
+        );
+        assert_eq!(extract_json("unbalanced {\"a\":1"), None);
+    }
+
+    #[test]
+    fn has_fenced_json_wants_a_fence_not_just_an_object() {
+        assert!(has_fenced_json("x\n```JSON\n{}\n```"));
+        assert!(!has_fenced_json("{\"tool\":1}"));
+        assert!(!has_fenced_json("```json\nnever closed"));
+    }
+
+    #[test]
+    fn event_type_is_empty_when_missing_or_not_a_string() {
+        assert_eq!(event_type(&json!({"type": "result"})), "result");
+        assert_eq!(event_type(&json!({})), "");
+        assert_eq!(event_type(&json!({"type": 3})), "");
+    }
+
+    // check_schema: nesting and scalars
+
+    #[test]
+    fn check_schema_names_nested_paths_and_number_mismatches() {
+        let schema = json!({
+            "type": "object",
+            "properties": {
+                "playtest": {
+                    "type": "object",
+                    "properties": {"steps": {"type": "array", "items": {"type": "string"}}, "n": {"type": "number"}},
+                    "required": ["steps"],
+                },
+            },
+        });
+        assert_eq!(
+            check_schema(&schema, &json!({"playtest": {}}), ""),
+            vec!["playtest.steps: is required".to_string()]
+        );
+        let errors = check_schema(&schema, &json!({"playtest": {"steps": [1], "n": "x"}}), "");
+        assert!(
+            errors.contains(&"playtest.steps[0]: must be a string".to_string()),
+            "{errors:?}"
+        );
+        assert!(
+            errors.contains(&"playtest.n: must be a number".to_string()),
+            "{errors:?}"
+        );
+        assert_eq!(errors.len(), 2);
+        assert_eq!(
+            check_schema(&schema, &json!([]), ""),
+            vec!["result: must be an object".to_string()]
+        );
+        assert_eq!(
+            check_schema(&json!("not a schema"), &json!(1), ""),
+            Vec::<String>::new()
+        );
+    }
+
+    // final_text_result
+
+    fn result_schema() -> Value {
+        json!({"type": "object", "properties": {"status": {"type": "string"}}, "required": ["status"]})
+    }
+
+    #[test]
+    fn final_text_result_is_ok_with_a_matching_block() {
+        let r = final_text_result(&result_schema(), "done\n```json\n{\"status\":\"x\"}\n```", None, "s1");
+        assert!(r.ok);
+        assert_eq!(r.subtype, "ok");
+        assert_eq!(r.structured, Some(json!({"status": "x"})));
+        assert_eq!(r.error, None);
+        assert_eq!(r.session_id, "s1");
+    }
+
+    #[test]
+    fn final_text_result_names_the_schema_miss_and_drops_the_value() {
+        let r = final_text_result(
+            &result_schema(),
+            "```json\n{\"other\":1}\n```",
+            Some("ignored".into()),
+            "s",
+        );
+        assert!(!r.ok);
+        assert_eq!(r.subtype, "invalid_result");
+        assert_eq!(r.structured, None);
+        assert_eq!(r.error.as_deref(), Some("status: is required"));
+    }
+
+    #[test]
+    fn final_text_result_with_no_block_says_why_the_engine_stopped_or_a_default() {
+        let r = final_text_result(&result_schema(), "just prose", Some("out of tokens".into()), "s");
+        assert!(!r.ok);
+        assert_eq!(r.subtype, "invalid_result");
+        assert_eq!(r.error.as_deref(), Some("out of tokens"));
+        let r = final_text_result(&result_schema(), "just prose", None, "s");
+        assert_eq!(r.error.as_deref(), Some("No structured output returned"));
+    }
 }
