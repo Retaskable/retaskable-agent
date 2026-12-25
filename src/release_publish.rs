@@ -123,7 +123,7 @@ pub async fn publish(
     }
     let ready = note
         .as_ref()
-        .filter(|n| n["state"] == "ready" && !n["markdown"].as_str().unwrap_or("").trim().is_empty());
+        .filter(|n| n["state"] == "ready" && !crate::text::is_blank(n["markdown"].as_str().unwrap_or("")));
     let Some(note) = ready else {
         return Err("There's no note ready to publish.".into());
     };

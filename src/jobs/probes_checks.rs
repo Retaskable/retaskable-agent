@@ -607,7 +607,7 @@ fn trusted_types(s: &Seen) -> Verdict {
 fn permissions_policy(s: &Seen) -> Verdict {
     on_every(
         &pages(s),
-        |a| !header(&a.resp, "permissions-policy").trim().is_empty(),
+        |a| !crate::text::is_blank(header(&a.resp, "permissions-policy")),
         "No Permissions-Policy on",
         NO_PAGE,
     )
