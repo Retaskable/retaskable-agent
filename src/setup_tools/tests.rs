@@ -429,3 +429,11 @@ fn a_sign_in_that_runs_shows_its_code_and_ends_with_how_it_went() {
         ("gh".to_string(), vec!["auth".to_string(), "setup-git".to_string()])
     );
 }
+
+#[test]
+fn a_claude_link_printed_as_a_terminal_hyperlink_has_no_escape_bytes() {
+    assert_eq!(
+        claude_link("\x1b]8;;https://claude.ai/oauth/x\x1b\\https://claude.ai/oauth/x\x1b]8;;\x1b\\").as_deref(),
+        Some("https://claude.ai/oauth/x"),
+    );
+}
