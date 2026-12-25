@@ -35,3 +35,31 @@ impl From<crate::backlog::BacklogError> for AskError {
         Self::conflict(e.to_string())
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn conflict_is_a_409_with_its_message_shown_as_is() {
+        let e = AskError::conflict("not ready");
+        assert_eq!(e.status, 409);
+        assert_eq!(e.to_string(), "not ready");
+    }
+
+    #[test]
+    fn note_keeps_a_short_reason_whole_and_cuts_a_long_one_at_280_chars() {
+        assert_eq!(AskError::conflict("short").note(), "short");
+        let long = "é".repeat(400);
+        assert_eq!(AskError::conflict(long).note().chars().count(), 280);
+    }
+
+    #[test]
+    fn a_backlog_error_becomes_a_conflict_carrying_its_text() {
+        let b = crate::backlog::BacklogError::Unreachable("no network".into());
+        let text = b.to_string();
+        let e = AskError::from(b);
+        assert_eq!(e.status, 409);
+        assert_eq!(e.message, text);
+    }
+}
