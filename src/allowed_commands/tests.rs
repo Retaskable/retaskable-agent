@@ -527,3 +527,26 @@ fn each_engine_is_its_own_line_new_removed_or_unchanged() {
         [("allow cursor", ""), ("allow codex", "new"), ("allow pi", "removed")]
     );
 }
+
+#[test]
+fn a_blank_phone_build_command_is_no_command() {
+    let lines = |before: Value, after: Value| {
+        let l = command_lines(&[CommandChange {
+            field: "phone".into(),
+            before: Some(before),
+            after: Some(after),
+        }]);
+        l.iter()
+            .map(|l| (l.command.clone(), l.status.clone()))
+            .collect::<Vec<_>>()
+    };
+    let cleared = lines(json!({"buildCommand": "make ipa"}), json!({"buildCommand": " "}));
+    assert_eq!(cleared, [("make ipa".to_string(), "removed".to_string())]);
+    assert!(lines(json!({}), json!({"buildCommand": ""})).is_empty());
+    let text = commands_change_text(&[CommandChange {
+        field: "phone".into(),
+        before: Some(json!({"buildCommand": "make ipa"})),
+        after: Some(json!({"buildCommand": ""})),
+    }]);
+    assert!(text.ends_with("→ nothing"), "{text}");
+}
