@@ -27,6 +27,27 @@ fn rebuilds_after_n_connection_failures_in_a_row_and_an_answer_resets_the_count(
 }
 
 #[tokio::test]
+async fn the_built_client_sends_a_retaskable_user_agent() {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("http://{}/", listener.local_addr().unwrap());
+    tokio::spawn(async move {
+        let (mut sock, _) = listener.accept().await.unwrap();
+        let mut buf = [0u8; 4096];
+        let n = sock.read(&mut buf).await.unwrap();
+        let request = String::from_utf8_lossy(&buf[..n]).to_lowercase();
+        let body = if request.contains(&format!("user-agent: {}", USER_AGENT).to_lowercase()) {
+            "seen"
+        } else {
+            "missing"
+        };
+        let response = format!("HTTP/1.1 200 OK\r\ncontent-length: {}\r\n\r\n{body}", body.len());
+        sock.write_all(response.as_bytes()).await.unwrap();
+    });
+    let res = build(Duration::from_secs(5)).get(&url).send().await.unwrap();
+    assert_eq!(res.text().await.unwrap(), "seen");
+}
+
+#[tokio::test]
 async fn chain_names_every_cause_once() {
     let err = reqwest::Client::new()
         .get("http://127.0.0.1:1/ops")

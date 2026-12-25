@@ -47,6 +47,9 @@ impl Transport for Wire {
             let mut request = url.as_str().into_client_request().map_err(|e| cause(&e))?;
             let bearer = HeaderValue::from_str(&format!("Bearer {token}")).map_err(|e| cause(&e))?;
             request.headers_mut().insert("Authorization", bearer);
+            request
+                .headers_mut()
+                .insert("User-Agent", HeaderValue::from_static(crate::http_client::USER_AGENT));
             let (ws, _) = tokio_tungstenite::connect_async(request).await.map_err(|e| cause(&e))?;
             let (mut sink, mut stream) = ws.split();
             let (in_tx, incoming) = mpsc::channel(64);

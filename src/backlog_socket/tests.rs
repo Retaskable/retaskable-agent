@@ -143,12 +143,16 @@ fn a_push_wakes_only_what_waits_on_it() {
 }
 
 #[test]
-fn an_item_push_wakes_the_loop_to_read_the_items_waiting_for_an_answer() {
+fn an_item_push_wakes_the_loops_background_kick_not_its_fast_one() {
+    // `changed` is a push the store broadcasts to every open socket of the project, including this computer's own,
+    // so it goes through the debounced background kick, not the fast one (`work_signal.rs`).
     use futures_util::FutureExt;
     let signals = WorkSignals::default();
     let kick = signals.kick_handle();
+    let background = signals.background_kick_handle();
     wake(&signals, "p", &Push::Changed { items: texts(&["a"]) });
-    assert!(kick.notified().now_or_never().is_some());
+    assert!(background.notified().now_or_never().is_some());
+    assert!(kick.notified().now_or_never().is_none());
     assert!(signals.take("p", Wake::Changed));
     assert!(!signals.take("p", Wake::Work) && !signals.take("other", Wake::Changed));
     // A socket that opened again may have missed one.
@@ -158,15 +162,30 @@ fn an_item_push_wakes_the_loop_to_read_the_items_waiting_for_an_answer() {
 
 #[test]
 fn a_draft_push_wakes_the_loop_and_nothing_else() {
+    // `drafts_changed` is broadcast (the background kick); `draft_answer` is addressed to this computer alone, so
+    // it answers at once on the fast kick instead of waiting out the background floor.
     use futures_util::FutureExt;
     let signals = WorkSignals::default();
     let kick = signals.kick_handle();
-    for push in [
-        Push::DraftsChanged { drafts: texts(&["d"]) },
-        Push::DraftAnswer { id: "d1".into() },
+    let background = signals.background_kick_handle();
+    for (push, fast) in [
+        (Push::DraftsChanged { drafts: texts(&["d"]) }, false),
+        (Push::DraftAnswer { id: "d1".into() }, true),
     ] {
         wake(&signals, "p", &push);
-        assert!(kick.notified().now_or_never().is_some(), "{push:?} wakes the loop");
+        if fast {
+            assert!(
+                kick.notified().now_or_never().is_some(),
+                "{push:?} wakes the loop at once"
+            );
+            assert!(background.notified().now_or_never().is_none());
+        } else {
+            assert!(
+                background.notified().now_or_never().is_some(),
+                "{push:?} wakes the loop"
+            );
+            assert!(kick.notified().now_or_never().is_none());
+        }
         assert!(
             ![Wake::Work, Wake::ExpertQueue, Wake::DeployRequests, Wake::Intents]
                 .map(|k| signals.take("p", k))
@@ -182,6 +201,7 @@ fn a_draft_push_wakes_the_loop_and_nothing_else() {
         wake(&signals, "p", &push);
     }
     assert!(kick.notified().now_or_never().is_none());
+    assert!(background.notified().now_or_never().is_none());
 }
 
 /// What the fake transport does with the next open.

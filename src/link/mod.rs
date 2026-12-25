@@ -343,6 +343,24 @@ pub enum TokenAnswer {
 /// An access token is used until a minute before it expires.
 const TOKEN_MARGIN: Duration = Duration::from_secs(60);
 
+/// The access token's lifetime when a `/token` reply's `expires_in` is missing, zero or unreadable: the store's own
+/// (`ACCESS_TOKEN_SECONDS` in `shared/deviceGrant.ts`, 15 minutes), so a token still gets kept and used for a real
+/// stretch instead of reading as already past [`TOKEN_MARGIN`] and forcing a refresh on every single call.
+const FALLBACK_EXPIRES_IN: u64 = 15 * 60;
+
+/// `expires_in` from a `/token` reply: the device grant RFC (8628) has it as a JSON number of whole seconds, read
+/// here as a number or (some issuers send it this way) a numeric string. Missing, zero or unreadable falls back to
+/// [`FALLBACK_EXPIRES_IN`] rather than `0`, which `Instant::now() + Duration::from_secs(0)` would read as already
+/// expired.
+fn expires_in_seconds(json: &Value) -> u64 {
+    let field = json.get("expires_in");
+    field
+        .and_then(Value::as_u64)
+        .or_else(|| field.and_then(Value::as_str).and_then(|s| s.trim().parse().ok()))
+        .filter(|seconds| *seconds > 0)
+        .unwrap_or(FALLBACK_EXPIRES_IN)
+}
+
 struct Held {
     access_token: String,
     until: Instant,
@@ -481,7 +499,7 @@ impl DeviceTokens {
                 let _ = self.store.delete(url);
                 return (TokenAnswer::Idle, None);
             }
-            let seconds = json.get("expires_in").and_then(Value::as_u64).unwrap_or(0);
+            let seconds = expires_in_seconds(&json);
             let expires = Instant::now() + Duration::from_secs(seconds);
             let until = expires.checked_sub(TOKEN_MARGIN).unwrap_or(expires);
             let answer = TokenAnswer::Token {

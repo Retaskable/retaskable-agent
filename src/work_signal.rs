@@ -1,6 +1,13 @@
 //! `work_available` (docs/specs/pieces.md section 3.1): the cloud link tells a project's run loop to ask again.
 //! The link only wakes it; nothing is run from the message. The store socket (`backlog_socket`) wakes the same
 //! loops, and the two things it names besides work: the expert sessions' queue and the deploy requests.
+//!
+//! Every kind of wake also raises the project loop's background kick ([`WorkSignals::background_kick_handle`]),
+//! which `driver/spawn.rs` floors by several seconds: the store broadcasts these pushes to every open socket of the
+//! project, including this computer's own, so a write this computer just made can come back as a push addressed to
+//! itself and chain into another pass at once. The loop's fast kick ([`WorkSignals::kick_handle`]) is for what can't
+//! be such an echo: a run ending, a queued Approve, a landing task ending, or a person's draft answer, which the
+//! store sends to this computer alone.
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};
 
@@ -31,6 +38,7 @@ pub struct WorkSignals(
     Arc<Mutex<Vec<(String, String, String)>>>,
     Arc<Notify>,
     CiTicks,
+    Arc<Notify>,
 );
 
 /// A count per project that goes up with every [`WorkSignals::wake_ci`]; each `watch` run listens to it (a `watch` channel keeps a change that came
@@ -93,9 +101,13 @@ impl WorkSignals {
         all.entry((project.to_string(), kind)).or_default().clone()
     }
 
+    /// Raises the project's `kind` signal and, with it, the background kick ([`Self::background_kick_handle`]): every
+    /// kind this is for is a push the store sends to every open socket of the project (including this computer's own),
+    /// so a write this computer just made can come back as one of these. `spawn.rs` floors the background kick by
+    /// several seconds so a chain of such echoes makes one pass, not one every floor.
     pub fn wake_for(&self, project: &str, kind: Wake) {
         self.signal_for(project, kind).notify_one();
-        self.2.notify_one();
+        self.4.notify_one();
     }
 
     /// Wakes every `watch` run of `project` (a CI result may be in). Unlike the other wakes (one waiter takes it) a project
@@ -115,16 +127,28 @@ impl WorkSignals {
         CiListener { rx, project, seen }
     }
 
-    /// The one wake the project loop sleeps on (`driver/spawn.rs`): every push it cares about, the end of a run, a queued
-    /// Approve and a finished landing task raise it. It only ends the loop's wait early; the pass that follows asks the
-    /// store the same questions as a timed one.
+    /// The project loop's fast wake (`driver/spawn.rs`): the end of a run, a queued Approve, a finished landing task
+    /// and a person's draft answer raise it. None of these is a push the store broadcasts to every socket, so none can
+    /// be an echo of this computer's own write; the loop answers one within a second. It only ends the loop's wait
+    /// early; the pass that follows asks the store the same questions as a timed one.
     pub fn kick_handle(&self) -> Arc<Notify> {
         self.2.clone()
     }
 
-    /// Ends the project loop's wait now (a pass follows, at most once a second).
+    /// Ends the project loop's wait now (a pass follows, at most once a second): a person's draft answer came back
+    /// addressed to this computer alone (`backlog_socket::wake`), never a broadcast, so never an echo of this
+    /// computer's own write.
     pub fn kick(&self) {
         self.2.notify_one();
+    }
+
+    /// The project loop's slower, debounced wake (`driver/spawn.rs`): every push `wake_for` raises it for. The store
+    /// sends these to every open socket of the project, including this computer's own, so this computer's own write
+    /// can come back as one and chain into another; `spawn.rs` floors this wake by several seconds (not one, as
+    /// [`Self::kick_handle`]) so such a chain makes one pass, not a pass a second around the clock
+    /// (docs/specs/backlog-socket.md).
+    pub fn background_kick_handle(&self) -> Arc<Notify> {
+        self.4.clone()
     }
 
     /// A person found a problem with a try-out this computer sent (`tryout_problem`): the project's loop takes it
@@ -196,16 +220,48 @@ mod tests {
     }
 
     #[test]
-    fn every_wake_also_kicks_the_loop_and_clones_share_the_kick() {
+    fn every_wake_raises_the_background_kick_not_the_fast_one() {
         use futures_util::FutureExt;
         let signals = WorkSignals::default();
         let kick = signals.kick_handle();
+        let background = signals.background_kick_handle();
         assert!(kick.notified().now_or_never().is_none());
+        assert!(background.notified().now_or_never().is_none());
         signals.wake_for("p", Wake::Intents);
-        assert!(kick.notified().now_or_never().is_some());
         assert!(kick.notified().now_or_never().is_none());
+        assert!(background.notified().now_or_never().is_some());
+        assert!(background.notified().now_or_never().is_none());
+    }
+
+    #[test]
+    fn kick_raises_only_the_fast_wake_and_clones_share_it() {
+        use futures_util::FutureExt;
+        let signals = WorkSignals::default();
+        let kick = signals.kick_handle();
+        let background = signals.background_kick_handle();
         signals.kick();
         assert!(kick.notified().now_or_never().is_some());
+        assert!(background.notified().now_or_never().is_none());
+    }
+
+    #[test]
+    fn a_burst_of_different_kinds_raises_the_background_kick_only_once() {
+        // Notify holds at most one pending permit: several pushes before the loop reads it (a `reconnected`'s burst)
+        // still wake it once, which is what lets the floor turn the burst into a single pass.
+        use futures_util::FutureExt;
+        let signals = WorkSignals::default();
+        let background = signals.background_kick_handle();
+        for kind in [
+            Wake::Work,
+            Wake::ExpertQueue,
+            Wake::DeployRequests,
+            Wake::Intents,
+            Wake::Changed,
+        ] {
+            signals.wake_for("p", kind);
+        }
+        assert!(background.notified().now_or_never().is_some());
+        assert!(background.notified().now_or_never().is_none());
     }
 
     #[test]
