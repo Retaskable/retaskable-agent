@@ -188,7 +188,10 @@ fn command_text(field: &str, value: Option<&Value>) -> String {
                 .unwrap_or_default();
             if list.is_empty() { none() } else { list.join(", ") }
         }
-        "phone" => format!("`{}`", s(v, "buildCommand")),
+        "phone" => match s(v, "buildCommand").trim() {
+            "" => none(),
+            c => format!("`{c}`"),
+        },
         "engines" => match v.get("allow").and_then(Value::as_array).filter(|a| !a.is_empty()) {
             Some(a) => format!(
                 "allowing {}",
@@ -266,7 +269,11 @@ fn command_pairs(field: &str, value: Option<&Value>) -> Vec<(String, String)> {
             .as_array()
             .map(|a| a.iter().map(|x| (s(x, "name"), s(x, "command"))).collect())
             .unwrap_or_default(),
-        "phone" => vec![(String::new(), s(v, "buildCommand"))],
+        "phone" => Some(s(v, "buildCommand"))
+            .filter(|c| !c.is_empty())
+            .map(|c| (String::new(), c))
+            .into_iter()
+            .collect(),
         "engines" => v
             .get("allow")
             .and_then(Value::as_array)
