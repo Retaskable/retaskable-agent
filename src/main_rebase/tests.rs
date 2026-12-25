@@ -77,7 +77,7 @@ fn a_clean_rebase_puts_the_base_branch_on_top_of_main_with_no_merge_commit() {
     assert_eq!(sha_of(&f.repo, "main"), f.main_sha, "main is never written");
     // The worktree is left detached at the base and no local branch remains.
     let branches = git(&f.repo).args(["branch", "--list", TMP]).output().unwrap();
-    assert!(String::from_utf8(branches.stdout).unwrap().trim().is_empty());
+    assert!(crate::text::is_blank(&String::from_utf8(branches.stdout).unwrap()));
 }
 
 #[test]
