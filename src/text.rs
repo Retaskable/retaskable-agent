@@ -303,4 +303,23 @@ mod tests {
         assert!((later - now - time::Duration::hours(1)).abs() < slack);
         assert!((now - earlier - time::Duration::hours(1)).abs() < slack);
     }
+
+    #[test]
+    fn plain_strips_color_and_cursor_sequences_and_keeps_the_text() {
+        assert_eq!(plain("\x1b[31mred\x1b[0m and \x1b[1;32mgreen\x1b[0m"), "red and green");
+        assert_eq!(plain("\x1b[2K\x1b[1Gdone"), "done");
+        assert_eq!(plain("no escapes, é 😀\n"), "no escapes, é 😀\n");
+        assert_eq!(plain(""), "");
+    }
+
+    #[test]
+    fn plain_leaves_an_escape_not_followed_by_a_bracket_alone() {
+        assert_eq!(plain("a\x1bb"), "a\x1bb");
+        assert_eq!(plain("tail\x1b"), "tail\x1b");
+    }
+
+    #[test]
+    fn plain_drops_an_unterminated_sequence_to_the_end() {
+        assert_eq!(plain("ok\x1b[31;1"), "ok");
+    }
 }
