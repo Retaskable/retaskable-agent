@@ -110,7 +110,7 @@ impl RunPiece {
     /// The piece's change as the store kept it: `change`, or else the `prUrl` / `prNumber` its piece record has
     /// (shared/pieces.ts names those two, and `pr_opened` writes them). `None` when it has no change at all.
     pub fn recorded_change(&self) -> Option<Value> {
-        let set = |v: &Value| !v.is_null() && v.as_str().is_none_or(|s| !s.trim().is_empty());
+        let set = |v: &Value| !v.is_null() && v.as_str().is_none_or(|s| !crate::text::is_blank(s));
         let named = |k: &str| self.other.get(k).filter(|v| set(v)).cloned();
         self.change
             .clone()

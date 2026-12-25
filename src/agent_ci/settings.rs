@@ -68,7 +68,7 @@ impl Settings {
         let mut file = ci::read(&data_dir)?;
         let from_agent = env.get(FROM_AGENT_VAR).is_some_and(|v| v.trim() == "1");
         // Neither the environment nor the runner's own file names a repo: the agent's projects are the list.
-        let named = env.get(ci::REPOS.env).is_some_and(|v| !v.trim().is_empty());
+        let named = env.get(ci::REPOS.env).is_some_and(|v| !crate::text::is_blank(&v));
         if from_agent && !named && file.repos.is_empty() {
             file.repos = data_dir.parent().map(agents_repos).unwrap_or_default();
         }
@@ -107,7 +107,7 @@ pub fn agents_repos(root: &Path) -> Vec<Repo> {
     let mut repos: Vec<Repo> = Vec::new();
     for p in json["projects"].as_array().into_iter().flatten() {
         let name = p["githubRepo"].as_str().unwrap_or_default();
-        let base = p["baseBranch"].as_str().filter(|b| !b.trim().is_empty());
+        let base = p["baseBranch"].as_str().filter(|b| !crate::text::is_blank(b));
         let spec = match base {
             Some(base) => format!("{name}@{}", base.trim()),
             None => name.to_string(),

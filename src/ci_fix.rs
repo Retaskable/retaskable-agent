@@ -73,7 +73,7 @@ pub fn summary_of(result: &crate::engines::engine::SessionResult) -> Option<Stri
         .map(str::trim)
         .filter(|t| !t.is_empty())
         .map(String::from);
-    said.or_else(|| result.error.clone().filter(|e| !e.trim().is_empty()))
+    said.or_else(|| result.error.clone().filter(|e| !crate::text::is_blank(e)))
 }
 
 /// The section of earlier attempts for the prompt, empty with none: each attempt's account and the CI failure that
@@ -92,7 +92,7 @@ pub fn earlier_text(prior: &[CiPrior]) -> String {
             p.summary.trim()
         ));
         match &p.ci {
-            Some(ci) if !ci.excerpt.trim().is_empty() => out.push_str(&format!(
+            Some(ci) if !crate::text::is_blank(&ci.excerpt) => out.push_str(&format!(
                 "and then failed because (CI run {}):\n\n```\n{}\n```\n\n",
                 crate::text::truncate(&ci.sha, 8),
                 ci.excerpt.trim().replace("```", "'''")

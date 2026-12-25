@@ -19,9 +19,13 @@ pub fn rollout_of(deploy: &DeployConfig) -> Option<(String, String)> {
     let rollout = production.rollout.as_ref()?;
     let (traffic, health) = (set(&rollout.traffic)?, set(&rollout.health)?);
     let staging_ok = crate::promote::merges_to_production(deploy)
-        || deploy.staging.as_ref().is_some_and(|s| !s.branch.trim().is_empty());
-    let address = production.url.as_deref().is_some_and(|u| !u.trim().is_empty());
-    (staging_ok && !production.branch.trim().is_empty() && address).then(|| (traffic.to_string(), health.to_string()))
+        || deploy
+            .staging
+            .as_ref()
+            .is_some_and(|s| !crate::text::is_blank(&s.branch));
+    let address = production.url.as_deref().is_some_and(|u| !crate::text::is_blank(u));
+    (staging_ok && !crate::text::is_blank(&production.branch) && address)
+        .then(|| (traffic.to_string(), health.to_string()))
 }
 
 /// Whether `program` is on the PATH (or a path that exists), as a shell would find it.
@@ -73,7 +77,7 @@ pub fn missing(deploy: &DeployConfig, env: &Env, has: &dyn Fn(&str) -> bool) -> 
         }
     }
     if commands.iter().any(|c| reaches_cloudflare(c)) {
-        let filled = |name: &str| env.get(name).is_some_and(|v| !v.trim().is_empty());
+        let filled = |name: &str| env.get(name).is_some_and(|v| !crate::text::is_blank(&v));
         if !filled("CLOUDFLARE_ACCOUNT_ID") {
             return Some("CLOUDFLARE_ACCOUNT_ID isn't set on this computer, so it can't run the rollout".into());
         }

@@ -43,7 +43,7 @@ const WHY_MAX: usize = 300;
 /// set, and there is a branch to release from. A saved `site` flag is not read.
 pub fn uses_store(cfg: &ProjectConfig) -> Result<(String, Option<String>), &'static str> {
     let rollout = cfg.deploy.production.as_ref().and_then(|p| p.rollout.as_ref());
-    let set = |c: &Option<String>| c.as_deref().is_some_and(|c| !c.trim().is_empty());
+    let set = |c: &Option<String>| c.as_deref().is_some_and(|c| !crate::text::is_blank(c));
     if !rollout.is_some_and(|r| set(&r.traffic) && set(&r.health)) {
         return Err("no rollout: its settings don't have both a traffic and a health command");
     }

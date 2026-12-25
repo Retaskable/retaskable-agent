@@ -44,7 +44,7 @@ fn for_chat(args: &Value) -> bool {
     f.and_then(|f| f.get("via")).and_then(Value::as_str) == Some("chat")
         && f.and_then(|f| f.get("login"))
             .and_then(Value::as_str)
-            .is_some_and(|l| !l.trim().is_empty())
+            .is_some_and(|l| !crate::text::is_blank(l))
 }
 
 /// A store picture id (`PICTURE_ID`, shared/sentPictures.ts): a uuid and an image extension.

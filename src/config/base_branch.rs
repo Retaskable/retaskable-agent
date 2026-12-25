@@ -9,7 +9,11 @@ use super::ConfigFile;
 
 /// Fills each project's empty `base_branch` from `resolve(repo_path)`.
 pub fn resolve_base_branches(cfg: &mut ConfigFile, resolve: impl Fn(&Path) -> Option<String>) {
-    for project in cfg.projects.iter_mut().filter(|p| p.base_branch.trim().is_empty()) {
+    for project in cfg
+        .projects
+        .iter_mut()
+        .filter(|p| crate::text::is_blank(&p.base_branch))
+    {
         match resolve(Path::new(&project.repo_path)) {
             Some(branch) => {
                 tracing::info!(
@@ -30,7 +34,7 @@ pub fn resolve_base_branches(cfg: &mut ConfigFile, resolve: impl Fn(&Path) -> Op
 pub fn checkout_default_branch(repo: &Path) -> Option<String> {
     crate::repo::repo_info(repo)
         .default_branch
-        .filter(|b| !b.trim().is_empty())
+        .filter(|b| !crate::text::is_blank(b))
         .or_else(|| origin_head(repo))
 }
 

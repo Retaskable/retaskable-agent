@@ -119,7 +119,7 @@ pub fn intake<R: Runner>(cmd: &Command, seen: &mut Seen, runner: &R, host: &str,
         Some(Value::String(a)) if !a.is_empty() => Some(Some(a.clone())),
         _ => None,
     };
-    let by = Some(cmd.issued_by.clone()).filter(|b| !b.trim().is_empty() && b != "?");
+    let by = Some(cmd.issued_by.clone()).filter(|b| !crate::text::is_blank(b) && b != "?");
     Intake::Take(Box::new(Ask {
         id: cmd.id.clone(),
         question: question.to_string(),

@@ -70,7 +70,7 @@ pub fn resume_on_branch(
         if on.trim() == branch {
             kill_processes_in(dir)?;
             let left = super::git_output_in_worktree(dir, &["status", "--porcelain"])?;
-            if !left.trim().is_empty() {
+            if !crate::text::is_blank(&left) {
                 run(git_in_worktree(dir).args(["add", "-A"]))?;
                 run(git_in_worktree(dir).args(["commit", "--quiet", "-m", saved_as]))?;
             }

@@ -391,7 +391,7 @@ impl Cx<'_> {
 
     /// A line for the item's history; one that doesn't get there is logged, the session goes on.
     async fn note(&self, id: &str, lease: &str, text: &str) {
-        if text.trim().is_empty() {
+        if crate::text::is_blank(text) {
             return;
         }
         // Only a Direct Drive ticket has no lease.

@@ -132,7 +132,7 @@ impl Client {
             None => ProjectFacts::default(),
             Some(p) => ProjectFacts {
                 paused: true,
-                paused_reason: Some(match p.reason.filter(|r| !r.trim().is_empty()) {
+                paused_reason: Some(match p.reason.filter(|r| !crate::text::is_blank(r)) {
                     Some(reason) => format!("Paused by @{} for everyone: {reason}", p.by),
                     None => format!("Paused by @{} for everyone", p.by),
                 }),

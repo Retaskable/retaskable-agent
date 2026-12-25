@@ -86,7 +86,7 @@ pub fn staging_token(env: &Env, origin: &str) -> Option<String> {
 pub fn can_for(cfg: &ProjectConfig, chrome: &ChromeFlag, env: &Env) -> Vec<Can> {
     use crate::issues::keys::{EnvKeys, Keyed, Keys};
     let token = has_scan_token(&scan_settings(cfg), &|origin| staging_token(env, origin));
-    let mut can = job_can(!cfg.repo_path.trim().is_empty(), chrome, token);
+    let mut can = job_can(!crate::text::is_blank(&cfg.repo_path), chrome, token);
     let keys = EnvKeys(env.clone());
     if crate::main_ci::reads(cfg) {
         can.push(Can::IssuesGithub);
@@ -97,7 +97,7 @@ pub fn can_for(cfg: &ProjectConfig, chrome: &ChromeFlag, env: &Env) -> Vec<Can> 
     if keys.get(Keyed::Jira).is_some() {
         can.push(Can::IssuesJira);
     }
-    if !cfg.repo_path.trim().is_empty() && crate::main_ci::reads(cfg) {
+    if !crate::text::is_blank(&cfg.repo_path) && crate::main_ci::reads(cfg) {
         can.push(Can::Changes);
     }
     can.sort();

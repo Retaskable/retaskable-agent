@@ -176,7 +176,7 @@ async fn triage(ctx: &JobCtx<'_>, host: &dyn JobHost, spec: &JobSpec) -> JobOutc
     let session_cfg = session.config().ephemeral();
     let limit = ctx.limit_resume_ms;
     let env = TriageEnv {
-        has_checkout: !cfg.repo_path.trim().is_empty(),
+        has_checkout: !crate::text::is_blank(&cfg.repo_path),
         base_branch: &cfg.base_branch,
         code_host_kind: cfg.code_host.as_ref().map_or("", |c| c.kind.as_str()),
         branches_here: false,
@@ -228,7 +228,7 @@ async fn send_bug(ctx: &JobCtx<'_>, bug: &super::triage::BugToReport) {
 
 async fn release(ctx: &JobCtx<'_>, host: &dyn JobHost, spec: &JobSpec) -> JobOutcome {
     let cfg = ctx.project;
-    let has_checkout = !cfg.repo_path.trim().is_empty();
+    let has_checkout = !crate::text::is_blank(&cfg.repo_path);
     // A task with no range or no checkout is refused before anything is read.
     if !has_checkout || ReleaseArgs::from_job(spec).is_none() {
         let none = |_| async { Err(anyhow::anyhow!("no session is needed to refuse")) };

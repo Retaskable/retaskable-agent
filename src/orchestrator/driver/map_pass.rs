@@ -146,7 +146,7 @@ impl ProjectLoop {
                 }
             }
         }
-        if shared.stopping || signed_out(shared) || self.project.repo_path.trim().is_empty() {
+        if shared.stopping || signed_out(shared) || crate::text::is_blank(&self.project.repo_path) {
             return;
         }
         let Some(repo) = self.repo else { return };

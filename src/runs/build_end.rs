@@ -44,7 +44,7 @@ fn what_asked(questions: &[Question]) -> String {
         .join("\n");
     // The store takes at most 4000 characters (`str(result, "what", 4000)`).
     let what: String = crate::text::truncate_utf16(&what, 4000);
-    if what.trim().is_empty() {
+    if crate::text::is_blank(&what) {
         "It has questions".to_string()
     } else {
         what
@@ -115,7 +115,7 @@ pub fn questions_json(questions: &[Question]) -> Value {
             if q.obvious {
                 o["obvious"] = json!(true);
             }
-            if !q.why.trim().is_empty() {
+            if !crate::text::is_blank(&q.why) {
                 o["why"] = json!(crate::text::truncate_utf16(q.why.trim(), WHY_MAX));
             }
             o

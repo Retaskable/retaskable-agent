@@ -648,7 +648,7 @@ impl Secrets {
         let mut found = Vec::new();
         for def in self.owner.defs().iter().filter(|d| !stored.contains_key(d.name)) {
             match legacy.get(def.name) {
-                Ok(Some(value)) if !value.trim().is_empty() => found.push((def.name, value)),
+                Ok(Some(value)) if !crate::text::is_blank(&value) => found.push((def.name, value)),
                 Ok(_) => {}
                 Err(e) => tracing::warn!("Couldn't read the old saved {}: {e:#}", def.name),
             }

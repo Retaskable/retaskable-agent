@@ -105,7 +105,7 @@ pub fn read_turns(file: &Path) -> Vec<Turn> {
                 let said = ev.pointer("/message/content").map(message_text).unwrap_or_default();
                 // A millisecond on, so `before` can tell the two apart.
                 let (at, by) = (turn.at + 1, turn.by.clone());
-                if by.is_some() && !said.trim().is_empty() {
+                if by.is_some() && !crate::text::is_blank(&said) {
                     turns.push(Turn {
                         at,
                         events: Vec::new(),

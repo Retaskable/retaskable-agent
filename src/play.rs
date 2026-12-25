@@ -64,7 +64,7 @@ pub const SELF_HOSTED: &str =
 pub fn self_hosted(repo_path: &str) -> bool {
     let same =
         |a: &str, b: &str| matches!((std::fs::canonicalize(a), std::fs::canonicalize(b)), (Ok(a), Ok(b)) if a == b);
-    cfg!(debug_assertions) && !repo_path.trim().is_empty() && same(repo_path, env!("CARGO_MANIFEST_DIR"))
+    cfg!(debug_assertions) && !crate::text::is_blank(repo_path) && same(repo_path, env!("CARGO_MANIFEST_DIR"))
 }
 
 /// A game running in an item's lane (`play { lane: k }`): the orchestrator `Machine` keeps it and lets the lane go

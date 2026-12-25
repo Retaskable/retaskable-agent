@@ -100,7 +100,7 @@ pub fn next_wait(t: &Timing, previous: Duration, ran: Duration) -> Duration {
 /// The binary on this computer: the env override (even when it isn't there), else beside `exe_dir`, else in the data
 /// folder's `bin/`.
 pub fn find_binary(spec: &Spec, env: &Env, exe_dir: Option<&Path>, data_dir: &Path) -> Option<PathBuf> {
-    if let Some(path) = env.get(spec.bin_var).filter(|p| !p.trim().is_empty()) {
+    if let Some(path) = env.get(spec.bin_var).filter(|p| !crate::text::is_blank(p)) {
         let path = PathBuf::from(path);
         return path.is_file().then_some(path);
     }

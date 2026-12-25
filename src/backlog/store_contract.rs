@@ -62,7 +62,7 @@ fn questions(v: &Value) -> Check {
 /// `str(args, key, max)` (backlogRun.ts:790): a non-blank string of at most `max`.
 fn req_str<'a>(o: &'a Map<String, Value>, key: &str, max: usize) -> Result<&'a str, String> {
     match o.get(key).and_then(Value::as_str) {
-        Some(s) if !s.trim().is_empty() && len(s) <= max => Ok(s),
+        Some(s) if !crate::text::is_blank(s) && len(s) <= max => Ok(s),
         _ => Err(format!("{key} is missing or too long")),
     }
 }
@@ -256,7 +256,7 @@ pub fn check_settings_report(args: &Value) -> Check {
             Some(f)
                 if f.len() <= 1000
                     && f.iter()
-                        .all(|x| x.as_str().is_some_and(|x| !x.trim().is_empty() && len(x) <= 100)) => {}
+                        .all(|x| x.as_str().is_some_and(|x| !crate::text::is_blank(x) && len(x) <= 100)) => {}
             _ => return Err("fields must be a list".into()),
         }
     }

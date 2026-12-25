@@ -40,7 +40,7 @@ pub(super) fn follow_up(questions: &[String], answers: &[String]) -> String {
     let note: Vec<&str> = answers
         .iter()
         .map(String::as_str)
-        .filter(|a| !a.trim().is_empty())
+        .filter(|a| !crate::text::is_blank(a))
         .collect();
     let text = if !questions.is_empty() {
         format!("Answers to your questions:\n\n{}", qa_of(questions, answers))
@@ -58,7 +58,7 @@ pub(super) fn answered_note(questions: &[String], answers: &[String]) -> String 
     let note: Vec<&str> = answers
         .iter()
         .map(String::as_str)
-        .filter(|a| !a.trim().is_empty())
+        .filter(|a| !crate::text::is_blank(a))
         .collect();
     let body = if !qa.is_empty() {
         qa

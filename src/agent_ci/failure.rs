@@ -79,7 +79,7 @@ pub fn excerpt_of(log: &str) -> String {
     let log = log.replace('\r', "");
     let lines: Vec<&str> = log.trim_end().lines().collect();
     let tail = lines[lines.len().saturating_sub(EXCERPT_LINES)..].join("\n");
-    if tail.trim().is_empty() {
+    if crate::text::is_blank(&tail) {
         return "(the run's log was empty)".into();
     }
     // Keep the end: drop characters from the front until it fits.

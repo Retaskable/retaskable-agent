@@ -156,7 +156,7 @@ pub fn run_actions(spec: &JobSpec, host: &dyn Host) -> JobOutcome {
 
 /// The `change_actions` job against the project's real code host.
 pub async fn change_actions_job(project: &ProjectConfig, gh: &Path, spec: &JobSpec) -> JobOutcome {
-    if project.repo_path.trim().is_empty() {
+    if crate::text::is_blank(&project.repo_path) {
         return Outcome::refused("This computer has no checkout of the project to act on changes of.");
     }
     if !crate::main_ci::reads(project) {

@@ -41,7 +41,7 @@ pub struct Field {
 pub fn locked(env: &Env, fields: &[Field]) -> Vec<&'static str> {
     fields
         .iter()
-        .filter(|f| env.get(f.env).is_some_and(|v| !v.trim().is_empty()))
+        .filter(|f| env.get(f.env).is_some_and(|v| !crate::text::is_blank(&v)))
         .map(|f| f.name)
         .collect()
 }

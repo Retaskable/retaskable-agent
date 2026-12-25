@@ -258,7 +258,7 @@ pub fn checked_verdicts(structured: &Value, list: &[SuggestionToVet], known: &Kn
 fn quoted(s: &str) -> Vec<String> {
     s.lines()
         .map(|l| {
-            if l.trim().is_empty() {
+            if crate::text::is_blank(l) {
                 ">".to_string()
             } else {
                 format!("> {}", l.trim_end())
@@ -280,7 +280,7 @@ pub fn vet_prompt(github_repo: &str, list: &[SuggestionToVet], known: &Known) ->
                 String::new(),
             ];
             lines.extend(quoted(&s.title));
-            if !s.text.trim().is_empty() {
+            if !crate::text::is_blank(&s.text) {
                 lines.push(">".to_string());
                 lines.extend(quoted(s.text.trim()));
             }

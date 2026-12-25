@@ -18,7 +18,7 @@ fn obj<'a>(v: &'a Value, what: &str) -> Result<&'a Map<String, Value>, String> {
 /// `str(args, key, max)`: a non-blank string of at most `max`.
 fn req_str(o: &Map<String, Value>, key: &str, max: usize) -> Check {
     match o.get(key).and_then(Value::as_str) {
-        Some(s) if !s.trim().is_empty() && len(s) <= max => Ok(()),
+        Some(s) if !crate::text::is_blank(s) && len(s) <= max => Ok(()),
         _ => Err(format!("{key} is missing or too long")),
     }
 }

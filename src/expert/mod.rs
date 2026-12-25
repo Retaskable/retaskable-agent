@@ -175,7 +175,7 @@ pub fn review_prompt(request: &str, base: &str, stat: &str, diff: &str, checks: 
         .collect::<Vec<_>>()
         .join("\n");
     let or_none = |s: &str| {
-        if s.trim().is_empty() {
+        if crate::text::is_blank(s) {
             "None.".to_string()
         } else {
             s.trim().to_string()
@@ -244,7 +244,7 @@ pub fn with_images(text: &str, block: &str) -> String {
     if block.is_empty() {
         return text.to_string();
     }
-    let sep = if text.trim().is_empty() { "" } else { "\n\n" };
+    let sep = if crate::text::is_blank(text) { "" } else { "\n\n" };
     format!("{}{sep}{block}", text.trim_end())
 }
 

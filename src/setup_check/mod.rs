@@ -535,7 +535,7 @@ pub async fn claude_sign_in_check(env: &Env) -> SetupCheck {
     if !matches!(&version, Some(r) if r.code == Some(0)) {
         return SetupCheck::fail("Claude Code isn't installed", fixes::CLAUDE);
     }
-    let api_key = std::env::var("ANTHROPIC_API_KEY").is_ok_and(|k| !k.trim().is_empty());
+    let api_key = std::env::var("ANTHROPIC_API_KEY").is_ok_and(|k| !crate::text::is_blank(&k));
     let auth = if api_key {
         None
     } else {

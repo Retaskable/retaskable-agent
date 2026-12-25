@@ -14,7 +14,7 @@ impl ProjectLoop {
     /// `default` is the repo's default branch, when `gh` could say it.
     pub(super) async fn see_main(&mut self, links: &Links, repo: u64, token: &str, default: Option<&str>) {
         let base = self.project.base_branch.clone();
-        if base.is_empty() || self.project.repo_path.trim().is_empty() {
+        if base.is_empty() || crate::text::is_blank(&self.project.repo_path) {
             return;
         }
         let team = default.filter(|m| *m != base).map(str::to_string);

@@ -65,11 +65,11 @@ fn read_config(dir: &Path, env: &Env) -> anyhow::Result<(u32, Vec<Project>)> {
     let projects = cfg
         .projects
         .iter()
-        .filter(|p| !p.github_repo.trim().is_empty())
+        .filter(|p| !crate::text::is_blank(&p.github_repo))
         .map(|p| Project {
             repo: p.repo_path.clone().into(),
             github_repo: p.github_repo.trim().to_string(),
-            base: if p.base_branch.trim().is_empty() {
+            base: if crate::text::is_blank(&p.base_branch) {
                 "main".into()
             } else {
                 p.base_branch.trim().to_string()

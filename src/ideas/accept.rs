@@ -127,7 +127,7 @@ pub async fn accept(ideas: &Ideas<'_>, id: &str, by: &str) -> Result<(), String>
         .iter()
         .find(|i| i.id == id)
         .ok_or("That idea isn't there any more.")?;
-    if row.plan_id.as_deref().is_some_and(|p| !p.trim().is_empty()) {
+    if row.plan_id.as_deref().is_some_and(|p| !crate::text::is_blank(p)) {
         return Err("That idea is already being planned: its plan is in Plans.".into());
     }
     if row.state != IdeaState::Waiting {

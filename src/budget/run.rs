@@ -36,7 +36,7 @@ pub fn measured(exit_code: i32, timed_out: bool, output: &str) -> BTreeMap<Strin
 /// Runs `command` in `dir` the way the project's checks run (its own process tree, a time limit). Never an error: a
 /// command that cannot start measures nothing.
 pub fn run(command: &str, dir: &Path, timeout: Duration) -> BTreeMap<String, f64> {
-    if command.trim().is_empty() || command.contains('\n') {
+    if crate::text::is_blank(command) || command.contains('\n') {
         return BTreeMap::new();
     }
     match crate::proc::run_command_with_timeout(command, dir, timeout) {

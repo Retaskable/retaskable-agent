@@ -41,7 +41,7 @@ pub fn clear_build_output(dir: &Path) -> u64 {
                 .replace('\\', "/");
             // A listing git can't give is as good as a tracked file: leave it.
             let untracked =
-                git_output_in_worktree(dir, &["ls-files", "--", &rel]).is_ok_and(|out| out.trim().is_empty());
+                git_output_in_worktree(dir, &["ls-files", "--", &rel]).is_ok_and(|out| crate::text::is_blank(&out));
             if !untracked {
                 continue;
             }

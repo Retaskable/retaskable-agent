@@ -81,7 +81,10 @@ fn gh_words(out: &Out) -> String {
     format!(
         "GitHub didn't answer: {}",
         crate::text::truncate(
-            said.lines().find(|l| !l.trim().is_empty()).unwrap_or("no reply").trim(),
+            said.lines()
+                .find(|l| !crate::text::is_blank(l))
+                .unwrap_or("no reply")
+                .trim(),
             160
         )
     )
@@ -141,14 +144,16 @@ impl Probes for RealProbes {
                 "1",
             ];
             match run(&bin, &args, CLAUDE_LIMIT).await {
-                Ok(out) if out.ok && !out.stdout.trim().is_empty() => Ok(crate::text::truncate(out.stdout.trim(), 80)),
+                Ok(out) if out.ok && !crate::text::is_blank(&out.stdout) => {
+                    Ok(crate::text::truncate(out.stdout.trim(), 80))
+                }
                 Ok(out) => Err(format!(
                     "Claude Code didn't answer: {}",
                     crate::text::truncate(
                         out.stderr
                             .lines()
                             .chain(out.stdout.lines())
-                            .find(|l| !l.trim().is_empty())
+                            .find(|l| !crate::text::is_blank(l))
                             .unwrap_or("no reply")
                             .trim(),
                         160

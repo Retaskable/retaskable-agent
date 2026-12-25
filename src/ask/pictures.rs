@@ -41,7 +41,7 @@ pub fn with_images(text: &str, block: &str) -> String {
     if block.is_empty() {
         return text.to_string();
     }
-    let gap = if text.trim().is_empty() { "" } else { "\n\n" };
+    let gap = if crate::text::is_blank(text) { "" } else { "\n\n" };
     format!("{}{gap}{block}", text.trim_end())
 }
 
