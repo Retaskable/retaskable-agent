@@ -446,7 +446,7 @@ async fn a_drive_turns_work_is_committed_and_checked_only_when_there_is_a_change
     assert!(left.stdout.is_empty(), "committed");
     // The head the change is open at is no news.
     assert!(!ready(&project, Some(r.head.clone())).await.unwrap().changed);
-    project.checks = vec![check("tests", "echo boom; exit 1".into())];
+    project.checks = vec![check("tests", "echo boom && exit 1".into())];
     let r = ready(&project, None).await.unwrap();
     assert!(r.failures.is_some_and(|f| f.contains("tests") && f.contains("boom")));
     // A check whose program isn't here never ran: that is no pass, and nothing the session can put right.

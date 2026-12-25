@@ -79,7 +79,6 @@ mod tests {
     }
 
     #[tokio::test]
-    #[cfg(unix)]
     async fn says_the_id_and_the_limit_apart_from_other_failures() {
         let dir = tempfile::tempdir().unwrap();
         let ok = fake(dir.path(), "echo 12345");
@@ -110,7 +109,6 @@ mod tests {
     }
 
     #[tokio::test]
-    #[cfg(unix)]
     async fn an_answer_that_is_not_a_positive_id_is_not_taken_as_one() {
         let dir = tempfile::tempdir().unwrap();
         for said in ["0", "", "null", "-5", "12abc"] {
@@ -124,7 +122,6 @@ mod tests {
     }
 
     #[tokio::test]
-    #[cfg(unix)]
     async fn a_program_that_cannot_start_is_a_failed_try() {
         let missing = Path::new("/nonexistent/gh");
         let e = lookup_with(missing, "o/r").await.unwrap_err();

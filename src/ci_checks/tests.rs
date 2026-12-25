@@ -202,7 +202,6 @@ fn fake_gh(dir: &Path, statuses: &str, runs: &str) -> std::path::PathBuf {
     fake_gh_pages(dir, &[statuses], &[runs])
 }
 
-#[cfg(unix)]
 #[test]
 fn commit_checks_reads_the_statuses_and_the_runs_through_gh_api() {
     let dir = tempfile::tempdir().unwrap();
@@ -221,7 +220,6 @@ fn commit_checks_reads_the_statuses_and_the_runs_through_gh_api() {
     );
 }
 
-#[cfg(unix)]
 #[test]
 fn a_failed_read_is_an_error_naming_it_never_a_pass() {
     let dir = tempfile::tempdir().unwrap();
@@ -242,7 +240,6 @@ fn a_failed_read_is_an_error_naming_it_never_a_pass() {
     assert!(commit_checks(&junk, dir.path(), "o/r", "abc1234", &|_| {}).is_err());
 }
 
-#[cfg(unix)]
 #[test]
 fn a_log_comes_from_the_ci_comment_or_the_actions_run_and_is_none_for_any_other_link() {
     let dir = tempfile::tempdir().unwrap();
@@ -264,7 +261,6 @@ fn a_log_comes_from_the_ci_comment_or_the_actions_run_and_is_none_for_any_other_
     assert_eq!(log("https://github.com/o/r/actions/runs/43/job/1"), None);
 }
 
-#[cfg(unix)]
 #[test]
 fn read_ci_checks_gives_the_facts_of_each_state() {
     let dir = tempfile::tempdir().unwrap();
@@ -297,7 +293,6 @@ fn read_ci_checks_gives_the_facts_of_each_state() {
     assert_eq!(c.state, CiState::Pending);
 }
 
-#[cfg(unix)]
 #[test]
 fn a_failure_on_the_second_page_is_read_not_taken_for_a_pass() {
     let dir = tempfile::tempdir().unwrap();
@@ -319,7 +314,6 @@ fn keep_end_ignores_a_trailing_newline_when_the_last_line_alone_is_too_long() {
 }
 
 /// A fake `gh` that serves the two reads as conditional GETs: a 200 with an ETag, then a 304 for the same ETag, logging each call.
-#[cfg(unix)]
 fn fake_conditional_gh(dir: &Path, total: u32) -> std::path::PathBuf {
     let gh = dir.join("conditional_gh.sh");
     let script = format!(
@@ -334,7 +328,6 @@ fn fake_conditional_gh(dir: &Path, total: u32) -> std::path::PathBuf {
     gh
 }
 
-#[cfg(unix)]
 #[test]
 fn a_commit_read_again_is_a_304_and_the_same_answer() {
     let dir = tempfile::tempdir().unwrap();
@@ -352,7 +345,6 @@ fn a_commit_read_again_is_a_304_and_the_same_answer() {
     assert!(!calls.contains("--paginate"), "{calls}");
 }
 
-#[cfg(unix)]
 #[test]
 fn a_list_longer_than_the_page_is_read_in_full() {
     let dir = tempfile::tempdir().unwrap();

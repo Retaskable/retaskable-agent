@@ -69,7 +69,6 @@ async fn read_file_refuses_what_is_not_a_markdown_file_in_the_repo() {
     );
 }
 
-#[cfg(unix)]
 mod issues {
     use super::*;
     use crate::test_support::write_executable;
@@ -187,7 +186,6 @@ mod issues {
     }
 }
 
-#[cfg(unix)]
 mod environments {
     use super::*;
     use crate::config::{DeployConfig, DeployTarget};
