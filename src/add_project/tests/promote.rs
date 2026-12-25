@@ -133,6 +133,25 @@ async fn an_expert_start_on_a_stub_starts_the_clone_says_so_and_leaves_the_proje
 }
 
 #[tokio::test]
+async fn a_direct_drive_start_on_a_stub_is_cloned_first_too_and_kept_as_one() {
+    let rig = Rig::new(false);
+    rig.seed_first();
+    let view = view_for(&rig);
+    let cmd = command("drive_start", json!({ "request": "tidy the docs" }));
+    let got = crate::commands::run(&cmd, "app", &mut Seen::default(), &view, &|_| {}, rig.dir.path());
+    assert_eq!(
+        got["reason"],
+        "Cloning Org/app for the first time: the session starts by itself once it's cloned."
+    );
+    run_jobs(&rig).await;
+    tokio::time::sleep(Duration::from_millis(600)).await;
+    let kept = rig.data().join("expert-after-clone").join("app.json");
+    let kept: Value = serde_json::from_str(&std::fs::read_to_string(kept).unwrap()).unwrap();
+    assert_eq!(kept["name"], "drive_start");
+    assert_eq!(kept["args"]["request"], "tidy the docs");
+}
+
+#[tokio::test]
 async fn a_project_already_cloned_is_not_a_stub_and_resumes_as_before() {
     let rig = Rig::new(false);
     rig.seed_first();

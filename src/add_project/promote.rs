@@ -109,7 +109,7 @@ pub fn restart(view: &AgentView, id: &str) {
     }
 }
 
-/// An expert start on a stub: starts the clone in the background and answers at once (the clone takes minutes). The command
+/// An expert start or a Direct Drive start on a stub: starts the clone in the background and answers at once (the clone takes minutes). The command
 /// is kept in the data folder and started once the agent is back with the project ([`start_waiting`]); the project stays
 /// paused. The `String` is the words to answer with, whether the clone started or why it couldn't.
 pub fn expert_start(view: &AgentView, id: &str, cmd: &crate::commands::Command) -> String {
@@ -163,7 +163,7 @@ fn waiting_file(dir: Option<&Path>, id: &str) -> PathBuf {
 fn keep(dir: &Path, id: &str, cmd: &crate::commands::Command) -> anyhow::Result<()> {
     let file = waiting_file(Some(dir), id);
     std::fs::create_dir_all(file.parent().unwrap_or(dir))?;
-    let kept = serde_json::json!({ "id": cmd.id, "args": cmd.args, "by": cmd.issued_by });
+    let kept = serde_json::json!({ "id": cmd.id, "name": cmd.name, "args": cmd.args, "by": cmd.issued_by });
     std::fs::write(&file, kept.to_string())?;
     Ok(())
 }
@@ -204,7 +204,8 @@ pub async fn start_waiting(view: AgentView, dir: PathBuf) {
         let now = crate::telemetry::events::now_ms();
         let cmd = crate::commands::Command {
             id: kept["id"].as_str().unwrap_or_default().to_string(),
-            name: "expert_start".to_string(),
+            // A Direct Drive start stays one; a file kept before the name was kept is an expert start.
+            name: kept["name"].as_str().unwrap_or("expert_start").to_string(),
             args: kept["args"].clone(),
             issued_by: kept["by"].as_str().unwrap_or_default().to_string(),
             issued_at: now,

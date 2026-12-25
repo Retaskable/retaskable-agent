@@ -357,6 +357,13 @@ async fn an_expert_start_kept_while_its_project_was_cloned_is_started_once_the_a
     assert_eq!(std::fs::read_dir(&waiting).unwrap().count(), 0, "each is started once");
     crate::add_project::promote::start_waiting(v.clone(), dir.path().to_path_buf()).await;
     assert!(v.item_commands.take_experts("one").is_empty());
+    // A Direct Drive start kept while it was cloned is started as one.
+    let drive = json!({ "id": "c10", "name": "drive_start", "args": { "request": "tidy the docs" }, "by": "ann" });
+    std::fs::write(waiting.join("one.json"), drive.to_string()).unwrap();
+    crate::add_project::promote::start_waiting(v.clone(), dir.path().to_path_buf()).await;
+    let q = v.item_commands.take_experts("one");
+    assert_eq!(q.len(), 1);
+    assert!(matches!(&q[0].action, ExpertAction::Drive { request, .. } if request == "tidy the docs"));
 }
 
 #[test]
