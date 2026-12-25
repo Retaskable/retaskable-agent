@@ -416,7 +416,7 @@ fn run_with_keeps_only_the_last_60_lines_of_a_failure() {
     let (root, repo, sha) = repo_and_sha();
     let url = serve_version(serving(&sha));
     let command = if cfg!(windows) {
-        "for /l %i in (1,1,100) do @echo line%i & exit /b 1"
+        "(for /l %i in (1,1,100) do @echo line%i) & exit /b 1"
     } else {
         "i=0; while [ $i -lt 100 ]; do i=$((i+1)); echo line$i; done; exit 1"
     };

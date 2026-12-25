@@ -150,7 +150,6 @@ fn pending_then_pass(dir: &Path) {
     set(dir, "checks.next", "t\tpass\t1s\thttps://x/t\t\n");
 }
 
-#[cfg(unix)]
 #[tokio::test]
 async fn passing_checks_end_green_after_pending_ones_settle() {
     let dir = tempfile::tempdir().unwrap();
@@ -161,7 +160,6 @@ async fn passing_checks_end_green_after_pending_ones_settle() {
     assert_eq!(calls(dir.path())[0], "pr checks 7");
 }
 
-#[cfg(unix)]
 #[tokio::test]
 async fn a_failing_check_ends_red_with_its_name_link_and_log_tail() {
     let dir = tempfile::tempdir().unwrap();
@@ -186,7 +184,6 @@ async fn a_failing_check_ends_red_with_its_name_link_and_log_tail() {
     );
 }
 
-#[cfg(unix)]
 #[tokio::test]
 async fn ci_still_pending_past_the_limit_ends_failed() {
     let dir = tempfile::tempdir().unwrap();
@@ -201,7 +198,6 @@ async fn ci_still_pending_past_the_limit_ends_failed() {
 
 /// A watch never ended by the agent's own clock: only the store's `ceilingMs` (here 0, so at once) bounds it, and with none the beat's
 /// `stop` is all that ends it.
-#[cfg(unix)]
 #[tokio::test]
 async fn the_watchs_limit_is_the_stores_ceiling_ms_and_none_is_held_here() {
     let dir = tempfile::tempdir().unwrap();
@@ -228,7 +224,6 @@ async fn the_watchs_limit_is_the_stores_ceiling_ms_and_none_is_held_here() {
     assert!(why.contains("time limit"), "{why}");
 }
 
-#[cfg(unix)]
 #[tokio::test]
 async fn a_gh_error_is_retried_and_the_fifth_in_a_row_ends_failed() {
     let dir = tempfile::tempdir().unwrap();
@@ -255,7 +250,6 @@ async fn a_piece_with_no_change_and_no_open_one_on_its_branch_ends_failed() {
     assert!(asked[0].starts_with("pr list --head retaskable/"), "{asked:?}");
 }
 
-#[cfg(unix)]
 #[tokio::test]
 async fn a_piece_with_no_recorded_change_is_watched_by_the_change_open_on_its_branch() {
     let dir = tempfile::tempdir().unwrap();
@@ -287,7 +281,6 @@ async fn a_piece_with_no_recorded_change_is_watched_by_the_change_open_on_its_br
     assert_eq!(asked[1], "pr checks 4012", "{asked:?}");
 }
 
-#[cfg(unix)]
 #[tokio::test]
 async fn a_piece_that_only_has_a_pr_url_is_watched_without_a_lookup() {
     let dir = tempfile::tempdir().unwrap();
@@ -336,7 +329,6 @@ async fn ci_events(
     (seen, end)
 }
 
-#[cfg(unix)]
 #[tokio::test]
 async fn pending_reads_then_pass_send_two_ci_events_never_a_repeat() {
     let dir = tempfile::tempdir().unwrap();
@@ -348,7 +340,6 @@ async fn pending_reads_then_pass_send_two_ci_events_never_a_repeat() {
     assert!(seen[0].1 < seen[1].1);
 }
 
-#[cfg(unix)]
 #[tokio::test]
 async fn a_red_run_ends_with_a_fail_event() {
     let dir = tempfile::tempdir().unwrap();
@@ -360,7 +351,6 @@ async fn a_red_run_ends_with_a_fail_event() {
     assert_eq!(seen.last().map(|(s, _)| s.as_str()), Some("fail"));
 }
 
-#[cfg(unix)]
 #[tokio::test]
 async fn gh_errors_send_no_ci_event() {
     let dir = tempfile::tempdir().unwrap();
@@ -404,7 +394,6 @@ fn no_checks_or_a_green_with_the_no_ci_note_read_as_none() {
     );
 }
 
-#[cfg(unix)]
 #[tokio::test]
 async fn a_repo_with_no_ci_sends_none() {
     let dir = tempfile::tempdir().unwrap();
@@ -439,7 +428,6 @@ fn reads(dir: &Path) -> usize {
 }
 
 /// The poll is a minute here, so only the store's push can end the wait inside the test's 20 seconds.
-#[cfg(unix)]
 #[tokio::test]
 async fn a_push_reads_the_checks_at_once_instead_of_waiting_out_the_poll() {
     let dir = tempfile::tempdir().unwrap();
@@ -471,7 +459,6 @@ async fn a_push_reads_the_checks_at_once_instead_of_waiting_out_the_poll() {
 }
 
 /// A push for another project, or none, leaves the poll as the only wake.
-#[cfg(unix)]
 #[tokio::test]
 async fn a_push_for_another_project_does_not_wake_the_watch() {
     let dir = tempfile::tempdir().unwrap();

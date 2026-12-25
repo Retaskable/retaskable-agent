@@ -300,7 +300,6 @@ fn charts_item() -> Item {
     .unwrap()
 }
 
-#[cfg(unix)]
 #[tokio::test]
 async fn the_repo_gather_groups_merged_prs_by_their_item_and_cuts_the_range_edges() {
     let r = repo(
@@ -325,7 +324,6 @@ async fn the_repo_gather_groups_merged_prs_by_their_item_and_cuts_the_range_edge
     );
 }
 
-#[cfg(unix)]
 #[tokio::test]
 async fn more_than_the_limit_is_too_many_and_a_failing_gh_is_a_failure() {
     let prs: Vec<serde_json::Value> = (1..=3).map(|n| pr_json(n, "2026-11-12T10:00:00Z", "b")).collect();
@@ -348,7 +346,6 @@ async fn more_than_the_limit_is_too_many_and_a_failing_gh_is_a_failure() {
     );
 }
 
-#[cfg(unix)]
 #[tokio::test]
 async fn a_spec_drafts_change_is_filled_with_the_files_it_touches() {
     let r = repo(

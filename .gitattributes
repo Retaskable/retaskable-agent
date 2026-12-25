@@ -1,1 +1,2 @@
-*.sh text eol=lf
+# LF everywhere: prompts and pages are embedded with include_str!, so a CRLF checkout would end up in the binary.
+* text=auto eol=lf

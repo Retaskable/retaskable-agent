@@ -2,11 +2,15 @@ use super::test_rig::{PR, check, rig};
 use super::{advance, checks};
 use crate::item_lifecycle::ItemState;
 
-const BROKEN_BY_BAD: &str = "test ! -f bad.txt";
+const BROKEN_BY_BAD: &str = if cfg!(windows) {
+    "if exist bad.txt exit 1"
+} else {
+    "test ! -f bad.txt"
+};
 
 #[tokio::test]
 async fn passing_checks_go_on_to_review_with_their_evidence_and_the_change_found() {
-    let r = rig(vec![check("ok", "true", true), check("lint", "false", false)]);
+    let r = rig(vec![check("ok", "exit 0", true), check("lint", "exit 1", false)]);
     let done = checks::step(r.ctx.clone(), r.request(ItemState::Checking)).await;
     assert_eq!(done.run.state, ItemState::Reviewing);
     assert_eq!(done.send_back, None);
@@ -20,7 +24,7 @@ async fn passing_checks_go_on_to_review_with_their_evidence_and_the_change_found
 
 #[tokio::test]
 async fn a_blocking_failure_goes_back_to_the_implementer_with_the_output() {
-    let c = check("needs-fix", &format!("echo still-broken; {BROKEN_BY_BAD}"), true);
+    let c = check("needs-fix", &format!("echo still-broken && {BROKEN_BY_BAD}"), true);
     let r = rig(vec![c]);
     r.commit("bad.txt", "x");
     let done = checks::step(r.ctx.clone(), r.request(ItemState::Checking)).await;
@@ -36,7 +40,7 @@ async fn a_blocking_failure_goes_back_to_the_implementer_with_the_output() {
 
 #[tokio::test]
 async fn a_failure_main_has_too_is_not_the_changes() {
-    let r = rig(vec![check("red-on-main", "false", true)]);
+    let r = rig(vec![check("red-on-main", "exit 1", true)]);
     let done = checks::step(r.ctx.clone(), r.request(ItemState::Checking)).await;
     assert_eq!(done.run.state, ItemState::Reviewing);
     assert!(done.flow.unwrap().checks_summary.unwrap().contains("(fails on main)"));
@@ -75,7 +79,7 @@ async fn an_item_with_no_lane_needs_a_person_and_other_states_have_no_step_yet()
 
 #[tokio::test]
 async fn a_lane_that_holds_something_else_is_put_on_the_items_pushed_branch_first() {
-    let r = rig(vec![check("ok", "true", true)]);
+    let r = rig(vec![check("ok", "exit 0", true)]);
     let git = |args: &[&str]| crate::git_bin::run_test_git(&r.lane, args);
     git(&["push", "-q", "origin", super::test_rig::BRANCH]);
     // Another item's work was in the lane last.
@@ -97,7 +101,7 @@ fn as_chore(r: &super::test_rig::Rig, kind: &str) -> crate::orchestrator::steps:
 
 #[tokio::test]
 async fn a_fix_main_is_not_forgiven_what_main_fails_too_but_any_other_chore_is() {
-    let r = rig(vec![check("red-on-main", "false", true)]);
+    let r = rig(vec![check("red-on-main", "exit 1", true)]);
     let done = checks::step(r.ctx.clone(), as_chore(&r, "fix_main")).await;
     // Making main's own failures pass is the chore: sent back to its implementer.
     assert_eq!(done.run.state, ItemState::Implementing, "{:?}", done.notes);
@@ -108,7 +112,7 @@ async fn a_fix_main_is_not_forgiven_what_main_fails_too_but_any_other_chore_is()
 
 #[tokio::test]
 async fn a_main_sync_that_passes_its_checks_goes_to_the_merge_with_no_review() {
-    let r = rig(vec![check("ok", "true", true)]);
+    let r = rig(vec![check("ok", "exit 0", true)]);
     let done = checks::step(r.ctx.clone(), as_chore(&r, "sync_main")).await;
     assert_eq!(done.run.state, ItemState::Merging);
     assert!(
@@ -135,7 +139,7 @@ async fn checks_set_on_the_site_but_not_approved_here_keep_the_item_checking_wit
     assert_eq!(r.reviews(), 0);
     // Approved, the checks run.
     r.ctx.project.checks_unapproved = false;
-    r.ctx.project.checks = vec![check("ok", "true", true)];
+    r.ctx.project.checks = vec![check("ok", "exit 0", true)];
     let done = checks::step(r.ctx.clone(), r.request(ItemState::Checking)).await;
     assert_eq!(done.run.state, ItemState::Reviewing);
     assert_eq!(done.notes[0], "Checks: ok ✓");

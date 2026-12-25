@@ -208,7 +208,11 @@ async fn a_smoke_whose_deploy_never_shows_ends_ok_with_timeout_and_runs_no_comma
 
 #[tokio::test]
 async fn a_failing_command_ends_ok_with_outcome_failed_and_the_last_60_lines() {
-    let command = "i=0; while [ $i -lt 100 ]; do i=$((i+1)); echo line$i; done; echo x>>\"RUNS\"; exit 1";
+    let command = if cfg!(windows) {
+        "(for /l %i in (1,1,100) do @echo line%i) & echo x>>\"RUNS\" & exit /b 1"
+    } else {
+        "i=0; while [ $i -lt 100 ]; do i=$((i+1)); echo line$i; done; echo x>>\"RUNS\"; exit 1"
+    };
     let mut f = fixture(None, command, exact).await;
     let end = ended(&mut f, 1).await.remove(0);
     assert_eq!(end["ok"], true);

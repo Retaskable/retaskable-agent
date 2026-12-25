@@ -49,11 +49,10 @@ mod tests {
     }
 
     #[tokio::test]
-    #[cfg(unix)]
     async fn a_restart_asks_gh_only_for_a_repo_it_has_no_id_for() {
         let dir = tempfile::tempdir().unwrap();
         let calls = dir.path().join("calls");
-        let gh = fake_gh(dir.path(), &format!("echo x >> {}\necho 77", calls.display()));
+        let gh = fake_gh(dir.path(), &format!("echo x >> '{}'\necho 77", calls.display()));
         let probed = std::fs::read_to_string(&calls).map_or(0, |t| t.lines().count());
         let asked = || std::fs::read_to_string(&calls).map_or(0, |t| t.lines().count()) - probed;
 

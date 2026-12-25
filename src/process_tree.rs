@@ -591,6 +591,8 @@ mod tests {
         assert!(stopping());
         assert!(tree_a.was_cut());
         assert!(tree_b.was_cut());
+        // A tick already being written as the job was cut can still land on a busy computer.
+        std::thread::sleep(Duration::from_millis(150));
 
         let size_a_right_after = std::fs::metadata(&ticks_a).unwrap().len();
         let size_b_right_after = std::fs::metadata(&ticks_b).unwrap().len();

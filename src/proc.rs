@@ -141,7 +141,7 @@ pub fn run_command_in_tree_env(
 #[cfg(windows)]
 fn shell_command(command: &str) -> Command {
     let mut c = crate::spawn::command("cmd");
-    c.args(["/C", command]);
+    crate::spawn::cmd_line(&mut c, command);
     c
 }
 
@@ -205,6 +205,17 @@ mod tests {
     use super::*;
 
     use crate::test_support::wait_for_first_tick;
+
+    #[test]
+    fn a_quoted_path_with_a_space_in_the_command_is_the_shells_to_read() {
+        let dir = tempfile::tempdir().unwrap();
+        let out = dir.path().join("a b.txt");
+        let command = format!("echo hi>\"{}\"&& echo \"done\"", out.display());
+        let (code, said, _) = run_command_with_timeout(&command, dir.path(), Duration::from_secs(30)).unwrap();
+        assert_eq!(code, 0, "{said}");
+        assert!(said.contains("done"), "{said}");
+        assert_eq!(std::fs::read_to_string(&out).unwrap().trim(), "hi");
+    }
 
     #[test]
     fn run_command_with_timeout_kills_the_whole_tree_including_a_grandchild() {

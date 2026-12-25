@@ -160,7 +160,8 @@ impl RunContext {
     }
 }
 
-#[cfg(test)]
+// The starters' tests run on Unix only (look_run.rs, piece_runs.rs, plan_run.rs).
+#[cfg(all(test, unix))]
 impl RunContext {
     /// A context for project `p` whose store can't be reached, for starters' tests.
     pub(crate) fn for_test() -> Self {

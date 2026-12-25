@@ -16,6 +16,8 @@ pub(crate) struct FakeStore {
 }
 
 impl FakeStore {
+    // Only the agent CI's stubbed tests use it, and they run on Unix only (agent_ci/tests.rs).
+    #[cfg(unix)]
     pub fn winning() -> Arc<Self> {
         Self::answering(|op, _| {
             Ok(match op {
@@ -35,11 +37,13 @@ impl FakeStore {
         })
     }
 
+    #[cfg(unix)]
     /// The store asks the runner to merge these from now on (each `{ pr, sha, by, merge, holdUntil? }`).
     pub fn ask(&self, requests: Vec<Value>) {
         *self.requests.lock().unwrap() = Some(requests);
     }
 
+    #[cfg(unix)]
     /// The store asks the runner to run these heads again from now on (each `{ pr, sha, at }`).
     pub fn ask_reruns(&self, reruns: Vec<Value>) {
         *self.reruns.lock().unwrap() = Some(reruns);

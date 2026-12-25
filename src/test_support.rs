@@ -61,6 +61,38 @@ pub(crate) fn write_executable(path: &Path, contents: &str) {
     }
 }
 
+/// Git for Windows' `sh`, which every Windows computer running these tests has beside its `git`.
+#[cfg(windows)]
+pub(crate) fn git_sh() -> &'static Path {
+    static SH: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
+    SH.get_or_init(|| {
+        let out = Command::new("git").arg("--exec-path").output().unwrap();
+        let exec = PathBuf::from(String::from_utf8_lossy(&out.stdout).trim());
+        (exec.ancestors().map(|d| d.join("bin").join("sh.exe")))
+            .find(|p| p.is_file())
+            .expect("Git for Windows' bin/sh.exe")
+    })
+}
+
+/// A command for `program`, as [`crate::spawn::command`] makes in tests on Windows: `sh` and the fake programs tests
+/// write (`#!/bin/sh` files, which Windows can't start itself) run in Git's `sh`.
+#[cfg(windows)]
+pub(crate) fn script_command(program: &std::ffi::OsStr) -> Command {
+    use std::io::Read;
+    if program == "sh" {
+        return Command::new(git_sh());
+    }
+    let mut head = [0; 2];
+    let is_script = std::fs::File::open(program).is_ok_and(|mut f| f.read_exact(&mut head).is_ok() && &head == b"#!");
+    if !is_script {
+        return Command::new(program);
+    }
+    let mut cmd = Command::new(git_sh());
+    // Arguments reach the script as given: Git's `sh` would otherwise expand `*` and `{a}` in them.
+    cmd.arg(program).env("MSYS", "noglob");
+    cmd
+}
+
 /// Starts a long-lived process whose command line contains `dir`, so a scan for processes inside
 /// it (`lanes::processes_in`) finds it. Shared by `lanes.rs`'s and `shutdown.rs`'s own tests.
 pub(crate) fn hold_process(dir: &Path) -> std::process::Child {
@@ -269,11 +301,8 @@ pub(crate) fn grandchild_tick_command(dir: &Path) -> (PathBuf, Vec<String>, Path
 /// command string — what `proc::run_command_with_timeout` takes, instead of a `bin`/`args` pair.
 pub(crate) fn grandchild_tick_shell_command(dir: &Path) -> (String, PathBuf) {
     let (hold_script, ticks) = write_grandchild_tick_scripts(dir);
-    // No `"` and no space in the Windows command: `shell_command` passes it as a single
-    // Windows command-line argument, and `Command` re-quotes and escapes any argument that
-    // has either, which would mangle a quoted path before cmd.exe ever saw it.
     #[cfg(windows)]
-    let command = hold_script.to_string_lossy().into_owned();
+    let command = format!("\"{}\"", hold_script.display());
     #[cfg(not(windows))]
     let command = format!("sh \"{}\"", hold_script.display());
     (command, ticks)
