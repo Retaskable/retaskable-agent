@@ -208,6 +208,80 @@ async fn a_token_about_to_expire_is_refreshed() {
 }
 
 #[tokio::test]
+async fn a_token_with_no_expires_in_is_still_kept_not_refreshed_every_call() {
+    // The old bug: `expires_in` missing read as 0, so the token looked already past `TOKEN_MARGIN` and every call
+    // refreshed it. The fallback keeps it for a real stretch instead.
+    let fake = Arc::new(Fake::default());
+    fake.token
+        .lock()
+        .unwrap()
+        .push_back((StatusCode::OK, json!({ "access_token": "a1", "refresh_token": "r2" })));
+    let url = serve(fake.clone()).await;
+    let (_dir, store) = store();
+    store.set(&url, "r1").unwrap();
+    let t = tokens(&url, store);
+    let token = TokenAnswer::Token {
+        url: url.clone(),
+        access_token: "a1".to_string(),
+    };
+    assert_eq!(t.access_token(None).await, token);
+    // Kept: a second call with no `expires_in` reply queued would panic `Fake` if it tried to refresh again.
+    assert_eq!(t.access_token(None).await, token);
+}
+
+#[tokio::test]
+async fn a_string_encoded_expires_in_is_read_the_same_as_a_number() {
+    let fake = Arc::new(Fake::default());
+    fake.token.lock().unwrap().push_back((
+        StatusCode::OK,
+        json!({ "access_token": "a1", "refresh_token": "r2", "expires_in": "3600" }),
+    ));
+    let url = serve(fake.clone()).await;
+    let (_dir, store) = store();
+    store.set(&url, "r1").unwrap();
+    let t = tokens(&url, store);
+    let token = TokenAnswer::Token {
+        url: url.clone(),
+        access_token: "a1".to_string(),
+    };
+    assert_eq!(t.access_token(None).await, token);
+    assert_eq!(t.access_token(None).await, token);
+}
+
+#[tokio::test]
+async fn a_zero_or_unreadable_expires_in_falls_back_instead_of_reading_as_already_expired() {
+    let fake = Arc::new(Fake::default());
+    fake.token.lock().unwrap().push_back((
+        StatusCode::OK,
+        json!({ "access_token": "a1", "refresh_token": "r2", "expires_in": 0 }),
+    ));
+    let url = serve(fake.clone()).await;
+    let (_dir, store) = store();
+    store.set(&url, "r1").unwrap();
+    let t = tokens(&url, store);
+    let token = TokenAnswer::Token {
+        url: url.clone(),
+        access_token: "a1".to_string(),
+    };
+    assert_eq!(t.access_token(None).await, token);
+    assert_eq!(t.access_token(None).await, token);
+}
+
+#[test]
+fn expires_in_seconds_reads_a_number_or_a_numeric_string_and_falls_back_otherwise() {
+    assert_eq!(expires_in_seconds(&json!({ "expires_in": 3600 })), 3600);
+    assert_eq!(expires_in_seconds(&json!({ "expires_in": "3600" })), 3600);
+    assert_eq!(expires_in_seconds(&json!({ "expires_in": " 900 " })), 900);
+    assert_eq!(expires_in_seconds(&json!({})), FALLBACK_EXPIRES_IN);
+    assert_eq!(expires_in_seconds(&json!({ "expires_in": 0 })), FALLBACK_EXPIRES_IN);
+    assert_eq!(
+        expires_in_seconds(&json!({ "expires_in": "not a number" })),
+        FALLBACK_EXPIRES_IN
+    );
+    assert_eq!(expires_in_seconds(&json!({ "expires_in": null })), FALLBACK_EXPIRES_IN);
+}
+
+#[tokio::test]
 async fn invalid_grant_deletes_the_stored_token_and_goes_idle() {
     let fake = Arc::new(Fake::default());
     fake.token.lock().unwrap().push_back((

@@ -184,17 +184,30 @@ pub(super) fn poll_period(poll_every: Duration) -> Duration {
     poll_every.max(Duration::from_secs(1))
 }
 
-/// The least time between two passes: a burst of pushes (or runs ending) makes one pass, not a pass each.
+/// The least time between two passes from the fast kick ([`crate::work_signal::WorkSignals::kick_handle`]): a burst
+/// (several runs ending close together, say) makes one pass, not a pass each, while staying well inside what a
+/// person waiting on an answer notices.
 const KICK_FLOOR: Duration = Duration::from_secs(1);
 
+/// The least time between two passes from the background kick
+/// ([`crate::work_signal::WorkSignals::background_kick_handle`]). The store broadcasts the pushes that raise this
+/// kick to every open socket of the project, including this computer's own, so a write this computer just made can
+/// come back as a push and kick the loop again; without a floor well past a pass's own round trip, that chain
+/// repeats at the rate bucket's limit around the clock. Floored here, a burst of such pushes (a `reconnected`'s, or
+/// a chain of echoes) makes one pass every [`BACKGROUND_KICK_FLOOR`], not one every [`KICK_FLOOR`]
+/// (docs/specs/backlog-socket.md).
+const BACKGROUND_KICK_FLOOR: Duration = Duration::from_secs(12);
+
 /// The loop (section 7's pseudocode): every `poll_every` a poll, and about once a minute (at the first poll
-/// too) the fetch and the pass that reads every backlog and writes the `tick`s in its place. A kick (a push the loop
-/// cares about, a run's end, a queued Approve, a landing task's end) ends the wait early, but not within
-/// [`KICK_FLOOR`] of the last pass. The first kick after a quiet spell runs at once. The pass is the same either way, so the
-/// store's `wait`, the pauses and the fail-closed gates apply as ever.
+/// too) the fetch and the pass that reads every backlog and writes the `tick`s in its place. A fast kick (a run's
+/// end, a queued Approve, a landing task's end, a person's draft answer) ends the wait early, but not within
+/// [`KICK_FLOOR`] of the last pass; a background kick (a push the loop cares about) ends it too, but not within
+/// [`BACKGROUND_KICK_FLOOR`]. The first kick of either kind after a quiet spell runs at once. The pass is the same
+/// either way, so the store's `wait`, the pauses and the fail-closed gates apply as ever.
 async fn run(mut machine: Machine, poll_every: Duration) {
     let kick = machine.links.work.kick_handle();
-    run_until_kicked(&mut machine, poll_every, &kick, |_| false).await;
+    let background = machine.links.work.background_kick_handle();
+    run_until_kicked(&mut machine, poll_every, &kick, &background, |_| false).await;
 }
 
 /// [`run`]'s body; `stop` is asked after each pass with the number of passes so far (tests stop it).
@@ -202,6 +215,7 @@ pub(super) async fn run_until_kicked(
     machine: &mut Machine,
     poll_every: Duration,
     kick: &tokio::sync::Notify,
+    background: &tokio::sync::Notify,
     stop: impl Fn(u32) -> bool,
 ) {
     let mut every = tokio::time::interval(poll_period(poll_every));
@@ -216,9 +230,19 @@ pub(super) async fn run_until_kicked(
                 if let Some(last) = last_pass {
                     tokio::time::sleep_until(last + KICK_FLOOR).await;
                 }
-                // A kick that came while it waited out the floor is answered by the pass about to run.
+                // A kick (of either floor) that came while it waited out the floor is answered by the pass about to run.
                 kick.notified().now_or_never();
+                background.notified().now_or_never();
                 // The next beat is a period after this pass, not a moment after it.
+                every.reset();
+                tokio::time::Instant::now()
+            }
+            () = background.notified() => {
+                if let Some(last) = last_pass {
+                    tokio::time::sleep_until(last + BACKGROUND_KICK_FLOOR).await;
+                }
+                kick.notified().now_or_never();
+                background.notified().now_or_never();
                 every.reset();
                 tokio::time::Instant::now()
             }

@@ -15,6 +15,11 @@ use std::time::Duration;
 /// Consecutive calls that failed at the connection level before the client is rebuilt.
 pub const REBUILD_AFTER: u32 = 3;
 
+/// What every call to the store names itself as, in `User-Agent` (HTTP) and the websocket's handshake
+/// (`backlog_socket::transport`): the store's access logs can tell this agent's traffic apart from a browser's or
+/// another tool's without guessing from headers alone.
+pub const USER_AGENT: &str = concat!("retaskable-agent/", env!("CARGO_PKG_VERSION"));
+
 /// A client for a long-lived caller: `timeout` bounds one whole request; the rest keeps a dead connection from
 /// sticking (HTTP/2 pings even while idle, a short idle pool, TCP keepalive, a bounded connect).
 pub fn builder(timeout: Duration) -> reqwest::ClientBuilder {
@@ -26,6 +31,7 @@ pub fn builder(timeout: Duration) -> reqwest::ClientBuilder {
         .http2_keep_alive_interval(Duration::from_secs(20))
         .http2_keep_alive_timeout(Duration::from_secs(10))
         .http2_keep_alive_while_idle(true)
+        .user_agent(USER_AGENT)
 }
 
 /// [`builder`], built.
