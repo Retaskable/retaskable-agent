@@ -37,7 +37,7 @@ pub fn answer_from(r: &SessionResult, budget_usd: f64) -> Result<Value, String> 
         return Err(clip(&describe_failure(r, budget_usd), MAX_REASON));
     }
     match r.structured.as_ref().and_then(parse_assistant_result) {
-        Some(a) if !a.answer.trim().is_empty() => Ok(json!({ "answer": clip(&a.answer, MAX_ANSWER) })),
+        Some(a) if !crate::text::is_blank(&a.answer) => Ok(json!({ "answer": clip(&a.answer, MAX_ANSWER) })),
         _ => Err("Couldn't answer that.".to_string()),
     }
 }

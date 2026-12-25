@@ -312,7 +312,7 @@ impl ProjectLoop {
             merged_at: crate::text::now_iso8601(),
             title: found
                 .map(|i| i.title.clone())
-                .filter(|t| !t.trim().is_empty())
+                .filter(|t| !crate::text::is_blank(t))
                 .unwrap_or_else(|| item.to_string()),
             what: what.what,
             steps: what.steps,

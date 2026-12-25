@@ -140,7 +140,7 @@ pub fn propose(raw: Option<&Value>, envelope: &BTreeMap<String, u64>, sizes: &[&
     let has_run = raw
         .and_then(|r| r.get("run"))
         .and_then(Value::as_str)
-        .is_some_and(|s| !s.trim().is_empty());
+        .is_some_and(|s| !crate::text::is_blank(s));
     let allow = |key: &str| CODE_KEYS.contains(&key) || envelope.contains_key(key) || (key == "ms" && has_run);
     let mut budget = Budget::sanitize(raw, &allow, envelope);
     if sizes.is_empty() {

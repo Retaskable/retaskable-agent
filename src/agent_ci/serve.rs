@@ -32,7 +32,7 @@ pub const PORT_VAR: &str = "AGENT_CI_SETTINGS_PORT";
 pub fn port(env: &Env, flag: Option<&str>) -> Result<u16> {
     let (text, from) = match (flag, env.get(PORT_VAR)) {
         (Some(flag), _) => (flag.to_string(), "--port"),
-        (None, Some(v)) if !v.trim().is_empty() => (v, PORT_VAR),
+        (None, Some(v)) if !crate::text::is_blank(&v) => (v, PORT_VAR),
         _ => return Ok(DEFAULT_PORT),
     };
     match text.trim().parse::<u16>() {

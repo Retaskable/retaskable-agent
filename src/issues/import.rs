@@ -96,7 +96,7 @@ pub async fn issues_job(
         Ok(p) => p,
         Err(refused) => return refused,
     };
-    if project.repo_path.trim().is_empty() {
+    if crate::text::is_blank(&project.repo_path) {
         return Outcome::refused("This computer has no checkout of the project to read issues for.");
     }
     let src = source(project, gh, keys, site(&spec.args), provider);

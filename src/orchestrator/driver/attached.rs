@@ -45,7 +45,7 @@ pub(super) async fn notes_with_pictures(
                 .item_commands
                 .answer(project, json!({ "type": "ack", "id": command_id }));
             let text = pictures::with_images(notes.as_deref().unwrap_or(""), &saved.keep());
-            Some((!text.trim().is_empty()).then_some(text))
+            Some((!crate::text::is_blank(&text)).then_some(text))
         }
         Err(e) => nack(format!("{FETCH_FAILED}: {e}")),
     }

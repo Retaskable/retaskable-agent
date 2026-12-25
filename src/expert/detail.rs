@@ -307,8 +307,8 @@ pub fn other(engine: EngineId, ev: &Value, at: i64) -> Option<Vec<SessionEvent>>
                 texts.map(|b| str_of(b, key)).collect::<Vec<_>>().join("\n")
             };
             let words = of("text", "text");
-            let said =
-                (!words.trim().is_empty()).then(|| step(at, EventKind::Text, clip(words.trim(), TEXT_MAX), json!({})));
+            let said = (!crate::text::is_blank(&words))
+                .then(|| step(at, EventKind::Text, clip(words.trim(), TEXT_MAX), json!({})));
             Some(
                 thought(at, &of("thinking", "thinking"), &none)
                     .into_iter()

@@ -146,7 +146,7 @@ fn ready_in(dir: &Path, project: &ProjectConfig, since: Option<&str>) -> Result<
     let head = git(&command, dir, &["rev-parse", "HEAD"])?.trim().to_string();
     let ahead = git(&command, dir, &["rev-list", "--count", &format!("{base}..HEAD")])?;
     let stat = git(&command, dir, &["diff", "--stat", &format!("{base}...HEAD")])?;
-    let changed = ahead.trim() != "0" && !stat.trim().is_empty() && since != Some(head.as_str());
+    let changed = ahead.trim() != "0" && !crate::text::is_blank(&stat) && since != Some(head.as_str());
     let mut ready = Ready {
         head,
         changed,

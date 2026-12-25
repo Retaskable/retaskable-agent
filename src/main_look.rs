@@ -258,7 +258,7 @@ pub async fn main_job(look: &Look<'_>, spec: &JobSpec) -> JobOutcome {
     let (Some(want), Some(sha)) = (spec.arg_str("want"), spec.arg_str("sha")) else {
         return Outcome::refused(UNKNOWN);
     };
-    if look.project.repo_path.trim().is_empty() {
+    if crate::text::is_blank(&look.project.repo_path) {
         return Outcome::refused("This project isn't set up here.");
     }
     let repo = PathBuf::from(&look.project.repo_path);

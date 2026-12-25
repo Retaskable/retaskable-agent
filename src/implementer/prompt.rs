@@ -382,7 +382,7 @@ fn fill_template(
 /// A chore's label and instructions (section 6.7's table): what the kind's session does.
 fn chore_task(chore: &Chore, what: &str) -> Result<(&'static str, String)> {
     // The store's own words for a task (`taskPrompt` in the TypeScript agent) are the instructions as they are.
-    if !chore.instructions.trim().is_empty() {
+    if !crate::text::is_blank(&chore.instructions) {
         return Ok((chore_label(chore.kind), chore.instructions.trim().to_string()));
     }
     let report = if chore.report.is_empty() { what } else { &chore.report };

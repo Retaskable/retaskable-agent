@@ -206,7 +206,11 @@ fn read_list<T: for<'de> Deserialize<'de>>(
     }
     let (out, err, ok) = gh_out(gh, dir, &["api", &path, "--paginate", "--jq", jq], reg)?;
     if !ok {
-        let said = if err.trim().is_empty() { out.trim() } else { err.trim() };
+        let said = if crate::text::is_blank(&err) {
+            out.trim()
+        } else {
+            err.trim()
+        };
         let said: String = crate::text::truncate(said, 500);
         bail!("gh api commits/{}/{what} failed: {said}", crate::text::truncate(sha, 7));
     }

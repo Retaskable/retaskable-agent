@@ -79,7 +79,7 @@ pub async fn issues_finish_job(
     keys: &Arc<dyn Keys>,
     spec: &JobSpec,
 ) -> JobOutcome {
-    if project.repo_path.trim().is_empty() {
+    if crate::text::is_blank(&project.repo_path) {
         return Outcome::refused("This computer has no checkout of the project to finish issues for.");
     }
     run_finish(spec, &|provider| source(project, gh, keys, None, provider)).await

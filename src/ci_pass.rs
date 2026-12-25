@@ -471,7 +471,7 @@ impl Pass<'_> {
     async fn why_red(&self, facts: &CiFacts, ci: Option<&CiNow>) -> String {
         // The store's account of this red run (`next.ci`: the check names, failing lines and last lines of each log, and
         // the log comment's link) is the note; this computer reads the host itself only when it sent none.
-        if let Some(c) = ci.filter(|c| !c.excerpt.trim().is_empty()) {
+        if let Some(c) = ci.filter(|c| !crate::text::is_blank(&c.excerpt)) {
             return match c.link.as_deref().filter(|l| !l.is_empty()) {
                 Some(link) => format!("{}\n\nThe run's log comment: {link}", c.excerpt.trim()),
                 None => c.excerpt.trim().to_string(),

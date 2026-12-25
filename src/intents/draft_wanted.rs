@@ -184,7 +184,7 @@ async fn create(cx: &RowCx, spec: Spec, by: &str) -> Result<String, Outcome> {
             .map_err(|e| Outcome::Failed(format!("Couldn't fetch a picture from the shared backlog: {e}")))?;
         request = pictures::with_images(&request, &saved.keep());
     }
-    if request.trim().is_empty() {
+    if crate::text::is_blank(&request) {
         return Err(Outcome::Refused("Describe what the spec should cover.".into()));
     }
     if let Audience::Is(named) = &spec.audience {
@@ -218,7 +218,7 @@ fn queued(request: &str, audience: &Audience, trial: bool, by: &str) -> Value {
     let title = crate::text::truncate_utf16(first, TITLE_MAX);
     let mut args = json!({
         "request": crate::text::truncate_utf16(request.trim(), REQUEST_MAX),
-        "titles": [if title.trim().is_empty() { "Spec draft".to_string() } else { title }],
+        "titles": [if crate::text::is_blank(&title) { "Spec draft".to_string() } else { title }],
         "intake": if trial { json!({ "trial": true, "chat": true }) } else { json!({ "chat": true }) },
     });
     if ideas::accept::is_login(by) {

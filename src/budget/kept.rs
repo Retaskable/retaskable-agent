@@ -73,7 +73,7 @@ pub fn with_budget_text(project_dir: &Path, plan: Option<&str>, with: String) ->
         return with;
     };
     let block = super::text::implementer_text(&b);
-    if with.trim().is_empty() {
+    if crate::text::is_blank(&with) {
         block
     } else {
         format!("{with}\n\n{block}")

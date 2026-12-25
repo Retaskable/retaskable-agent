@@ -530,7 +530,7 @@ fn ci_watch_allow<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Vec<String>,
     Ok(list
         .into_iter()
         .filter_map(|v| v.as_str().map(str::to_owned))
-        .filter(|s| !s.trim().is_empty() && s.chars().count() <= CI_WATCH_ALLOW_LOGIN_MAX)
+        .filter(|s| !crate::text::is_blank(s) && s.chars().count() <= CI_WATCH_ALLOW_LOGIN_MAX)
         .take(CI_WATCH_ALLOW_MAX)
         .collect())
 }

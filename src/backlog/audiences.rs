@@ -128,7 +128,7 @@ pub fn audiences_of(data: &Value) -> Vec<Audience> {
     starters()
         .into_iter()
         .chain(added)
-        .filter(|a| !a.name.trim().is_empty() && seen.insert(a.id.clone()))
+        .filter(|a| !crate::text::is_blank(&a.name) && seen.insert(a.id.clone()))
         .map(|a| {
             let edit = book.edits.get(&a.id);
             apply(a, edit)

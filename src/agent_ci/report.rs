@@ -97,7 +97,7 @@ pub struct Host {
 /// lines and last lines.
 pub fn failure_comment(me: &str, sha: &str, log: &str, why: &Failure) -> String {
     let (lead, excerpt) = ci_logs::comment_log_text(log);
-    let excerpt = if excerpt.trim().is_empty() {
+    let excerpt = if crate::text::is_blank(&excerpt) {
         why.excerpt.clone()
     } else {
         excerpt

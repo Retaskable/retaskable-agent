@@ -152,7 +152,7 @@ pub fn extract_archive(
     if code == Some(0) {
         return Ok(());
     }
-    let said = if stderr.trim().is_empty() { stdout } else { stderr };
+    let said = if crate::text::is_blank(&stderr) { stdout } else { stderr };
     Err(format!("couldn't unpack it: {}", said.trim()))
 }
 

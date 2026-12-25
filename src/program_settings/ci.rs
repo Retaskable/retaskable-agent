@@ -72,7 +72,7 @@ impl Repo {
                     .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'))
         };
         match name.split_once('/') {
-            Some((owner, repo)) if ok(owner) && ok(repo) && !base.trim().is_empty() => Ok(Self {
+            Some((owner, repo)) if ok(owner) && ok(repo) && !crate::text::is_blank(base) => Ok(Self {
                 github_repo: name.to_string(),
                 base_branch: base.trim().to_string(),
             }),
@@ -230,7 +230,7 @@ pub struct Resolved {
 }
 
 fn number(env: &Env, field: &Field, from_file: Option<u32>, default: u32) -> Result<u32> {
-    match env.get(field.env).filter(|v| !v.trim().is_empty()) {
+    match env.get(field.env).filter(|v| !crate::text::is_blank(v)) {
         None => Ok(from_file.unwrap_or(default)),
         Some(v) => v
             .trim()
@@ -241,7 +241,7 @@ fn number(env: &Env, field: &Field, from_file: Option<u32>, default: u32) -> Res
 
 /// Layers `env` over `file`. No repo from either is an error: a runner with nothing to check has misread its setup.
 pub fn resolve(env: &Env, file: &File) -> Result<Resolved> {
-    let repos = match env.get(REPOS.env).filter(|v| !v.trim().is_empty()) {
+    let repos = match env.get(REPOS.env).filter(|v| !crate::text::is_blank(v)) {
         Some(list) => parse_repos(&list)?,
         None => file.repos.clone(),
     };
@@ -324,7 +324,7 @@ pub fn view(env: &Env, dir: &Path) -> Value {
         Err(e) => (File::default(), Some(format!("{e:#}"))),
     };
     let specs = |repos: &[Repo]| repos.iter().map(Repo::spec).collect::<Vec<_>>();
-    let from_env = |field: &Field| env.get(field.env).filter(|v| !v.trim().is_empty());
+    let from_env = |field: &Field| env.get(field.env).filter(|v| !crate::text::is_blank(v));
     let repos = from_env(&REPOS)
         .and_then(|list| parse_repos(&list).ok())
         .map_or_else(|| specs(&file.repos), |r| specs(&r));

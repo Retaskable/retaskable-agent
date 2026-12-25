@@ -156,7 +156,7 @@ pub fn expand_use(s: &str) -> Vec<Vec<String>> {
     }
     parts.push(&inner[start..]);
     let mut out = Vec::new();
-    for p in parts.into_iter().filter(|p| !p.trim().is_empty()) {
+    for p in parts.into_iter().filter(|p| !crate::text::is_blank(p)) {
         for tail in expand_use(p) {
             let mut v = prefix.clone();
             v.extend(tail);

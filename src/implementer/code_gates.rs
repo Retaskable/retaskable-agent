@@ -75,7 +75,7 @@ impl Fences {
         let rest = &t[run..];
         match self.0 {
             Some((open, len)) => {
-                if ch == open && run >= len && rest.trim().is_empty() {
+                if ch == open && run >= len && crate::text::is_blank(rest) {
                     self.0 = None;
                     true
                 } else {

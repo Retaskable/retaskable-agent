@@ -105,7 +105,7 @@ pub fn work_of(task: &TaskInput, kind: ChoreKind, base_sha: Option<&str>) -> Cho
     let label = chore_label(kind);
     let fix = matches!(kind, ChoreKind::PlaytestFix) || task.fix.is_some() || task.subject.starts_with("fix_smoke:");
     let title = match (&task.fix, kind) {
-        (Some(f), _) if !f.title.trim().is_empty() => format!("{label}: {}", f.title.trim()),
+        (Some(f), _) if !crate::text::is_blank(&f.title) => format!("{label}: {}", f.title.trim()),
         _ if fix => format!("{label}: {}", task.subject),
         (_, ChoreKind::FixMain) => format!("{label}: main's checks failing"),
         _ => format!("{label}: finding something worth doing"),

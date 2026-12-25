@@ -191,7 +191,7 @@ impl ProjectLoop {
         if hold {
             return refuse(self, "This computer is paused, so it didn't start a build.".into());
         }
-        if self.project.play_command.trim().is_empty() {
+        if crate::text::is_blank(&self.project.play_command) {
             return refuse(self, NO_COMMAND.into());
         }
         if self
