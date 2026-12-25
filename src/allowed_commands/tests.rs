@@ -513,3 +513,17 @@ fn who_changed_it_is_the_latest_command_edit_else_whoever_saved_last() {
     r.updated_by = None;
     assert_eq!(changed_by(&r), None);
 }
+
+#[test]
+fn each_engine_is_its_own_line_new_removed_or_unchanged() {
+    let lines = command_lines(&[CommandChange {
+        field: "engines".into(),
+        before: Some(json!({"allow": ["cursor", "pi"]})),
+        after: Some(json!({"allow": ["cursor", "codex"]})),
+    }]);
+    let got: Vec<(&str, &str)> = lines.iter().map(|l| (l.command.as_str(), l.status.as_str())).collect();
+    assert_eq!(
+        got,
+        [("allow cursor", ""), ("allow codex", "new"), ("allow pi", "removed")]
+    );
+}

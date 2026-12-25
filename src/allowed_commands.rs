@@ -293,17 +293,20 @@ pub fn command_lines(changes: &[CommandChange]) -> Vec<CommandLine> {
     for c in changes {
         let before = command_pairs(&c.field, c.before.as_ref());
         let after = command_pairs(&c.field, c.after.as_ref());
-        for (kind, command) in &after {
-            let was = before.iter().find(|(k, _)| k == kind);
-            let status = match was {
+        // The engines are a list of one-word commands with no kind to tell them apart, so each is its own command.
+        let same = |(k, cmd): &(String, String), (k2, cmd2): &(String, String)| {
+            if c.field == "engines" { cmd == cmd2 } else { k == k2 }
+        };
+        for pair in &after {
+            let status = match before.iter().find(|b| same(b, pair)) {
                 None => "new",
-                Some((_, b)) if b != command => "changed",
+                Some((_, b)) if *b != pair.1 => "changed",
                 _ => "",
             };
-            out.push(line(&c.field, kind, command, status));
+            out.push(line(&c.field, &pair.0, &pair.1, status));
         }
-        for (kind, command) in before.iter().filter(|(k, _)| !after.iter().any(|(a, _)| a == k)) {
-            out.push(line(&c.field, kind, command, "removed"));
+        for pair in before.iter().filter(|b| !after.iter().any(|a| same(a, b))) {
+            out.push(line(&c.field, &pair.0, &pair.1, "removed"));
         }
     }
     out
