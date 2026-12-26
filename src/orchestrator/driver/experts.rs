@@ -369,6 +369,8 @@ struct Cx<'a> {
     woke: bool,
     /// This computer takes no expert sessions (agent-settings.md section 3.1): a start is refused.
     no_experts: bool,
+    /// The latest setup checks' word on Claude's sign-in and pi, for where a new session starts (`expert_pick`).
+    checked: crate::engines::start_rules::Checked,
 }
 
 impl Cx<'_> {
@@ -590,6 +592,7 @@ impl ProjectLoop {
             ships: self.takes_tasks,
             woke: shared.links.work.take(&self.id, crate::work_signal::Wake::ExpertQueue),
             no_experts: shared.links.expert_only.no_experts(),
+            checked: crate::engines::start_rules::Checked::of(&shared.links.checks),
         };
         let mut saved = ex.owed.clone();
         drive::restore(&cx, &mut ex).await;
@@ -640,11 +643,12 @@ async fn command(cx: &Cx<'_>, ex: &mut Experts, pool: &mut LanePool, cmd: &Exper
             engine,
             model,
         } => {
-            let on = (*engine, model.clone());
+            let on = crate::engines::start_rules::expert_pick((*engine, model.clone()), cx.checked);
             start(cx, ex, pool, &cmd.by, request, continue_from.as_deref(), on).await
         }
         ExpertAction::Drive { request, engine, model } => {
-            drive::start(cx, ex, pool, &cmd.by, request, (*engine, model.clone())).await
+            let on = crate::engines::start_rules::expert_pick((*engine, model.clone()), cx.checked);
+            drive::start(cx, ex, pool, &cmd.by, request, on).await
         }
         ExpertAction::Say {
             item,
