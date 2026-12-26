@@ -24,7 +24,7 @@ use crate::backlog::runs::{
 use crate::config::ProjectConfig;
 use crate::config::{Engine, EngineChoiceConfig, OnOff};
 use crate::engines::start_rules::{
-    engine_now, engines_out, engines_out_for_fall_over, engines_used_here, lane_may_start,
+    Checked, engine_now, engines_out, engines_out_for_fall_over, engines_used_here, lane_may_start,
 };
 use crate::engines::{EngineId, Role, engine_for, program_of, start_engine};
 use crate::lane_pool::LanePool;
@@ -766,12 +766,14 @@ impl ProjectLoop {
     /// Which engines are out now and which this computer runs
     /// (docs/specs/engines/03-choosing-the-engine.md sections 3.2 and 3.5).
     fn start_rules(&self, pool: &LanePool, shared: &Shared<'_>, now: Instant) -> StartRules {
-        let out = engines_out(shared.engine_limits, *shared.claude_signed_out_until, now);
-        let fall = engines_out_for_fall_over(shared.engine_limits, *shared.claude_signed_out_until, now);
+        let checked = Checked::of(&shared.links.checks);
+        let out = engines_out(shared.engine_limits, *shared.claude_signed_out_until, checked, now);
+        let fall = engines_out_for_fall_over(shared.engine_limits, *shared.claude_signed_out_until, checked, now);
         let used = engines_used_here(
             &shared.links.engine_choice,
             self.project.engines.as_ref(),
             pool.rules().lanes,
+            checked,
         );
         StartRules {
             out,

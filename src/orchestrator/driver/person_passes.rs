@@ -8,7 +8,7 @@ use futures_util::FutureExt;
 
 use super::panic::panic_message;
 use super::{Machine, Shared};
-use crate::engines::start_rules::engines_out;
+use crate::engines::start_rules::{Checked, engines_out};
 use crate::engines::{Role, engine_for, program_of};
 
 impl Machine {
@@ -189,7 +189,12 @@ impl Machine {
             if on {
                 let token = self.links.store_token().await.ok().flatten();
                 // Judging and reruns go on through a pause; a fix session or a push of main doesn't (the store asks again).
-                let out = engines_out(&self.engine_limits, self.claude_signed_out_until, now);
+                let out = engines_out(
+                    &self.engine_limits,
+                    self.claude_signed_out_until,
+                    Checked::of(&self.links.checks),
+                    now,
+                );
                 let engine = program_of(engine_for(
                     &self.links.engine_choice,
                     lp.project.engines.as_ref(),

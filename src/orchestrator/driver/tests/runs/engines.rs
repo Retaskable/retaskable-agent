@@ -57,14 +57,47 @@ async fn a_build_takes_a_cursor_lane_when_claude_is_signed_out_and_claude_lanes_
     assert!(lane(&rig, &starter), "Claude's lane first");
 }
 
-/// Claude at its usage limit holds a plan or build.
+/// Claude at its usage limit holds a plan or build when there's no pi here to fall over to.
 #[tokio::test]
 async fn at_the_limit_runs_are_held() {
     let (mut rig, script) = setup(1).await;
     both_engines(&mut rig, json!({ "default": "claude" }));
+    rig.machine.links.checks.lock().unwrap().as_mut().unwrap().pi = None;
     let starter = FakeRuns::new(&[RunKind::Build, RunKind::Plan]);
     start_rules_pass(&mut rig, &starter, &[crate::engines::EngineId::Claude], false).await;
     assert!(script.lock().unwrap().args("run_take").is_empty());
+}
+
+/// Claude out with pi passing here: the runs go to pi rather than wait.
+#[tokio::test]
+async fn with_claude_out_runs_fall_over_to_pi() {
+    let (mut rig, script) = setup(1).await;
+    both_engines(&mut rig, json!({ "default": "claude" }));
+    let starter = FakeRuns::new(&[RunKind::Build, RunKind::Plan]);
+    start_rules_pass(&mut rig, &starter, &[crate::engines::EngineId::Claude], false).await;
+    let takes = script.lock().unwrap().args("run_take");
+    assert_eq!(takes[0]["agent"]["uses"]["build"], "pi");
+    assert_eq!(takes[0]["agent"]["uses"]["plan"], "pi");
+}
+
+/// The setup checks finding Claude signed out count as out, with no session having failed yet.
+#[tokio::test]
+async fn claude_found_signed_out_falls_over_to_pi() {
+    let (mut rig, script) = setup(1).await;
+    both_engines(&mut rig, json!({ "default": "claude" }));
+    rig.machine
+        .links
+        .checks
+        .lock()
+        .unwrap()
+        .as_mut()
+        .unwrap()
+        .claude_signed_in
+        .ok = Some(false);
+    let starter = FakeRuns::new(&[RunKind::Build]);
+    start_rules_pass(&mut rig, &starter, &[], false).await;
+    let takes = script.lock().unwrap().args("run_take");
+    assert_eq!(takes[0]["agent"]["uses"]["build"], "pi");
 }
 
 /// `run_take` after one `run_passes` on a `runs` project that has the two engines.

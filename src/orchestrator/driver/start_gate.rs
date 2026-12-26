@@ -5,7 +5,9 @@ use std::time::Instant;
 
 use super::Shared;
 use super::project::ProjectLoop;
-use crate::engines::start_rules::{engine_now, engines_out, engines_out_for_fall_over, engines_used_here, may_start};
+use crate::engines::start_rules::{
+    Checked, engine_now, engines_out, engines_out_for_fall_over, engines_used_here, may_start,
+};
 use crate::engines::{EngineId, Role, engine_for, program_of};
 use crate::lane_pool::LanePool;
 use crate::orchestrator::{Action, decide_where};
@@ -25,10 +27,11 @@ impl StartGate {
 
     /// `new`, for a pass that knows the computer's lane count but holds no pool.
     pub(super) fn for_lanes(lp: &ProjectLoop, lanes: u32, shared: &Shared<'_>) -> StartGate {
-        let used = engines_used_here(&shared.links.engine_choice, lp.project.engines.as_ref(), lanes);
+        let checked = Checked::of(&shared.links.checks);
+        let used = engines_used_here(&shared.links.engine_choice, lp.project.engines.as_ref(), lanes, checked);
         let now = Instant::now();
-        let out = engines_out(shared.engine_limits, *shared.claude_signed_out_until, now);
-        let fall = engines_out_for_fall_over(shared.engine_limits, *shared.claude_signed_out_until, now);
+        let out = engines_out(shared.engine_limits, *shared.claude_signed_out_until, checked, now);
+        let fall = engines_out_for_fall_over(shared.engine_limits, *shared.claude_signed_out_until, checked, now);
         StartGate { used, out, fall }
     }
 
