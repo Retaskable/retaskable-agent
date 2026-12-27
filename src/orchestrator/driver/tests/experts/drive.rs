@@ -256,7 +256,7 @@ fn told(x: &Ex, words: &str) -> usize {
 }
 
 #[tokio::test]
-async fn a_message_to_a_change_being_merged_waits_and_one_to_a_finished_ticket_is_given_back() {
+async fn each_message_to_a_change_being_merged_waits_once_and_one_to_a_finished_ticket_is_given_back() {
     let mut x = drive().await;
     sent(&mut x).await;
     *x.st.take_refused.lock().unwrap() = Some("drive-fix-it is being merged");
@@ -267,6 +267,11 @@ async fn a_message_to_a_change_being_merged_waits_and_one_to_a_finished_ticket_i
         (told(&x, "waits"), x.jobs().len(), x.st.rows.lock().unwrap().len()),
         (1, 2, 1)
     );
+    // Another message meanwhile is told too, once.
+    x.say("m2", TICKET, "and this", false);
+    x.until("the second note", |x| told(x, "waits") == 2).await;
+    x.quiet().await;
+    assert_eq!(told(&x, "waits"), 2);
     // It merged: the session lets its lane go, and nothing is deleted on the host.
     *x.st.take_refused.lock().unwrap() = Some("drive-fix-it is finished. Start another session from it.");
     x.until("the session's end", |x| x.expert(TICKET).is_none()).await;
