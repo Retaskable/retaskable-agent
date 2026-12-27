@@ -91,6 +91,8 @@ pub(super) struct Drive {
     was: Option<String>,
     /// When the store last refused a turn for the person's message, which stays queued.
     refused: Option<Instant>,
+    /// The last queued message the person was told waits: each one they send meanwhile is told once.
+    waits_told: Option<String>,
     over: Option<Over>,
 }
 
@@ -407,19 +409,24 @@ pub(super) async fn may_start(cx: &Cx<'_>, id: &str, s: &mut Session, pool: &mut
             d.token = Some(run.token);
             d.carry_on = false;
             d.refused = None;
+            d.waits_told = None;
             keep(cx, id, s, Some(&asked));
             true
         }
         Err(e) => {
-            // Merging, paused, or out of reach: the message waits, and the person is told once.
-            let first = d.refused.replace(Instant::now()).is_none();
+            // Merging, paused, or out of reach: the message waits, and the person is told once for each they send.
+            d.refused = Some(Instant::now());
+            let latest = s.queue.last().map(|q| q.id.clone());
+            let new = latest.is_some() && d.waits_told != latest;
+            d.waits_told = latest;
             d.over = over(&e);
             match d.over {
                 Some(_) => cx.note(id, &s.lease, &format!("Your message wasn't sent: {e}")).await,
-                None if first && e.is_conflict() => {
+                None if new && e.is_conflict() => {
                     cx.note(id, &s.lease, &format!("Your message waits: {e}")).await;
                 }
-                None => tracing::warn!("{}: Direct Drive {id}: the turn couldn't be taken: {e}", cx.id),
+                None if new => tracing::warn!("{}: Direct Drive {id}: the turn couldn't be taken: {e}", cx.id),
+                None => tracing::debug!("{}: Direct Drive {id}: the turn still couldn't be taken: {e}", cx.id),
             }
             false
         }

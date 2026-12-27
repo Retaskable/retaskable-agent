@@ -21,7 +21,7 @@ A Direct Drive ticket is an ordinary ticket on the board that one session on one
 
 - A run covers the turn, the checks, the review and opening the change. A message the person sends meanwhile is the next turn on the same run, read before anything goes on.
 - An end is kept and sent again every 5 s until the store has taken it, so a store that can't be reached loses nothing.
-- A message the store refuses for now (the change is being merged, the project is paused) stays queued, the person is told once, and it is tried again each minute. A finished ticket gives it back in words.
+- A message the store refuses for now (the change is being merged, the project is paused) stays queued, the person is told once for each message they send meanwhile, and it is tried again each minute; the agent's log says so once too, not at every try. A finished ticket gives it back in words.
 - None begins before the start's `runs_drop` went through: that ends every run this computer had.
 
 ## 2. What follows a turn
