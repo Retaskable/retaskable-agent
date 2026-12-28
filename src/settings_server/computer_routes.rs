@@ -57,10 +57,10 @@ pub(super) async fn get_computer(State(settings): State<Arc<SettingsServer>>, he
     if settings.authenticate(&headers).is_none() {
         return unauthorized("Sign in first.");
     }
-    match computer(&settings) {
-        Ok(c) => Json(c.json()).into_response(),
-        Err(r) => *r,
-    }
+    // With no desktop (a server, Docker) there is nothing to switch: every one is `null`, and the page hides the card.
+    let none =
+        || json!({ "startAtLogin": null, "startAtLoginLabel": "Start at login", "keepAwake": null, "logFile": null });
+    Json(settings.computer.get().map_or_else(none, |c| c.json())).into_response()
 }
 
 #[derive(Deserialize)]

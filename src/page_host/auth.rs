@@ -22,10 +22,10 @@ const FAILURES_BEFORE_A_WAIT: u32 = 5;
 const FIRST_WAIT_SECS: u64 = 60;
 const MAX_WAIT_SECS: u64 = 60 * 60;
 
-#[derive(Clone)]
+#[derive(Clone, serde::Serialize, serde::Deserialize)]
 pub(crate) struct Session {
     pub(crate) csrf: String,
-    expires_at: u64,
+    pub(super) expires_at: u64,
 }
 
 #[derive(Default)]
@@ -105,13 +105,18 @@ impl PageHost {
         let cookie = random_hex(32);
         let csrf = random_hex(32);
         let expires_at = (self.now)() + SESSION_TTL_SECS;
-        self.state.lock().unwrap().sessions.insert(
-            cookie.clone(),
+        let mut state = self.state.lock().unwrap();
+        state.sessions.retain(|_, s| s.expires_at > (self.now)());
+        state.sessions.insert(
+            super::kept::id_of(&cookie),
             Session {
                 csrf: csrf.clone(),
                 expires_at,
             },
         );
+        if let Err(e) = super::kept::save(&self.dir, self.port, &state.sessions) {
+            tracing::warn!("this page's sign-in won't outlast a restart: {e}");
+        }
         (cookie, csrf)
     }
 
@@ -123,7 +128,7 @@ impl PageHost {
 
     pub(crate) fn authenticate(&self, headers: &HeaderMap) -> Option<Session> {
         let cookie_header = headers.get(header::COOKIE)?.to_str().ok()?;
-        let token = parse_cookie(cookie_header, &self.cookie_name())?;
+        let token = super::kept::id_of(&parse_cookie(cookie_header, &self.cookie_name())?);
         let now = (self.now)();
         let mut state = self.state.lock().unwrap();
         let session = state.sessions.get(&token)?.clone();

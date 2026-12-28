@@ -22,7 +22,7 @@ const GH_REPLY: &str = "HTTP/2.0 200 OK\r\nX-Oauth-Scopes: repo, workflow, read:
 
 // ---- The steps as logic ----
 
-fn done_facts() -> Facts {
+pub(super) fn done_facts() -> Facts {
     Facts {
         computer: "box".into(),
         can_act: true,
@@ -34,6 +34,7 @@ fn done_facts() -> Facts {
             runner: Some(true),
             ..LinkFacts::default()
         },
+        choice: super::choose_tests::chosen(crate::config::Engine::Claude),
         github: GithubFacts {
             token: Token::Saved,
             check: Some(Ok(GhOk {
@@ -65,7 +66,7 @@ fn done_facts() -> Facts {
     }
 }
 
-fn state_of(f: &Facts, id: &str) -> (State, Step) {
+pub(super) fn state_of(f: &Facts, id: &str) -> (State, Step) {
     let all = steps(f);
     let step = all.into_iter().find(|s| s.id == id).unwrap();
     (step.state, step)
@@ -76,7 +77,7 @@ fn everything_in_place_is_complete_and_has_no_current_step() {
     let all = steps(&done_facts());
     assert!(complete(&all));
     assert_eq!(current(&all), None);
-    assert_eq!(all.len(), 7);
+    assert_eq!(all.len(), 8);
 }
 
 #[test]
@@ -274,7 +275,7 @@ fn ci_checks_the_runner_its_link_its_token_and_docker_and_can_be_off() {
     assert!(state_of(&f, "ci").1.todo.unwrap().contains("GitHub token"));
     f.ci.token = Some("x".into());
     f.ci.linked = false;
-    assert!(state_of(&f, "ci").1.todo.unwrap().contains("step 1"));
+    assert!(state_of(&f, "ci").1.todo.unwrap().contains("Link step"));
     f.ci.state = "stopped".into();
     assert_eq!(state_of(&f, "ci").0, State::Failed);
     f.ci.state = "notInstalled".into();
@@ -356,6 +357,10 @@ impl Stub {
 }
 
 impl Probes for Stub {
+    fn engines(&self) -> BoxFuture<'static, Vec<super::choose::EngineFound>> {
+        let found = super::choose_tests::found();
+        Box::pin(async move { found })
+    }
     fn gh_user(&self) -> BoxFuture<'static, Result<String, String>> {
         self.asked.lock().unwrap().push("gh_user");
         let out = self.gh.lock().unwrap().clone();
@@ -381,8 +386,8 @@ impl Probes for Stub {
     }
 }
 
-struct Rig {
-    dir: tempfile::TempDir,
+pub(super) struct Rig {
+    pub(super) dir: tempfile::TempDir,
     settings: Arc<SettingsServer>,
     app: Router,
     cookie: String,
@@ -404,7 +409,7 @@ fn secrets_in(dir: &std::path::Path) -> Arc<Secrets> {
     ))
 }
 
-async fn rig() -> Rig {
+pub(super) async fn rig() -> Rig {
     let dir = tempfile::tempdir().unwrap();
     let settings = settings_with_network(dir.path(), false, None);
     settings.set_secrets(secrets_in(dir.path()));
@@ -423,7 +428,7 @@ async fn rig() -> Rig {
 }
 
 impl Rig {
-    async fn get(&self, path: &str) -> Value {
+    pub(super) async fn get(&self, path: &str) -> Value {
         let res = self
             .app
             .clone()
@@ -439,7 +444,7 @@ impl Rig {
         json_body(res).await
     }
 
-    async fn post(&self, path: &str, body: Value) -> (StatusCode, Value) {
+    pub(super) async fn post(&self, path: &str, body: Value) -> (StatusCode, Value) {
         self.post_via(&self.app, path, body).await
     }
 
@@ -461,7 +466,7 @@ impl Rig {
     }
 }
 
-fn step<'a>(view: &'a Value, id: &str) -> &'a Value {
+pub(super) fn step<'a>(view: &'a Value, id: &str) -> &'a Value {
     view["steps"]
         .as_array()
         .unwrap()
@@ -477,7 +482,7 @@ async fn a_wiped_computer_shows_every_step_needing_the_person_and_asks_for_a_sig
     *r.stub.gh.lock().unwrap() = Err("gh isn't signed in".into());
     let view = r.get("/api/wizard").await;
     assert_eq!(view["complete"], false);
-    assert_eq!(view["current"], "link");
+    assert_eq!(view["current"], "choose");
     assert_eq!(step(&view, "link")["state"], "needs");
     assert_eq!(step(&view, "link")["data"]["target"], "production");
     assert_eq!(step(&view, "github")["state"], "needs");

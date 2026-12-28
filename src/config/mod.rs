@@ -23,9 +23,9 @@ pub use base_branch::{checkout_default_branch, resolve_base_branches};
 pub use concurrency::ModelConcurrency;
 pub use machine::{
     CloudConfig, CursorModels, DEFAULT_EXPERT_IDLE_MINUTES, DEFAULT_PORT, Engine, EngineChoiceConfig, LaneEngine,
-    MachineConfig, ModelsConfig, RoleEngines, ci_slots, collapse_engine_choice, cursor_models, engine_choice,
-    expert_only, lanes, no_experts, no_experts_set, poll_interval_sec, port, releases_switch, tier_models, trust,
-    was_local,
+    MachineConfig, ModelsConfig, RoleEngines, ci_slots, ci_slots_set, collapse_engine_choice, cursor_models,
+    engine_choice, expert_ci, expert_only, lanes, no_experts, no_experts_set, poll_interval_sec, port, releases_switch,
+    tier_models, trust, was_local,
 };
 pub(crate) use machine::{
     ci_slots_in_range, parse_engine, poll_interval_in_range, port_in_range, valid_cursor_model_name,

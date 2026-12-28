@@ -7,7 +7,9 @@ use std::time::Duration;
 use futures_util::future::BoxFuture;
 use serde_json::Value;
 
+use super::choose::EngineFound;
 use super::steps::ClaudeStatus;
+use crate::config::Engine;
 use crate::env::Env;
 
 const LIMIT: Duration = Duration::from_secs(25);
@@ -30,6 +32,8 @@ pub trait Probes: Send + Sync {
     /// within a few seconds, for a computer with no browser of its own (a container). The login keeps waiting for the
     /// person in the background; `claude` then reads as signed in (`claude auth status`) once they finish.
     fn claude_login(&self) -> BoxFuture<'static, Result<Option<String>, String>>;
+    /// Every engine Retaskable can run, with whether it is ready on this computer and the models it lists.
+    fn engines(&self) -> BoxFuture<'static, Vec<EngineFound>>;
     /// Sets git's identity from the account where git has none, and says whose commits these are now.
     fn identity(&self, user: Value) -> Option<String>;
 }
@@ -90,7 +94,60 @@ fn gh_words(out: &Out) -> String {
     )
 }
 
+/// The setup checks' answer for each engine, in the page's order.
+fn engines_found(c: &crate::setup_check::SetupChecks) -> Vec<EngineFound> {
+    use crate::setup_check::SetupCheck;
+    let said = |check: Option<&SetupCheck>, missing: &str| match check {
+        Some(s) if s.ok == Some(true) => Ok(()),
+        Some(s) => Err(match &s.fix {
+            Some(fix) => format!("{}: {fix}", s.detail.trim_end_matches('.')),
+            None => s.detail.clone(),
+        }),
+        None => Err(missing.to_string()),
+    };
+    let claude = if c.claude.ok == Some(true) {
+        &c.claude_signed_in
+    } else {
+        &c.claude
+    };
+    [
+        (Engine::Claude, said(Some(claude), "")),
+        (
+            Engine::Codex,
+            said(c.codex.as_ref(), "Codex isn't installed on this computer."),
+        ),
+        (Engine::Cursor, said(Some(&c.cursor), "")),
+        (
+            Engine::Pi,
+            said(
+                c.pi.as_ref(),
+                "pi isn't installed on this computer: install it from pi.dev.",
+            ),
+        ),
+        (
+            Engine::OpenCode,
+            said(c.opencode.as_ref(), "OpenCode isn't installed on this computer."),
+        ),
+        (
+            Engine::SmartCoder,
+            said(c.smart_coder.as_ref(), "smart-coder isn't installed on this computer."),
+        ),
+    ]
+    .into_iter()
+    .map(|(engine, ready)| EngineFound {
+        engine,
+        ready,
+        models: (c.models.get(&crate::engines::program_of(engine)).cloned()).unwrap_or_default(),
+    })
+    .collect()
+}
+
 impl Probes for RealProbes {
+    fn engines(&self) -> BoxFuture<'static, Vec<EngineFound>> {
+        let env = self.env.clone();
+        Box::pin(async move { engines_found(&crate::setup_check::run_setup_checks(&env).await) })
+    }
+
     fn gh_user(&self) -> BoxFuture<'static, Result<String, String>> {
         Box::pin(async {
             let args = ["api", "-i", "user"];

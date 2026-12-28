@@ -73,6 +73,9 @@ pub struct MachineConfig {
     /// when it isn't a boolean.
     #[serde(default, deserialize_with = "deserialize_lenient")]
     pub expert_only: Option<bool>,
+    /// `expertCi` (agent-settings.md section 3.1): CI runs here too while `expertOnly` is on. Dropped when it isn't a boolean.
+    #[serde(default, deserialize_with = "deserialize_lenient")]
+    pub expert_ci: Option<bool>,
     /// `noExperts` (agent-settings.md section 3.1): this computer takes no expert sessions. Dropped when it isn't a boolean.
     #[serde(default, deserialize_with = "deserialize_lenient")]
     pub no_experts: Option<bool>,
@@ -106,6 +109,7 @@ impl Default for MachineConfig {
             budget: MachineBudget::default(),
             releases: None,
             expert_only: None,
+            expert_ci: None,
             no_experts: None,
             trust: None,
             cloud: CloudConfig::default(),
@@ -486,9 +490,14 @@ pub(crate) fn ci_slots_in_range(n: u32) -> bool {
 /// "CI slots": `RETASKABLE_CI_SLOTS`, a whole number from 0 to 8 (0 turns agent CI off). A file value out of range
 /// is the default, 1.
 pub fn ci_slots(cfg: &ConfigFile, env: &Env) -> u32 {
-    if expert_only(cfg, env) {
+    if expert_only(cfg, env) && !expert_ci(cfg, env) {
         return 0;
     }
+    ci_slots_set(cfg, env)
+}
+
+/// "CI slots" as set, before "Expert sessions only" turns CI off.
+pub fn ci_slots_set(cfg: &ConfigFile, env: &Env) -> u32 {
     env.get("RETASKABLE_CI_SLOTS")
         .and_then(|v| v.parse().ok())
         .filter(|&n| ci_slots_in_range(n))
@@ -522,6 +531,12 @@ pub fn trust(cfg: &ConfigFile, env: &Env) -> Trust {
 /// "Expert sessions only": `RETASKABLE_EXPERT_ONLY` over the file's `expertOnly`.
 pub fn expert_only(cfg: &ConfigFile, env: &Env) -> bool {
     flag(env, "RETASKABLE_EXPERT_ONLY", cfg.machine.expert_only)
+}
+
+/// Whether CI runs here beside "Expert sessions only": `RETASKABLE_EXPERT_CI` over the file's `expertCi`. Off by default,
+/// so a computer set to expert sessions only before this existed still runs no CI.
+pub fn expert_ci(cfg: &ConfigFile, env: &Env) -> bool {
+    flag(env, "RETASKABLE_EXPERT_CI", cfg.machine.expert_ci)
 }
 
 /// "No expert sessions": `RETASKABLE_NO_EXPERTS` over the file's `noExperts`. When "Expert sessions only" is on too,

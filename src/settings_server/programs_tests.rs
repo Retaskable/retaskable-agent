@@ -283,7 +283,7 @@ async fn a_bad_save_is_a_400_and_the_code_agent_unknown_and_absent_programs_are_
         ("ci-runner", json!({"other": 1}), StatusCode::BAD_REQUEST),
         (
             "ci-runner",
-            json!({"secrets": {"CLOUDFLARE_API_TOKEN": "x"}}),
+            json!({"secrets": {"LD_PRELOAD": "x"}}),
             StatusCode::BAD_REQUEST,
         ),
         (

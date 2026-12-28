@@ -160,8 +160,9 @@ fn the_page_saves_a_programs_secret_without_touching_its_own_environment_and_sho
 }
 
 #[test]
-fn a_computer_with_no_key_store_cannot_save_and_nothing_is_written() {
+fn a_computer_with_a_broken_key_cannot_save_and_nothing_is_written() {
     let rig = Rig::new();
+    std::fs::create_dir(rig.root.path().join("secrets.key")).unwrap();
     let page = Secrets::for_page(Owner::CiRunner, rig.root.path(), &Env::empty(), None, &[]);
     assert!(page.save_problem().is_some());
     assert!(

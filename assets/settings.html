@@ -112,8 +112,9 @@
     <h1>This computer</h1>
     <p id="signedOutMessage">
       Open the tray's "Settings&hellip;" link for a fresh one-time link. Or sign in below with the password you
-      set on this page: it is not your Mac's login password, and there is none until you set one here. In Docker,
-      run <code>docker compose logs agent</code> and open the address after "Settings page, open it once with".
+      set on this page: it is not your Mac's login password, and there is none until you set one here. On a
+      computer with no desktop, restart Retaskable and open the address its log gives after "Settings page, open it once with"
+      within 5 minutes (in Docker: <code>docker compose logs agent</code>).
     </p>
     <div id="password-box">
       <label for="password">Password</label>
@@ -641,7 +642,9 @@
   });
 
   function loadExtras() {
-    return Promise.all([loadLink(), loadComputer(), RT.projects.load(), RT.programs.load(true)]);
+    // One card that can't load is not a failed sign-in: say so and keep the page.
+    var part = function (p) { return p.catch(function (e) { if (e.status === 401) throw e; setStatus("Couldn't load part of this page: " + e.message, true); }); };
+    return Promise.all([loadLink(), loadComputer(), RT.projects.load(), RT.programs.load(true)].map(part));
   }
 
   // ---- Now tab (agent-settings.md section 4.5) ----

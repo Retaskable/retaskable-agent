@@ -255,6 +255,7 @@ impl SettingsServer {
         });
         settings["ciSlots"] = json!(config::ci_slots(&cfg, env));
         settings["expertOnly"] = json!(config::expert_only(&cfg, env));
+        settings["expertCi"] = json!(config::expert_ci(&cfg, env));
         settings["noExperts"] = json!(config::no_experts(&cfg, env));
         settings["trust"] = json!(config::trust(&cfg, env).name());
         settings["cursorAllow"] = Self::cursor_allow_json(&cfg, env);
@@ -351,6 +352,7 @@ pub fn router(settings: Arc<SettingsServer>) -> Router {
         .route("/api/backlog/link", get(get_backlog_link))
         .route("/api/profile", get(get_profile))
         .route("/api/wizard", get(wizard::get_wizard))
+        .route("/api/wizard/choose", post(wizard::post_choose))
         .route("/api/wizard/github", post(wizard::post_github))
         .route("/api/wizard/claude", post(wizard::post_claude))
         .route("/api/wizard/claude/test", post(wizard::post_claude_test))

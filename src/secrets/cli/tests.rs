@@ -80,12 +80,13 @@ fn a_value_on_the_command_line_is_refused_and_so_is_an_empty_one() {
 }
 
 #[test]
-fn with_no_key_anywhere_nothing_is_saved_and_no_value_is_asked_for() {
+fn with_no_os_store_a_value_is_saved_under_the_data_folders_own_key_file() {
     let root = tempfile::tempdir().unwrap();
     let s = secrets(root.path(), &Env::empty(), None);
-    let err = run_with(&s, Owner::CodeAgent, &args(&["set", "GH_TOKEN"]), never_asked).unwrap_err();
-    assert!(err.to_string().contains("RETASKABLE_SECRETS_KEY_FILE"), "{err}");
-    assert!(!root.path().join("config.json").exists());
+    run_with(&s, Owner::CodeAgent, &args(&["set", "GH_TOKEN"]), |_| Ok(TOKEN.into())).unwrap();
+    assert!(root.path().join("secrets.key").exists());
+    let config = std::fs::read_to_string(root.path().join("config.json")).unwrap();
+    assert!(!config.contains(TOKEN));
 }
 
 #[test]

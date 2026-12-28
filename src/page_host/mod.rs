@@ -26,6 +26,7 @@ use crate::network::NetworkAccess;
 
 mod auth;
 pub mod docker_trust;
+mod kept;
 mod link;
 mod programs;
 mod secrets;
@@ -88,6 +89,10 @@ impl PageHost {
         access: impl Access + 'static,
     ) -> Self {
         let trusted_gateway = docker_trust::gateway(&env);
+        let state = InnerState {
+            sessions: kept::load(&dir, port, now()),
+            ..InnerState::default()
+        };
         Self {
             dir,
             port,
@@ -99,7 +104,7 @@ impl PageHost {
             }),
             now: Box::new(now),
             access: Box::new(access),
-            state: Mutex::new(InnerState::default()),
+            state: Mutex::new(state),
             program_keys: OnceLock::new(),
             program_links: link::Flows::default(),
             version: OnceLock::new(),
