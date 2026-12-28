@@ -396,7 +396,6 @@ fn a_project_paused_by_the_store_counts_as_paused() {
 struct FakeWindow {
     opened: AtomicUsize,
     settings: Mutex<Vec<String>>,
-    companion: Mutex<bool>,
     closed: AtomicUsize,
     quit_asked: Mutex<bool>,
 }
@@ -410,13 +409,6 @@ impl AppWindow for FakeWindow {
         self.settings.lock().unwrap().push(url.to_string());
         Ok(())
     }
-    fn companion_shown(&self) -> bool {
-        *self.companion.lock().unwrap()
-    }
-    fn companion(&self, show: bool, _agent_link: &str) -> Result<()> {
-        *self.companion.lock().unwrap() = show;
-        Ok(())
-    }
     fn close(&self) {
         self.closed.fetch_add(1, Ordering::SeqCst);
     }
@@ -426,24 +418,10 @@ impl AppWindow for FakeWindow {
 }
 
 #[test]
-fn show_companion_and_hide_companion_toggle_it_through_the_window() {
+fn the_tray_menu_has_no_companion_item() {
     let w = Arc::new(FakeWindow::default());
-    let r = rig_with(true, Some(w.clone()));
-    let text = |r: &Rig| {
-        last(r)
-            .menu
-            .flatten()
-            .into_iter()
-            .find(|i| i.id == "companion")
-            .map(|i| i.text.clone())
-    };
-    assert_eq!(text(&r).as_deref(), Some("Show Companion"));
-    r.agent.click("companion");
-    assert!(*w.companion.lock().unwrap());
-    assert_eq!(text(&r).as_deref(), Some("Hide Companion"));
-    r.agent.click("companion");
-    assert!(!*w.companion.lock().unwrap());
-    assert_eq!(text(&r).as_deref(), Some("Show Companion"));
+    let r = rig_with(true, Some(w));
+    assert!(last(&r).menu.flatten().into_iter().all(|i| i.id != "companion"));
 }
 
 #[test]

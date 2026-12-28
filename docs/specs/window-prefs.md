@@ -52,7 +52,7 @@ All answer `application/json`. Rules for a body: it must be a JSON object (400 o
 - A second borderless window, always on top, no taskbar or task-switcher entry where the platform allows, created unfocused and never given focus by the window (it never brings itself forward, and "Open Retaskable" brings only the main window forward).
 - Geometry: on the main window's monitor; height is `companion.height` logical pixels; `edge` is the bottom or top of the monitor; `width` full is the monitor's width, `card` is 60% of it between 480 and 1000 logical pixels and centred. Tao gives no work area, so the strip is placed against the monitor's edge (a Dock or taskbar can be behind it).
 - It loads the app's `/companion` page through the same protocol, zoomed by `companion.text`. The page marks its root with the attribute `data-companion`; when the window has not seen that attribute after six seconds, or the app files are missing, it shows "Companion is not available in this version of the app." so it is never blank.
-- Opens at start when `companion.startWithApp`; shown and hidden by the route, by the tray item **Show Companion** / **Hide Companion**, or by the prefs. Hidden while the main window is Full screen and shown again when it leaves. Resized and moved at once when `height`, `edge`, `width`, `text` change, or when the main window changes screen. Ends with the window process, and the tray's Quit asks the window to end.
+- Opens at start when `companion.startWithApp`; shown and hidden by the route or by the prefs (the tray no longer has a Companion item, 2026-12-28: the app has no Companion page). Hidden while the main window is Full screen and shown again when it leaves. Resized and moved at once when `height`, `edge`, `width`, `text` change, or when the main window changes screen. Ends with the window process, and the tray's Quit asks the window to end.
 - `hideWhenIdle` is the page's to honour (it knows when there is nothing to show); the window only holds the setting.
 
 ### Companion only
@@ -61,7 +61,7 @@ All answer `application/json`. Rules for a body: it must be a JSON object (400 o
 
 ## 6. The tray
 
-The tray gets **Show Companion** / **Hide Companion** (next to Open Retaskable, only when there is a window). The tray and the window talk by files in the state folder, like the focus request: `window-command` (lines `companion-show`, `companion-hide`, `quit`) written by the tray, taken by the window four times a second; `quit-app` written by the window, taken by the tray. The label follows `companion.on` in `window-prefs.json` while the window runs. With no window open, choosing it opens the window with the Companion shown.
+The tray has no Companion item any more (2026-12-28, asked by @andrewstanbury: the Companion is gone from the app). The window's own Companion code and the `/companion` route remain until the window is simplified.
 
 ## 7. Not done here
 
