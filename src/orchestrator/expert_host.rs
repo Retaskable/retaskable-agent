@@ -199,6 +199,8 @@ async fn run_turn(host: &ClaudeExperts, mut job: ExpertJob) -> Result<TurnEnd> {
             if !root.is_dir() {
                 bail!("the source folder {} isn't there", root.display());
             }
+            let (data, id) = (host.data_dir.clone(), project.id_or_derived());
+            let _ = tokio::task::spawn_blocking(move || left_over::end(&data, &id)).await;
             root
         }
         Some(lane) if job.prepare => prepare(&job, lane).await?,
@@ -269,22 +271,34 @@ async fn run_turn(host: &ClaudeExperts, mut job: ExpertJob) -> Result<TurnEnd> {
         }
     };
     let run = listed.scope(session);
-    let r = tokio::select! {
-        r = run => r?,
-        () = job.stop.notified() => {
-            // The engine by its own process: its command line needn't name the lane, which is how the rest is found.
-            let tree = rx.try_recv().ok();
-            // Never swept in the source root: the person's own editor, servers and terminals run there.
-            let lane = job.lane.map(|_| cwd.clone());
-            let _ = tokio::task::spawn_blocking(move || {
-                if let Some(tree) = tree {
-                    tree.cut();
-                    tree.kill_and_wait(crate::process_tree::KILL_LIMIT);
+    let (mut tree, mut asked, mut _noted) = (None, false, None);
+    let r = {
+        tokio::pin!(run);
+        loop {
+            tokio::select! {
+            r = &mut run => break r?,
+            t = &mut rx, if !asked => {
+                (tree, asked) = (t.ok(), true);
+                if let (None, Some(t)) = (job.lane, &tree) {
+                    _noted = left_over::note(&host.data_dir, &project_id, t);
                 }
-                lane.map(|dir| lanes::kill_processes_in(&dir))
-            })
-            .await;
-            return Ok(TurnEnd::Stopped);
+            }
+            () = job.stop.notified() => {
+                // The engine by its own process: its command line needn't name the lane, which is how the rest is found.
+                let tree = tree.or_else(|| if asked { None } else { rx.try_recv().ok() });
+                // Never swept in the source root: the person's own editor, servers and terminals run there.
+                let lane = job.lane.map(|_| cwd.clone());
+                let _ = tokio::task::spawn_blocking(move || {
+                    if let Some(tree) = tree {
+                        tree.cut();
+                        tree.kill_and_wait(crate::process_tree::KILL_LIMIT);
+                    }
+                    lane.map(|dir| lanes::kill_processes_in(&dir))
+                })
+                .await;
+                return Ok(TurnEnd::Stopped);
+            }
+            }
         }
     };
     if r.subtype == "interrupted" {
@@ -613,6 +627,7 @@ impl ExpertHost for ClaudeExperts {
     }
 }
 
+mod left_over;
 #[cfg(test)]
 mod live_tests;
 #[cfg(test)]

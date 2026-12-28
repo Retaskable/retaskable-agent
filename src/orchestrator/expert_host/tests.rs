@@ -621,3 +621,40 @@ async fn a_turn_in_the_source_root_leaves_its_git_and_the_persons_processes_alon
     assert_eq!(state(), before);
     assert!(!worktrees(&project).exists(), "no lane was made");
 }
+
+/// An agent killed mid-turn leaves its engine running in the source root: the next turn there ends that one first, and
+/// leaves a process alone that only has its id.
+#[cfg(unix)]
+#[tokio::test]
+async fn the_engine_a_killed_agent_left_in_the_source_root_is_ended_and_no_other() {
+    use crate::process_tree::ProcessTree;
+    let data = tempfile::tempdir().unwrap();
+    let start = || {
+        let mut c = tokio::process::Command::new("sleep");
+        c.arg("30").kill_on_drop(true);
+        ProcessTree::prepare(&mut c);
+        c.spawn().unwrap()
+    };
+    let (mut left, mut other) = (start(), start());
+    let tree = ProcessTree::join(&left).unwrap();
+    // The agent dies: nothing takes the note away.
+    std::mem::forget(super::left_over::note(data.path(), "p", &tree).unwrap());
+    super::left_over::end(data.path(), "p");
+    let gone = tokio::time::timeout(std::time::Duration::from_secs(5), left.wait()).await;
+    assert!(gone.is_ok(), "the engine left behind still runs");
+    let file = paths::project_dir(data.path(), "p").join("source-root-engine.txt");
+    assert!(!file.exists());
+
+    std::fs::write(&file, format!("{} Thu Jan  1 00:00:00 1970", other.id().unwrap())).unwrap();
+    super::left_over::end(data.path(), "p");
+    assert!(
+        other.try_wait().unwrap().is_none(),
+        "another process with its id was ended"
+    );
+    drop(super::left_over::note(
+        data.path(),
+        "p",
+        &ProcessTree::join(&other).unwrap(),
+    ));
+    assert!(!file.exists(), "the note outlived its turn");
+}
