@@ -6,7 +6,8 @@
 //!    environment or a secret.
 //! 3. The OS credential store (Windows Credential Manager, macOS Keychain, the Secret Service), service
 //!    `retaskable-secrets-key`, account a stable id of the data folder. The key is made there on the first save.
-//! 4. None of these: secrets can't be saved, and the page says why.
+//! 4. None of these (Linux with no Secret Service): `secrets.key` in the data folder, a key file as in 1, beside the
+//!    `credentials.json` that such a computer's link tokens are already in.
 //!
 //! A key that can't be read means every saved secret reads as unreadable; nothing falls back to plaintext.
 use std::path::{Path, PathBuf};
@@ -24,6 +25,8 @@ use crate::text::is_blank;
 /// The OS credential store's service for the data key.
 pub const KEY_SERVICE: &str = "retaskable-secrets-key";
 pub const KEY_FILE_VAR: &str = "RETASKABLE_SECRETS_KEY_FILE";
+/// The key file's name in the data folder, on a computer with no OS credential store.
+pub const DEFAULT_KEY_FILE: &str = "secrets.key";
 pub const KEY_VAR: &str = "RETASKABLE_SECRETS_KEY";
 
 /// The OS credential store account for the data folder `dir`: a hash of its absolute path, so two data folders on one
@@ -45,7 +48,6 @@ enum Source {
     },
     /// Named but unusable; the message says how, with no key in it.
     Broken(String),
-    NoKey,
 }
 
 pub struct Keys {
@@ -77,7 +79,7 @@ impl Keys {
                 store,
                 account: account_for(dir),
             },
-            None => Source::NoKey,
+            None => from_file(&dir.join(DEFAULT_KEY_FILE)),
         }
     }
 
@@ -86,7 +88,6 @@ impl Keys {
     pub fn for_reading(&self) -> Result<Option<DataKey>, String> {
         match &self.source {
             Source::Given(key) => Ok(Some(key.clone())),
-            Source::NoKey => Ok(None),
             // No file at start: look again, since this process's first save or another program sharing the data folder
             // (the CI runner in Docker) may have made it since. Once read it is kept.
             Source::FileToMake(file) => {
@@ -148,7 +149,6 @@ impl Keys {
                 *lock(&self.cached) = Some(key.clone());
                 Ok(key)
             }
-            Source::NoKey => Err(no_key_note()),
             // `for_reading` already answered these.
             Source::Given(key) => Ok(key.clone()),
             Source::Broken(why) => Err(why.clone()),
@@ -159,17 +159,9 @@ impl Keys {
     pub fn save_problem(&self) -> Option<String> {
         match &self.source {
             Source::Broken(why) => Some(why.clone()),
-            Source::NoKey => Some(no_key_note()),
             _ => None,
         }
     }
-}
-
-fn no_key_note() -> String {
-    format!(
-        "This computer has no OS credential store to keep the key for saved secrets, so they can't be saved here. Set \
-         {KEY_FILE_VAR} (a file holding a 32-byte key as base64, readable by this user only) or {KEY_VAR}, then restart."
-    )
 }
 
 fn from_file(file: &Path) -> Source {

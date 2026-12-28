@@ -238,7 +238,7 @@ const ENGINES: [Engine; 6] = [
     Engine::SmartCoder,
 ];
 
-fn engine_name(e: Engine) -> &'static str {
+pub(super) fn engine_name(e: Engine) -> &'static str {
     match e {
         Engine::Claude => "Claude Code",
         Engine::Cursor => "Cursor",

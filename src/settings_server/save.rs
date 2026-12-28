@@ -153,6 +153,14 @@ impl Saver<'_> {
         Ok(())
     }
 
+    /// agent-settings.md section 3.1: CI beside "Expert sessions only".
+    pub(crate) fn save_expert_ci(&self, on: bool) -> Result<(), SaveError> {
+        config::save_machine_settings(self.dir, |obj| {
+            obj.insert("expertCi".to_string(), json!(on));
+        })?;
+        Ok(())
+    }
+
     /// agent-settings.md section 3.1: "Trust level: Full auto, Guarded auto or Ask each time." Refused while `RETASKABLE_TRUST`
     /// sets it, and for any other word.
     pub(crate) fn validate_trust(&self, word: &str) -> Result<Trust, SaveError> {
@@ -410,6 +418,9 @@ impl Saver<'_> {
         if let Some(n) = update.ci_slots {
             self.save_ci_slots(n)?;
         }
+        if let Some(on) = update.expert_ci {
+            self.save_expert_ci(on)?;
+        }
         if let Some(on) = update.expert_only {
             self.save_expert_only(on)?;
         }
@@ -532,6 +543,8 @@ pub(crate) struct SettingsUpdate {
     pub(super) ci_slots: Option<u32>,
     pub(super) expert_only: Option<bool>,
     pub(super) no_experts: Option<bool>,
+    /// CI too while `expertOnly` is on.
+    pub(super) expert_ci: Option<bool>,
     /// `full`, `guarded` or `ask`.
     pub(super) trust: Option<String>,
     pub(super) engine: Option<String>,

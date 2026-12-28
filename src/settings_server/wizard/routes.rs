@@ -13,7 +13,7 @@ use serde_json::{Value, json};
 use super::gather::CLAUDE_SECRETS;
 use super::one_secret;
 use super::steps::{self, Step};
-use crate::page_host::{ProgramUpdate, bad_request, csrf_ok, internal_error, json_error, unauthorized};
+use crate::page_host::{bad_request, csrf_ok, internal_error, json_error, unauthorized};
 use crate::secrets::fingerprint;
 use crate::settings_server::SettingsServer;
 
@@ -55,7 +55,9 @@ pub(in crate::settings_server) async fn get_wizard(
     let force = ask.fresh.as_deref().is_some_and(|f| f == "1" || f == "true");
     let facts = settings.wizard_facts(can_act, force).await;
     let mut all = steps::steps(&facts);
-    all[0].data["target"] = json!(settings.link_target());
+    if let Some(link) = all.iter_mut().find(|s| s.id == "link") {
+        link.data["target"] = json!(settings.link_target());
+    }
     let complete = steps::complete(&all);
     settings.note_complete(complete);
     Json(json!({
@@ -148,7 +150,7 @@ pub(in crate::settings_server) async fn post_claude(
 }
 
 /// What the page shows right after a save: the step, checked now.
-async fn answer(settings: &SettingsServer, id: &str) -> Response {
+pub(super) async fn answer(settings: &SettingsServer, id: &str) -> Response {
     let facts = settings.wizard_facts(true, true).await;
     let all = steps::steps(&facts);
     let step = all.iter().find(|s| s.id == id).map_or(Value::Null, Step::json);
@@ -204,11 +206,18 @@ pub(in crate::settings_server) async fn post_ci(
     let Ok(CiBody { off }) = serde_json::from_slice(&body) else {
         return bad_request("No JSON body with off true or false.");
     };
-    let mut update = ProgramUpdate::default();
-    update
-        .settings
-        .insert("slots".to_string(), if off { json!(0) } else { Value::Null });
-    match settings.save_program("ci-runner", &update, true) {
+    // Installed beside this program the runner follows this computer's own slots; in Docker it only has its own.
+    if !crate::page_host::docker_trust::enabled(&settings.env) {
+        let cfg = match crate::config::load(&settings.dir) {
+            Ok(cfg) => cfg,
+            Err(e) => return internal_error(&format!("config.json can't be read: {e:#}")),
+        };
+        let update = settings.ci_update(!off, crate::config::expert_only(&cfg, &settings.env), &cfg);
+        if let Err(response) = settings.save_choice(&update) {
+            return *response;
+        }
+    }
+    match settings.save_runner_slots(off) {
         Ok(()) => Json(json!({ "saved": true, "off": off })).into_response(),
         Err(response) => *response,
     }

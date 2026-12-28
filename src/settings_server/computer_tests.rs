@@ -144,7 +144,14 @@ async fn a_change_needs_the_csrf_token_json_and_a_switch_this_computer_has() {
 }
 
 #[tokio::test]
-async fn an_agent_with_no_tray_says_it_cannot() {
+async fn an_agent_with_no_tray_has_nothing_to_switch() {
     let rig = Rig::new(false).await;
-    assert_eq!(rig.get(Some(&rig.cookie)).await.0, StatusCode::INTERNAL_SERVER_ERROR);
+    // An error here once read as a failed sign-in, and the page never opened on a computer with no desktop.
+    let (status, body) = rig.get(Some(&rig.cookie)).await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(body["startAtLogin"].is_null() && body["keepAwake"].is_null() && body["logFile"].is_null());
+    assert_eq!(
+        rig.post(Some(&rig.csrf), r#"{"keepAwake":true}"#).await.0,
+        StatusCode::INTERNAL_SERVER_ERROR
+    );
 }

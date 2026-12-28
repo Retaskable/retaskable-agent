@@ -1,6 +1,6 @@
 //! The setup wizard on the settings page (docs/specs/setup-wizard.md section 3): `GET /api/wizard` reads what this
 //! computer has and says, step by step, what is done, what needs the person and what failed and why; the saves behind
-//! its buttons (`POST /api/wizard/github`, `/claude`, `/claude/test`, `/ci`) are settings changes of the kind the page
+//! its buttons (`POST /api/wizard/choose`, `/github`, `/claude`, `/claude/test`, `/ci`) are settings changes of the kind the page
 //! already makes, behind the same session, CSRF, Host, Origin and this-computer checks. It adds no command and no port:
 //! linking and Add project are the page's own routes. No value of a token is ever in an answer or a log line.
 use std::sync::{Arc, Mutex, OnceLock};
@@ -13,6 +13,9 @@ use super::SettingsServer;
 mod backlog_counts;
 #[cfg(test)]
 mod backlog_tests;
+mod choose;
+#[cfg(test)]
+mod choose_tests;
 mod gather;
 pub mod probes;
 pub mod projects;
@@ -24,6 +27,7 @@ pub mod steps;
 mod tests;
 
 pub(super) use backlog_counts::get_backlog;
+pub(super) use choose::post_choose;
 pub(super) use projects::{get_projects, post_project};
 pub(super) use routes::{
     get_wizard, post_approve, post_ci, post_claude, post_claude_login, post_claude_test, post_github,
@@ -53,6 +57,7 @@ pub struct Wizard {
     probes: OnceLock<Arc<dyn Probes>>,
     github: Mutex<Option<Kept<GithubAnswer>>>,
     claude: Mutex<Option<Kept<ClaudeStatus>>>,
+    engines: Mutex<Option<Kept<Vec<choose::EngineFound>>>>,
     /// Where the Projects step's retaskable.com list comes from (`projects`).
     projects: OnceLock<Arc<dyn projects::ProjectSource>>,
     /// Where a repo's waiting items are counted from (`backlog_counts`).

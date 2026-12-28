@@ -352,8 +352,8 @@ fn lan_headers(host: &str) -> axum::http::HeaderMap {
 }
 
 #[tokio::test]
-async fn with_no_os_store_and_no_key_the_page_says_secrets_cannot_be_saved() {
-    let r = rig(false, None, &[], &[], false);
+async fn with_a_key_that_is_not_one_the_page_says_secrets_cannot_be_saved() {
+    let r = rig(false, Some("short"), &[], &[], false);
     let app = app(r.settings.clone());
     let (cookie, csrf) = sign_in(&app, &r.settings).await;
     let view: Value = serde_json::from_str(&get(&app, &cookie).await.1).unwrap();
@@ -362,10 +362,10 @@ async fn with_no_os_store_and_no_key_the_page_says_secrets_cannot_be_saved() {
         "this computer: the key is what is missing"
     );
     let note = view["secretsNote"].as_str().unwrap();
-    assert!(note.contains("RETASKABLE_SECRETS_KEY_FILE"), "{note}");
+    assert!(note.contains("RETASKABLE_SECRETS_KEY"), "{note}");
     let (status, body) = post(&app, &cookie, &csrf, json!({ "secrets": { "GH_TOKEN": PLANTED } })).await;
     assert_eq!(status, StatusCode::BAD_REQUEST);
-    assert!(body.contains("RETASKABLE_SECRETS_KEY_FILE") && !body.contains(PLANTED));
+    assert!(body.contains("RETASKABLE_SECRETS_KEY") && !body.contains(PLANTED));
     assert_eq!(r.host.get("GH_TOKEN"), None);
 }
 

@@ -3,6 +3,10 @@
 //! check is tested by building the facts it reads. Nothing here ever holds a token.
 use serde_json::{Value, json};
 
+use super::choose::{self, ChoiceFacts};
+use crate::config::Engine;
+use crate::settings_server::status::engine_name;
+
 /// Where a step stands.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum State {
@@ -37,7 +41,7 @@ pub struct Step {
 }
 
 impl Step {
-    fn new(id: &'static str, title: &'static str) -> Self {
+    pub(super) fn new(id: &'static str, title: &'static str) -> Self {
         Self {
             id,
             title,
@@ -50,30 +54,30 @@ impl Step {
         }
     }
 
-    fn done(mut self, detail: impl Into<String>) -> Self {
+    pub(super) fn done(mut self, detail: impl Into<String>) -> Self {
         self.state = State::Done;
         self.detail = detail.into();
         self
     }
 
-    fn summary(mut self, summary: impl Into<String>) -> Self {
+    pub(super) fn summary(mut self, summary: impl Into<String>) -> Self {
         self.summary = summary.into();
         self
     }
 
-    fn needs(mut self, todo: impl Into<String>) -> Self {
+    pub(super) fn needs(mut self, todo: impl Into<String>) -> Self {
         self.state = State::Needs;
         self.todo = Some(todo.into());
         self
     }
 
-    fn failed(mut self, why: impl Into<String>) -> Self {
+    pub(super) fn failed(mut self, why: impl Into<String>) -> Self {
         self.state = State::Failed;
         self.failed = Some(why.into());
         self
     }
 
-    fn data(mut self, data: Value) -> Self {
+    pub(super) fn data(mut self, data: Value) -> Self {
         self.data = data;
         self
     }
@@ -183,6 +187,10 @@ pub struct WaitingCommands {
 pub struct CiFacts {
     /// Slots saved as 0: the person turned it off.
     pub off: bool,
+    /// The runner is a container of its own (docker/compose.yaml), not a program this one starts.
+    pub docker_install: bool,
+    /// The runner is there to be started.
+    pub program: bool,
     /// `running`, `stopped`, `unlinked` or `notInstalled`, as the programs panel says.
     pub state: String,
     pub linked: bool,
@@ -202,6 +210,7 @@ pub struct Facts {
     /// Why this computer can't save anything (the data folder isn't writable, no key to seal with).
     pub storage_problem: Option<String>,
     pub links: LinkFacts,
+    pub choice: ChoiceFacts,
     pub github: GithubFacts,
     pub claude: ClaudeFacts,
     pub projects: ProjectFacts,
@@ -212,6 +221,7 @@ pub struct Facts {
 /// The steps in order, each with its state and words.
 pub fn steps(f: &Facts) -> Vec<Step> {
     let mut all = vec![
+        choose::step(f),
         link_step(f),
         github_step(f),
         claude_step(f),
@@ -226,7 +236,7 @@ pub fn steps(f: &Facts) -> Vec<Step> {
         (true, false) => Step::new("done", "Done").done("Everything this computer needs is set up."),
         // Set up, but a computer whose every project is paused works on nothing: say so plainly.
         (true, true) => Step::new("done", "Done")
-            .done("This computer is set up, but every project is paused, so it is not working on anything yet. Press Start working on it beside a project in step 4.")
+            .done("This computer is set up, but every project is paused, so it is not working on anything yet. Press Start working on it beside a project in the Projects step.")
             .data(json!({ "allPaused": true })),
         (false, _) => Step::new("done", "Done").needs("Finish the steps above."),
     });
@@ -333,6 +343,21 @@ fn token_word(t: Token) -> &'static str {
 }
 
 fn claude_step(f: &Facts) -> Step {
+    let engine = f.choice.engine;
+    if engine != Engine::Claude {
+        let name = engine_name(engine);
+        let step = Step::new("claude", name).data(json!({ "engine": engine.to_string() }));
+        return match f.choice.engine_ready() {
+            Ok(()) => step
+                .done(format!(
+                    "{name} is ready on this computer. It keeps its own sign-in and models."
+                ))
+                .summary("ready"),
+            Err(why) => step.failed(format!(
+                "{why} Then press Check again, or choose another engine in step 1."
+            )),
+        };
+    }
     let step = Step::new("claude", "Claude");
     let c = &f.claude;
     let data = json!({ "saved": c.saved });
@@ -431,9 +456,20 @@ fn ci_step(f: &Facts) -> Step {
     });
     if c.off {
         return step
-            .done("Off: you turned CI off on this computer.")
+            .done("Off on this computer. Pull requests still need their checks from somewhere: another computer running Retaskable's CI, or your own CI such as GitHub Actions. With neither, changes wait and don't merge.")
             .summary("off")
             .data(data);
+    }
+    if c.state == "notInstalled" && !c.docker_install {
+        return if c.program {
+            // Started by this program once a project has checks for it (`sidecars::plan`).
+            step.done("On. It starts by itself once Docker is running and a linked project has an .agent-ci folder on its main branch; until then nothing here checks its pull requests.")
+                .summary("on, waiting for a project with .agent-ci")
+                .data(data)
+        } else {
+            step.needs("The CI runner (retaskable-ci) isn't installed beside this program. Install it, or turn CI off here if something else checks your pull requests.")
+                .data(data)
+        };
     }
     if c.state == "notInstalled" {
         return step
@@ -442,12 +478,16 @@ fn ci_step(f: &Facts) -> Step {
     }
     if c.state == "stopped" {
         return step
-            .failed("The CI runner stopped. See its log: docker compose logs ci.")
+            .failed(if c.docker_install {
+                "The CI runner stopped. See its log: docker compose logs ci."
+            } else {
+                "The CI runner stopped. See runner.log in the ci folder of Retaskable's data folder."
+            })
             .data(data);
     }
     if !c.linked {
         return step
-            .needs("Link the runner in step 1: it has its own link to the shared backlog.")
+            .needs("Link the runner in the Link step: it has its own link to the shared backlog.")
             .data(data);
     }
     let Some(token) = &c.token else {

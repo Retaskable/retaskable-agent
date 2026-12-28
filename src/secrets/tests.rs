@@ -634,17 +634,42 @@ fn a_key_file_that_is_not_a_key_is_refused() {
 }
 
 #[test]
-fn with_no_os_store_and_no_key_secrets_cannot_be_saved_and_the_note_says_so() {
+fn with_no_os_store_and_no_key_the_first_save_makes_the_data_folders_key_file() {
     let rig = Rig::new(&[]);
-    let secrets = Secrets::new(
+    let file = rig.dir.path().join(super::key::DEFAULT_KEY_FILE);
+    let secrets = rig_with_no_store(&rig);
+    assert_eq!(secrets.save_problem(), None);
+    secrets.apply();
+    assert!(!file.exists(), "starting makes no file");
+    save(&secrets, &[("GH_TOKEN", json!(TOKEN))]);
+    let key = std::fs::read_to_string(&file).unwrap();
+    assert!(!rig.config_text().contains(&key) && !rig.config_text().contains(TOKEN));
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        assert_eq!(std::fs::metadata(&file).unwrap().permissions().mode() & 0o777, 0o600);
+    }
+    // The next start reads it back.
+    assert_eq!(state(&rig_with_no_store(&rig), "GH_TOKEN").0, Source::Saved);
+}
+
+fn rig_with_no_store(rig: &Rig) -> Secrets {
+    Secrets::new(
         rig.dir.path(),
         &Env::empty(),
         rig.host.clone(),
         None,
         rig.legacy.clone(),
-    );
+    )
+}
+
+#[test]
+fn a_key_file_that_cannot_be_read_saves_nothing_and_says_so() {
+    let rig = Rig::new(&[]);
+    std::fs::create_dir(rig.dir.path().join(super::key::DEFAULT_KEY_FILE)).unwrap();
+    let secrets = rig_with_no_store(&rig);
     let note = secrets.save_problem().unwrap();
-    assert!(note.contains("RETASKABLE_SECRETS_KEY_FILE") && note.contains("RETASKABLE_SECRETS_KEY"));
+    assert!(note.contains("key file"), "{note}");
     assert_eq!(
         secrets.plan(&changes(&[("GH_TOKEN", json!("x"))])).err().unwrap().0,
         note
@@ -652,8 +677,6 @@ fn with_no_os_store_and_no_key_secrets_cannot_be_saved_and_the_note_says_so() {
     assert_eq!(rig.config_text(), "");
     // Clearing needs no key.
     assert!(secrets.plan(&changes(&[("GH_TOKEN", Value::Null)])).is_ok());
-    secrets.apply();
-    assert_eq!(state(&secrets, "GH_TOKEN"), (Source::Unset, None));
 }
 
 // --- the move from the TypeScript agent ---
@@ -726,6 +749,7 @@ fn an_existing_entry_in_the_config_wins_over_an_old_one() {
 #[test]
 fn with_no_key_to_seal_with_an_old_entry_stays_where_it_is() {
     let rig = Rig::new(&[]);
+    std::fs::create_dir(rig.dir.path().join(super::key::DEFAULT_KEY_FILE)).unwrap();
     let legacy = Arc::new(MemStore::with(&[("GH_TOKEN", TOKEN)]));
     let secrets = Secrets::new(rig.dir.path(), &Env::empty(), rig.host.clone(), None, legacy.clone());
     secrets.apply();

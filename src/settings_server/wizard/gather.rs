@@ -4,13 +4,12 @@
 use serde_json::Value;
 
 use super::steps::{
-    Approve, CiFacts, ClaudeFacts, Facts, GhOk, GithubFacts, LinkFacts, ProjectFacts, ProjectRow, Token,
+    Approve, CiFacts, ClaudeFacts, ClaudeStatus, Facts, GhOk, GithubFacts, LinkFacts, ProjectFacts, ProjectRow, Token,
     WaitingCommands, missing_scopes, parse_gh_user,
 };
 use super::{fresh, keep};
 use crate::link;
 use crate::paths;
-use crate::program_settings::ci as ci_settings;
 use crate::secrets::{SecretState, Source};
 use crate::settings_server::SettingsServer;
 
@@ -165,7 +164,8 @@ impl SettingsServer {
         let held = |url: &str| !url.is_empty() && matches!(self.keychain.get(url), Ok(Some(_)));
 
         let state = row["state"].as_str().unwrap_or("notInstalled").to_string();
-        let off = ci_settings::read(&paths::ci_dir(&self.dir)).is_ok_and(|f| f.slots == Some(0));
+        let off = self.ci_off(&cfg);
+        let docker_install = crate::page_host::docker_trust::enabled(&self.env);
         let runner_linked = row["link"]["linked"] == true;
         let mut links = LinkFacts {
             cloud_name: link::environment_name(&cloud_url).to_string(),
@@ -224,8 +224,18 @@ impl SettingsServer {
             _ if github_ok && !crate::page_host::docker_trust::enabled(&self.env) => Some("gh's own login".to_string()),
             _ => None,
         };
+        let beside = std::env::current_exe().ok();
         let ci = CiFacts {
             off,
+            docker_install,
+            program: docker_install
+                || crate::sidecars::find_binary(
+                    &crate::sidecars::plan::ci_spec(&self.dir),
+                    &self.env,
+                    beside.as_deref().and_then(std::path::Path::parent),
+                    &self.dir,
+                )
+                .is_some(),
             linked: runner_linked,
             token,
             docker: row["details"]["docker"].as_str().map(str::to_string),
@@ -241,8 +251,17 @@ impl SettingsServer {
     pub(super) async fn wizard_facts(&self, can_act: bool, force: bool) -> Facts {
         let states = self.secrets.get().map(|s| s.states()).unwrap_or_default();
         let github = self.github_facts(&states, force).await;
-        let claude = self.claude_facts(&states, force).await;
         let projects = self.project_facts();
+        let choice = self.choice_facts(!projects.on_computer.is_empty(), force).await;
+        // Another engine runs everything: Claude Code's sign-in is not asked about.
+        let claude = if choice.engine == crate::config::Engine::Claude {
+            self.claude_facts(&states, force).await
+        } else {
+            ClaudeFacts {
+                saved: None,
+                status: ClaudeStatus::SignedOut,
+            }
+        };
         let waiting = self.waiting_commands(&projects);
         let github_ok = matches!(github.check, Some(Ok(_)));
         let (links, ci) = self.link_and_ci(can_act, &projects, github_ok);
@@ -251,6 +270,7 @@ impl SettingsServer {
             can_act,
             storage_problem: self.storage_problem(),
             links,
+            choice,
             github,
             claude,
             projects,

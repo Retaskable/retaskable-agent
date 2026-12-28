@@ -45,7 +45,78 @@
       .then(function () { busy = ""; return load(/:check$/.test(key)); });
   }
 
-  // ---- Step 1: link ----
+  // ---- Step 1: what this computer does ----
+  var form = null;  // what the person has ticked and not saved yet; null follows what is saved
+  var TIERS = [["smart", "Smart", "plans, reviews and Direct Drive"], ["fast", "Fast", "writes the code"], ["cheap", "Cheap", "small lookups"]];
+  function chooseForm(s) {
+    if (form) return form;
+    var d = s.data, engine = d.engine;
+    var ready = d.engines.filter(function (e) { return e.ready; });
+    // Nothing chosen yet and Claude isn't ready here: start on the engine that is.
+    if (s.state !== "done" && ready.length && !ready.some(function (e) { return e.id === engine; })) engine = ready[0].id;
+    form = { engine: engine, models: { smart: d.models.smart, fast: d.models.fast, cheap: d.models.cheap }, drive: d.drive, backlog: d.backlog, ci: d.ci, touched: false };
+    return form;
+  }
+  function chooseBody(s) {
+    var box = h("div", "wz-body"), d = s.data;
+    if (form && !form.touched) form = null;
+    var f = chooseForm(s);
+    var change = function (fn) { return function () { fn(this); f.touched = true; paint(); }; };
+    var off = !view.canAct || busy === "choose";
+    var engine = d.engines.filter(function (e) { return e.id === f.engine; })[0] || { models: [], ready: false };
+
+    box.append(h("strong", "", "Which program and models should run the work?"));
+    var pick = h("select");
+    pick.setAttribute("aria-label", "Engine");
+    d.engines.forEach(function (e) {
+      var o = document.createElement("option");
+      o.value = e.id; o.textContent = e.name + (e.ready ? "" : " (not ready here)");
+      pick.append(o);
+    });
+    pick.value = f.engine; pick.disabled = off;
+    pick.addEventListener("change", change(function (el) { f.engine = el.value; f.models = { smart: "", fast: "", cheap: "" }; }));
+    box.append(h("div", "wz-row", pick, button("Check again", "small", function () { run("choose:check", function () { return Promise.resolve(); }); })));
+    if (!engine.ready && engine.why) box.append(say(engine.why, "bad"));
+    var names = h("datalist");
+    names.id = "wzModels";
+    engine.models.forEach(function (m) { var o = document.createElement("option"); o.value = m; names.append(o); });
+    box.append(names, h("ul", "wz-list", TIERS.map(function (t) {
+      var input = h("input");
+      input.type = "text"; input.value = f.models[t[0]]; input.placeholder = "The engine's default"; input.disabled = off;
+      input.spellcheck = false; input.autocomplete = "off";
+      input.setAttribute("list", "wzModels");
+      input.setAttribute("aria-label", t[1] + " model");
+      input.addEventListener("input", function () { f.models[t[0]] = input.value.trim(); f.touched = true; });
+      return h("li", "", h("span", "wz-title", t[1], h("span", "hint", " " + t[2])), h("div", "wz-row", input));
+    })));
+
+    box.append(h("strong", "", "What should this computer do?"));
+    box.append(h("ul", "wz-list", [
+      ["drive", "Direct Drive", "Sessions you start and steer yourself from retaskable.com or your phone."],
+      ["backlog", "Full Retaskable", "Works through your projects' backlogs by itself, and runs releases."],
+      ["ci", "CI", "Builds and tests pull requests on this computer. Needs Docker."],
+    ].map(function (r) {
+      var cb = h("input");
+      cb.type = "checkbox"; cb.checked = f[r[0]]; cb.disabled = off;
+      cb.addEventListener("change", change(function (el) { f[r[0]] = el.checked; }));
+      return h("li", "", h("label", "", cb, h("span", "", h("strong", "", r[1]), h("br"), h("span", "hint", r[2]))));
+    })));
+    if (!f.ci) box.append(say("Without CI here, your builds won't go through unless something else checks your pull requests: another computer running Retaskable's CI, or your own CI such as GitHub Actions.", "bad"));
+    if (!f.backlog) box.append(say("Without Full Retaskable, this computer won't pick up backlog work or run releases. Another computer has to.", ""));
+    if (!f.drive && !f.backlog) box.append(say("Tick Direct Drive, Full Retaskable or both: with neither, this computer has no work to do.", "bad"));
+    box.append(h("div", "wz-row", button("Save", "primary", function () {
+      run("choose", function () {
+        return post("/api/wizard/choose", { engine: f.engine, models: f.models, drive: f.drive, backlog: f.backlog, ci: f.ci })
+          .then(function () { form = null; setNote("choose", "Saved."); });
+      });
+    }, off || (!f.drive && !f.backlog)),
+    d.restart ? button("Restart Retaskable now", "", function () {
+      run("choose:restart", function () { return post("/api/settings/restart").then(function () { setNote("choose", "Restarting. This page comes back by itself."); }); });
+    }, !view.canAct || !!busy) : null));
+    return box;
+  }
+
+  // ---- Step 2: link ----
   function nextLink(s) {
     var d = s.data;
     if (!d.cloud.linked) return "/api/link/" + encodeURIComponent(d.target || "production");
@@ -93,7 +164,7 @@
     run("link", function () { return post(path); });
   }
 
-  // ---- Step 2: GitHub ----
+  // ---- Step 3: GitHub ----
   function githubUrl() {
     return "https://github.com/settings/tokens/new?scopes=repo,workflow,read:org&description=" +
       encodeURIComponent("Retaskable (" + (view.computer || "this computer") + ")");
@@ -125,9 +196,12 @@
     return box;
   }
 
-  // ---- Step 3: Claude ----
+  // ---- Step 4: Claude, or the engine chosen instead ----
   var claudeLoginUrl = "";
   function claudeBody(s) {
+    if (s.data.engine) {
+      return h("div", "wz-body", h("div", "wz-row", button("Check again", "small", function () { run("claude:check", function () { return Promise.resolve(); }); })));
+    }
     var box = h("div", "wz-body"), kind = "token";
     var pick = h("select"), t = document.createElement("option"), k = document.createElement("option");
     t.value = "token"; t.textContent = "A token from claude setup-token (preferred)";
@@ -166,7 +240,7 @@
   }
 
 
-  // ---- Step 4: projects (Add project, the same change the site's Link project… makes) ----
+  // ---- Step 5: projects (Add project, the same change the site's Link project… makes) ----
   function loadOwners() {
     if (repos.owners || repos.loading) return;
     repos.loading = true;
@@ -308,7 +382,7 @@
     run("projects", function () { return next.org ? post("/api/wizard/projects", { repo: next.repo, organisation: next.org }) : post("/api/projects", { repo: next.repo }); });
   }
 
-  // ---- Steps 5 to 7 ----
+  // ---- Steps 6 to 8 ----
   // Where a project is on retaskable.com: /<organisation slug>/<project slug> (the slugs come from the Projects step's list,
   // matched by repo), else the site's address.
   function projectPage(cloud, repo) {
@@ -403,7 +477,7 @@
     return box;
   }
 
-  var BODIES = { link: linkBody, github: githubBody, claude: claudeBody, projects: projectsBody, commands: commandsBody, ci: ciBody, done: doneBody };
+  var BODIES = { choose: chooseBody, link: linkBody, github: githubBody, claude: claudeBody, projects: projectsBody, commands: commandsBody, ci: ciBody, done: doneBody };
   var CHIP = { done: ["ok", "Done"], needs: ["warn", "Needs you"], failed: ["bad", "Failed"] };
 
   // ---- The page ----
@@ -454,12 +528,21 @@
     el.replaceChildren.apply(el, kids);
   }
 
-  function load(fresh) {
+  // A field being filled in: a poll must not redraw the page under it, which would empty it.
+  function editing() {
+    var el = root(), at = document.activeElement;
+    if (!el) return false;
+    if (at && el.contains(at) && (at.tagName === "SELECT" || (at.tagName === "INPUT" && at.type !== "checkbox"))) return true;
+    return Array.prototype.some.call(el.querySelectorAll("input[type=password]"), function (i) { return i.value; });
+  }
+
+  function load(fresh, polled) {
     return api("/api/wizard" + (fresh ? "?fresh=1" : "")).then(function (v) {
       var firstTime = !view;
       view = v;
       if (firstTime) viewing = v.current || "done";
-      paint();
+      if (note.choose && /^Restarting/.test(note.choose[0]) && !(stepOf("choose") || { data: {} }).data.restart) setNote("choose", "Restarted.");
+      if (!polled || !editing()) paint();
       onChange(null, v);
       chainLink();
       pump();
@@ -469,7 +552,7 @@
   // Polls while a step waits on the world (an approval, a clone, the runner), slower once everything is done.
   function start() {
     if (timer) return;
-    timer = setInterval(function () { if (!document.hidden && !busy) load(false); }, 3000);
+    timer = setInterval(function () { if (!document.hidden && !busy) load(false, true); }, 3000);
     load(false);
   }
 
