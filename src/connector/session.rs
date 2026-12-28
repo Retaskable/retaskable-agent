@@ -233,6 +233,8 @@ async fn session(
             Ok(()) = sizes.changed() => Some(view.snapshot(project, &cloud.dir)),
             Ok(()) = settings_saved.changed() => {
                 last_hello = view.hello_on(project, &cloud.url).await;
+                // Whether this computer takes sessions is in the snapshot too (`driveSourceRoot`): send it next.
+                live_due = Some(tokio::time::Instant::now());
                 Some(last_hello.clone())
             },
             Ok(()) = checks_changed.changed() => {

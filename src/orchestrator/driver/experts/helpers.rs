@@ -52,6 +52,9 @@ fn holder_item(item: &str, n: u32) -> String {
 /// Starts a helper for the session and says which (`startHelper`). A read helper runs now; a lane helper waits for a
 /// lane (`poll`).
 pub(super) async fn start(cx: &Cx<'_>, item: &str, s: &mut Session, task: &str, own: bool) -> Result<String, String> {
+    if s.source_root {
+        return Err("This session runs in your source folder: helpers need a session with a lane.".into());
+    }
     if s.lane.is_none() {
         return Err("This session is parked: a helper needs its lane. Send a message first.".into());
     }
@@ -237,12 +240,12 @@ pub(super) fn with_results(s: &mut Session, message: String) -> String {
 /// Gives an idle session the results that came in while it was idle, as a turn of its own (`tell`): nothing the person
 /// said, so nothing of it goes in the conversation.
 pub(super) fn tell(cx: &Cx<'_>, id: &str, s: &mut Session) {
-    let (Some(lane), true) = (s.lane, s.tell_now && s.detail == Detail::Idle && !s.results.is_empty()) else {
+    if s.lane.is_none() || !s.tell_now || s.detail != Detail::Idle || s.results.is_empty() {
         return;
-    };
+    }
     let message = std::mem::take(&mut s.results).join("\n\n");
     s.tell_now = false;
-    begin_turn(cx, id, s, lane, message, Pictures::default(), None);
+    begin_turn(cx, id, s, message, Pictures::default(), None);
 }
 
 #[cfg(test)]

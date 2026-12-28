@@ -339,6 +339,12 @@ impl AgentView {
         if let Some(engines) = self.expert_engines() {
             state["expertEngines"] = crate::expert::engines::to_json(&engines);
         }
+        // A Direct Drive session can run in the source root here ("No session"): the site offers it only on this word, since an
+        // agent that doesn't know `place` would run a session that merges by itself.
+        let has_root = (self.projects.iter()).any(|p| p.id == project && p.repo_path.is_dir());
+        if has_root && self.item_commands.takes_drives() {
+            state["driveSourceRoot"] = json!(true);
+        }
         if let Some(item) = self
             .loop_state(project)
             .and_then(|s| s.projects.get(project)?.playing_item.clone())

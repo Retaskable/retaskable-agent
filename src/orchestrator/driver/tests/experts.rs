@@ -27,6 +27,7 @@ struct Ran {
     model: Option<String>,
     steerable: bool,
     mode: crate::expert::Mode,
+    lane: Option<u32>,
 }
 
 #[derive(Default)]
@@ -103,6 +104,7 @@ impl ExpertHost for Host {
             model: job.model.clone(),
             steerable: job.steer.is_some(),
             mode: job.mode,
+            lane: job.lane,
         });
         let (hold, go) = (self.hold.load(Ordering::SeqCst), self.go.clone());
         let ask = self.question.lock().unwrap().take();
@@ -448,6 +450,7 @@ mod pick_up;
 mod pictures;
 mod ship;
 mod ship_runs;
+mod source_root;
 mod specs;
 mod steer;
 mod wake;

@@ -16,6 +16,7 @@ fn begin(x: &Ex, id: &str, request: &str, engine: crate::engines::EngineId) {
         request: request.into(),
         engine,
         model: None,
+        source_root: false,
     };
     x.send(id, "ada", action);
 }

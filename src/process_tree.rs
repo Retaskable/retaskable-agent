@@ -252,6 +252,22 @@ impl ProcessTree {
         self.cut.load(Ordering::SeqCst)
     }
 
+    /// The process the tree was made for.
+    pub fn pid(&self) -> u32 {
+        self.pid
+    }
+
+    /// Kills the group of a process an earlier agent started with [`prepare`], once the caller knows it's still that one.
+    /// Nothing on Windows, whose Job object ended it with that agent.
+    ///
+    /// [`prepare`]: ProcessTree::prepare
+    pub fn end_group(pid: u32, limit: Duration) {
+        #[cfg(not(windows))]
+        platform::Group::of(pid).kill_and_wait(limit);
+        #[cfg(windows)]
+        let _ = (pid, limit);
+    }
+
     /// Kills everything in the tree and waits for it to be gone, up to `limit`. Returns whether
     /// it went within that time.
     pub fn kill_and_wait(&self, limit: Duration) -> bool {
@@ -408,6 +424,10 @@ mod platform {
 
         pub(super) fn join_sync(child: &std::process::Child) -> Result<Self> {
             Ok(Self(child.id()))
+        }
+
+        pub(super) fn of(pid: u32) -> Self {
+            Self(pid)
         }
 
         pub(super) fn kill_and_wait(&self, limit: Duration) -> bool {

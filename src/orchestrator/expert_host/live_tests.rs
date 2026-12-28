@@ -24,7 +24,7 @@ fn job(project: &ProjectConfig, engine: EngineId, message: String, prepare: bool
         project: project.clone(),
         item: "expert-live".into(),
         branch: "retaskable/expert-live-live".into(),
-        lane: 1,
+        lane: Some(1),
         session_id: None,
         message,
         said: None,

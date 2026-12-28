@@ -386,6 +386,27 @@ fn the_direct_drive_commands_are_carried_out_by_the_loop() {
     assert!(matches!(&actions[1], ExpertAction::Say { item, .. } if item == "drive-x"));
     assert!(matches!(&actions[2], ExpertAction::Stop { .. }));
     assert!(matches!(&actions[3], ExpertAction::End { outcome, .. } if outcome == "discard"));
+    let start = |place: Value| {
+        run_cmd(
+            &cmd("drive_start", json!({ "request": "Fix it", "place": place })),
+            &v,
+            &noop,
+        )
+    };
+    assert_eq!(start(json!("source-root"))["type"], "pending");
+    assert_eq!(start(Value::Null)["type"], "pending");
+    let roots: Vec<bool> = (v.item_commands.take_experts("one").iter())
+        .filter_map(|c| match &c.action {
+            ExpertAction::Drive { source_root, .. } => Some(*source_root),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(roots, [true, false]);
+    for place in [json!("home"), json!(1), json!("")] {
+        let nack = start(place);
+        assert_eq!(nack["reason"], "drive_start's place can only be source-root.", "{nack}");
+    }
+    assert!(v.item_commands.take_experts("one").is_empty());
     let nack = run_cmd(&cmd("drive_say", json!({ "itemId": "drive-x" })), &v, &noop);
     assert!(
         nack["reason"].as_str().unwrap().starts_with("drive_say needs text"),

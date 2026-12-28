@@ -493,6 +493,7 @@ const STATE_KEYS: &[&str] = &[
     "lanes",
     "addedLane",
     "expertEngines",
+    "driveSourceRoot",
     "mainPlaying",
     "playingItem",
     "repoId",
@@ -608,6 +609,7 @@ fn state(v: &Value, patch: bool) -> Check {
     }
     optional(s, "addedLane", |v| int(v, "addedLane", 1))?;
     optional(s, "expertEngines", expert_engines)?;
+    optional(s, "driveSourceRoot", |v| boolean(v, "driveSourceRoot"))?;
     if let Some(m) = need("mainPlaying")? {
         boolean(m, "mainPlaying")?;
     }
