@@ -351,17 +351,28 @@ fn default_lighthouse_min_score() -> u32 {
     90
 }
 
-/// `release` (`cfg.release` in `agent/src/testflight.ts`): this computer's TestFlight settings. Each is on only for the
-/// boolean `true`, as the TypeScript reads them: a saved `"yes"` or `1` is off, never an error.
-#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+/// `release` (`cfg.release` in `agent/src/testflight.ts`): this computer's TestFlight settings. A saved value is on only for the
+/// boolean `true`, as the TypeScript reads them: a saved `"yes"` or `1` is off, never an error. `testflight` alone is on when
+/// nothing is saved (testflight-auto.md: a Mac that can build takes the build with the plan; its owner turns it off in settings).
+#[derive(Debug, Clone, PartialEq, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ReleaseConfig {
-    /// `release.testflight`: this computer builds for TestFlight when the website asks.
-    #[serde(default, deserialize_with = "only_true")]
+    /// `release.testflight`: this computer builds for TestFlight when the website asks. On unless saved off.
+    #[serde(default = "on", deserialize_with = "only_true")]
     pub testflight: bool,
     /// `release.testflightAnyMember`: it builds for any member's request, not only its owner's.
     #[serde(default, deserialize_with = "only_true")]
     pub testflight_any_member: bool,
+}
+
+impl Default for ReleaseConfig {
+    fn default() -> Self {
+        Self { testflight: true, testflight_any_member: false }
+    }
+}
+
+fn on() -> bool {
+    true
 }
 
 fn only_true<'de, D: serde::Deserializer<'de>>(d: D) -> Result<bool, D::Error> {
@@ -664,6 +675,9 @@ mod tests {
         let off = read(serde_json::json!({ "testflight": "true", "testflightAnyMember": 1 })).release;
         assert!(!off.testflight && !off.testflight_any_member, "never an error");
         assert!(!read(serde_json::json!({ "testflight": null })).release.testflight);
+        assert!(read(serde_json::json!({})).release.testflight, "on when nothing is saved");
+        assert!(!read(serde_json::json!({ "testflight": false })).release.testflight, "saved off stays off");
+        assert!(!read(serde_json::json!({})).release.testflight_any_member);
     }
 
     #[test]
