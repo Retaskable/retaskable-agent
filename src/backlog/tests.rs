@@ -632,7 +632,8 @@ async fn auto_link_starts_the_device_flow_against_v1_device_and_stores_the_refre
     let base = fake_device_store(
         json!({ "device_code": "dc", "user_code": "WXYZ-2345", "verification_uri": "https://x/link",
                 "verification_uri_complete": "https://x/link?code=WXYZ-2345", "interval": 1, "expires_in": 900 }),
-        vec![json!({ "refresh_token": "r1", "agent_id": 9 })],
+        // As the store answers it: the id is a string (`backlog/src/devices.ts`).
+        vec![json!({ "refresh_token": "r1", "agent_id": "9" })],
     )
     .await;
     let env = Env::from_pairs([("RETASKABLE_BACKLOG_URL", base.clone())]);
