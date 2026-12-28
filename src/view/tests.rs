@@ -615,6 +615,31 @@ fn the_snapshot_names_the_next_added_lane_once_it_is_known() {
 }
 
 #[test]
+fn the_snapshot_says_the_source_root_can_take_a_session_only_when_it_is_here_and_the_computer_takes_them() {
+    use crate::expert_only::LiveExpertOnly;
+    let dir = tempfile::tempdir().unwrap();
+    let mut here = project("here", "o/here");
+    here.repo_path = dir.path().to_path_buf();
+    let mut gone = project("gone", "o/gone");
+    gone.repo_path = dir.path().join("gone");
+    let says = |v: &AgentView, p: &str| v.snapshot(p, Path::new("."))["state"].get("driveSourceRoot").cloned();
+    let v = view(vec![here.clone(), gone]);
+    assert_eq!(says(&v, "here"), None, "it runs no work");
+    v.item_commands.set_runs(true);
+    assert_eq!((says(&v, "here"), says(&v, "gone")), (Some(json!(true)), None));
+    let snapshot = v.snapshot("here", Path::new("."));
+    assert_eq!(crate::connector::hub_contract::check(&snapshot), Ok(()));
+
+    let none = view(vec![here]);
+    none.item_commands.set_runs(true);
+    let mut cfg = crate::config::ConfigFile::default();
+    cfg.machine.no_experts = Some(true);
+    let live = LiveExpertOnly::from_config(&cfg, &crate::env::Env::empty());
+    none.item_commands.set_expert_only(live);
+    assert_eq!(says(&none, "here"), None);
+}
+
+#[test]
 fn the_snapshot_lists_the_expert_engines_once_the_checks_have_run() {
     use crate::engines::EngineId;
     let v = reporting_view();

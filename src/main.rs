@@ -376,6 +376,7 @@ async fn serve(args: ServeArgs<'_>, env: &Env) -> Result<()> {
     }
     let checks = runtime::setup_check_runner(env.clone());
     let view = Arc::new(agent_view(cfg, tag_list.clone(), version, env, dir, checks.clone()));
+    view.item_commands.set_expert_only(expert_only.clone());
     runtime::spawn_lane_size_pollers(&cfg.projects, &view.lane_sizes, lane_count);
     // The computer's trust level for its projects' commands (auto-projects.md section 5.2): Guarded auto asks Claude on the cheap tier.
     {

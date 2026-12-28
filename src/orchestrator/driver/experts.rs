@@ -79,7 +79,8 @@ pub struct ExpertJob {
     pub project: ProjectConfig,
     pub item: String,
     pub branch: String,
-    pub lane: u32,
+    /// The session's lane; `None` runs the turn in the project's source root, where nothing is set up first.
+    pub lane: Option<u32>,
     /// The engine session to resume; `None` is a fresh session, which starts with the opening prompt (every turn on
     /// an engine other than Claude Code).
     pub session_id: Option<String>,
@@ -240,6 +241,8 @@ struct Session {
     tell_now: bool,
     /// While set and in the future, the queue waits for its engine's usage limit to lift (`limit.rs`).
     limit_until: Option<Instant>,
+    /// It runs in the project's source root (a Direct Drive ticket only): it never has a lane or a branch.
+    source_root: bool,
     /// Set on a Direct Drive ticket's session: its run, in place of a lease (`drive.rs`).
     drive: Option<drive::Drive>,
 }
@@ -287,7 +290,20 @@ impl Session {
             results: Vec::new(),
             tell_now: false,
             limit_until: None,
+            source_root: false,
             drive: None,
+        }
+    }
+
+    /// Whether it has somewhere to run a turn now: the source root, or the lane it holds.
+    fn placed(&self) -> bool {
+        self.source_root || self.lane.is_some()
+    }
+
+    /// Gives it a lane when it has none (a new session, or one back from a park), unless it runs in the source root.
+    fn place(&mut self, holder: Holder, pool: &mut LanePool) {
+        if !self.placed() {
+            self.lane = Some(pool.claim_added(holder));
         }
     }
 }
@@ -646,9 +662,14 @@ async fn command(cx: &Cx<'_>, ex: &mut Experts, pool: &mut LanePool, cmd: &Exper
             let on = crate::engines::start_rules::expert_pick((*engine, model.clone()), cx.checked);
             start(cx, ex, pool, &cmd.by, request, continue_from.as_deref(), on).await
         }
-        ExpertAction::Drive { request, engine, model } => {
+        ExpertAction::Drive {
+            request,
+            engine,
+            model,
+            source_root,
+        } => {
             let on = crate::engines::start_rules::expert_pick((*engine, model.clone()), cx.checked);
-            drive::start(cx, ex, pool, &cmd.by, request, on).await
+            drive::start(cx, ex, pool, &cmd.by, request, on, *source_root).await
         }
         ExpertAction::Say {
             item,
@@ -837,7 +858,10 @@ async fn end(
     // Discard: the queue and the item go from the store, then what the lane and the host hold.
     cx.queue.clear(item).await;
     cx.drop_item(item, &s.lease).await?;
-    cx.host.discard(cx.project, s.lane, &s.branch).await;
+    // In the source root there is no branch, and what else runs there is the person's own.
+    if !s.source_root {
+        cx.host.discard(cx.project, s.lane, &s.branch).await;
+    }
     if let Some(lane) = s.lane {
         pool.release(lane, &cx.holder(item));
     }
@@ -960,11 +984,20 @@ async fn reap(cx: &Cx<'_>, ex: &mut Experts) {
 /// Starts the oldest queued message of each session that is between turns, on its lane (taking one again after a
 /// park). A message another computer took, or the person cancelled, is dropped.
 async fn start_turns(cx: &Cx<'_>, ex: &mut Experts, pool: &mut LanePool) {
-    for (id, s) in &mut ex.sessions {
+    // One turn at a time in the source root: the message that has waited longest goes first.
+    let mut root_busy = ex.sessions.values().any(|s| s.source_root && s.turn.is_some());
+    let mut order: Vec<(u64, String)> = (ex.sessions.iter())
+        .map(|(id, s)| (s.queue.first().map_or(u64::MAX, |q| q.at), id.clone()))
+        .collect();
+    order.sort();
+    for (_, id) in &order {
+        let Some(s) = ex.sessions.get_mut(id) else { continue };
         if s.turn.is_some() || s.detail == Detail::Handed {
             continue;
         }
-        if s.drive.is_some() && !drive::may_start(cx, id, s, pool).await {
+        let wait = s.source_root && root_busy;
+        if s.drive.is_some() && !drive::may_start(cx, id, s, pool, wait).await {
+            root_busy |= s.source_root && s.turn.is_some();
             continue;
         }
         if s.queue.is_empty() {
@@ -975,10 +1008,7 @@ async fn start_turns(cx: &Cx<'_>, ex: &mut Experts, pool: &mut LanePool) {
         if s.stopped || limit::held(s) {
             continue;
         }
-        let lane = match s.lane {
-            Some(lane) => lane,
-            None => *s.lane.insert(pool.claim_added(cx.holder(id))),
-        };
+        s.place(cx.holder(id), pool);
         let mut got = None;
         while !s.queue.is_empty() {
             let first = s.queue.remove(0);
@@ -1016,20 +1046,13 @@ async fn start_turns(cx: &Cx<'_>, ex: &mut Experts, pool: &mut LanePool) {
         };
         let message = helpers::with_results(s, message);
         let message = drive::with_also(s, message);
-        begin_turn(cx, id, s, lane, message, saved, Some(m));
+        begin_turn(cx, id, s, message, saved, Some(m));
+        root_busy |= s.source_root;
     }
 }
 
-/// Runs a turn of `message` in `lane`: the session is working until it ends. `row` is the person's message it reads.
-fn begin_turn(
-    cx: &Cx<'_>,
-    id: &str,
-    s: &mut Session,
-    lane: u32,
-    message: String,
-    pictures: Pictures,
-    row: Option<Queued>,
-) {
+/// Runs a turn of `message` where the session is placed: the session is working until it ends. `row` is the person's message it reads.
+fn begin_turn(cx: &Cx<'_>, id: &str, s: &mut Session, message: String, pictures: Pictures, row: Option<Queued>) {
     let stop = Arc::new(Notify::new());
     let claude = s.engine == EngineId::Claude;
     if let Some(d) = &mut s.drive {
@@ -1063,7 +1086,7 @@ fn begin_turn(
         project: cx.project.clone(),
         item: id.to_string(),
         branch: s.branch.clone(),
-        lane,
+        lane: s.lane,
         session_id: s.session_id.clone().filter(|_| claude),
         message,
         said: row.as_ref().map(|r| Said {
@@ -1071,19 +1094,24 @@ fn begin_turn(
             text: r.text.clone(),
         }),
         pictures,
-        prepare: !s.prepared,
+        prepare: !s.prepared && !s.source_root,
         from_branch: s.from_branch,
         stop: stop.clone(),
         sessions: cx.sessions.clone(),
         steer: input,
         engine: s.engine,
         model: s.model.clone(),
-        mode: s.drive.as_ref().map_or(expert::Mode::Expert, drive::Drive::mode),
+        mode: match &s.drive {
+            _ if s.source_root => expert::Mode::SourceRoot,
+            Some(d) => d.mode(),
+            None => expert::Mode::Expert,
+        },
     };
     s.prepared = true;
     s.detail = Detail::Working;
     s.ask = None;
-    tracing::info!("{}: expert {id}: running a turn on lane {lane} ({})", cx.id, s.engine);
+    let place = (s.lane).map_or_else(|| "in the source root".to_string(), |lane| format!("on lane {lane}"));
+    tracing::info!("{}: expert {id}: running a turn {place} ({})", cx.id, s.engine);
     s.turn = Some(Turn {
         task: tokio::spawn(cx.host.turn(job)),
         stop,

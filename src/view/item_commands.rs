@@ -187,6 +187,8 @@ pub enum ExpertAction {
         request: String,
         engine: crate::engines::EngineId,
         model: Option<String>,
+        /// "No session" (`place: "source-root"`): it runs in the project's source root, not in a lane.
+        source_root: bool,
     },
     Start {
         request: String,
@@ -264,6 +266,8 @@ pub struct ItemCommands {
     gates: crate::command_gate::CommandGates,
     /// The organisation each project's store record names, for the hello.
     pub organisations: crate::store_organisation::StoreOrganisations,
+    /// Whether this computer takes expert and Direct Drive sessions, set once at start.
+    expert_only: Arc<std::sync::OnceLock<crate::expert_only::LiveExpertOnly>>,
 }
 
 impl PartialEq for ItemCommands {
@@ -276,6 +280,20 @@ impl ItemCommands {
     /// Set once at start: whether the orchestrator really runs in `claim` mode.
     pub fn set_claim(&self, claim: bool) {
         self.claim.store(claim, std::sync::atomic::Ordering::SeqCst);
+    }
+
+    /// Set once at start: the computer's word on expert sessions, read as it is now each time.
+    pub fn set_expert_only(&self, expert_only: crate::expert_only::LiveExpertOnly) {
+        let _ = self.expert_only.set(expert_only);
+    }
+
+    /// Whether a Direct Drive session can start on this computer.
+    pub fn takes_drives(&self) -> bool {
+        self.acts()
+            && !self
+                .expert_only
+                .get()
+                .is_some_and(crate::expert_only::LiveExpertOnly::no_experts)
     }
 
     pub fn claim(&self) -> bool {

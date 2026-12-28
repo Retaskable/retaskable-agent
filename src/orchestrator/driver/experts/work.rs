@@ -21,6 +21,10 @@ pub(super) struct Reading {
 
 /// Starts reading the session's work: its lane's git and its pull requests. A read already running is replaced.
 pub(super) fn read_after_turn(cx: &Cx<'_>, s: &mut Session) {
+    // The source root has no branch of the session's: what is changed there may be the person's own.
+    if s.source_root {
+        return;
+    }
     let task = tokio::spawn(cx.host.work(cx.project, s.lane, &s.branch, s.helpers));
     s.reading = Some(Reading { task, full: true });
 }

@@ -216,7 +216,7 @@ async fn run_stub_turn(out: &str) -> TurnEnd {
         project,
         item: "expert-x".into(),
         branch: "retaskable/expert-x-x".into(),
-        lane: 1,
+        lane: Some(1),
         session_id: None,
         message: "hi".into(),
         said: None,
@@ -261,7 +261,7 @@ async fn each_resumed_turn_adds_its_meta_line_to_the_sessions_run_file() {
                 project: project.clone(),
                 item: "expert-x".into(),
                 branch: "retaskable/expert-x-x".into(),
-                lane: 1,
+                lane: Some(1),
                 session_id: Some("sess-9".into()),
                 message: format!("turn {n}"),
                 said: None,
@@ -316,7 +316,7 @@ async fn a_turn_with_an_open_input_takes_a_message_as_it_works() {
             project,
             item: "expert-x".into(),
             branch: "retaskable/expert-x-x".into(),
-            lane: 1,
+            lane: Some(1),
             session_id: Some("sess-9".into()),
             message: "go".into(),
             said: None,
@@ -357,7 +357,7 @@ async fn a_turn_on_another_engine_runs_it_fresh_on_the_picked_model_with_the_exp
         project,
         item: "expert-x".into(),
         branch: "retaskable/expert-x-x".into(),
-        lane: 1,
+        lane: Some(1),
         // Asked to resume all the same: pi never does.
         session_id: Some("sess-9".into()),
         message: "hi".into(),
@@ -506,7 +506,7 @@ async fn stop_ends_an_engine_whose_command_line_doesnt_name_the_lane() {
         project,
         item: "drive-x".into(),
         branch: "retaskable/drive-x-x".into(),
-        lane: 1,
+        lane: Some(1),
         session_id: None,
         message: "hi".into(),
         said: None,
@@ -543,4 +543,81 @@ async fn stop_ends_an_engine_whose_command_line_doesnt_name_the_lane() {
     stop.notify_one();
     assert!(matches!(turn.await.unwrap(), TurnEnd::Stopped));
     assert!(!alive(), "still running after Stop");
+}
+
+/// In the source root a turn runs in the person's own folder: its branch, commit and uncommitted work stay as they were,
+/// and Stop ends what the agent started there and nothing else.
+#[cfg(unix)]
+#[tokio::test]
+async fn a_turn_in_the_source_root_leaves_its_git_and_the_persons_processes_alone() {
+    let root = tempfile::tempdir().unwrap();
+    let repo = repo_with_origin(root.path());
+    run(git(&repo).args(["checkout", "--quiet", "-b", "mine"]));
+    std::fs::write(repo.join("unfinished.txt"), "theirs").unwrap();
+    let state = || {
+        let read = |args: &[&str]| String::from_utf8(git(&repo).args(args).output().unwrap().stdout).unwrap();
+        (
+            read(&["rev-parse", "--abbrev-ref", "HEAD"]),
+            read(&["rev-parse", "HEAD"]),
+            read(&["status", "--porcelain"]),
+            read(&["branch", "--list"]),
+        )
+    };
+    let before = state();
+    // The person's own server: in the folder, and naming it in its command line.
+    let mut theirs = std::process::Command::new("sh")
+        .args(["-c", "sleep 30; :", &repo.to_string_lossy()])
+        .current_dir(&repo)
+        .spawn()
+        .unwrap();
+    let project = project_in(root.path(), &repo);
+    let (stub, seen) = (root.path().join("sc"), root.path().join("seen"));
+    write_executable(
+        &stub,
+        &format!(
+            "#!/bin/sh\n[ \"$1\" = agent ] || exit 0\necho \"$$ $(pwd -P)\" > \"{}\"\nexec sleep 20\n",
+            seen.display()
+        ),
+    );
+    let env = Env::from_pairs([("RETASKABLE_SMART_CODER", stub.to_string_lossy().as_ref())]);
+    let host = ClaudeExperts::new(root.path().join("data"), env, Default::default());
+    let stop = Arc::new(tokio::sync::Notify::new());
+    let turn = tokio::spawn(host.turn(ExpertJob {
+        project: project.clone(),
+        item: "drive-x".into(),
+        branch: String::new(),
+        lane: None,
+        session_id: None,
+        message: "hi".into(),
+        said: None,
+        pictures: Default::default(),
+        prepare: false,
+        from_branch: false,
+        stop: stop.clone(),
+        sessions: Default::default(),
+        steer: None,
+        engine: EngineId::SmartCoder,
+        model: None,
+        mode: crate::expert::Mode::SourceRoot,
+    }));
+    let mut line = String::new();
+    for _ in 0..500 {
+        line = std::fs::read_to_string(&seen).unwrap_or_default().trim().to_string();
+        if !line.is_empty() {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+    }
+    let (pid, cwd) = line.split_once(' ').expect("the engine started");
+    assert_eq!(Path::new(cwd), repo.canonicalize().unwrap());
+    stop.notify_one();
+    assert!(matches!(turn.await.unwrap(), TurnEnd::Stopped));
+    let ps = std::process::Command::new("ps").args(["-p", pid]).output().unwrap();
+    assert!(!ps.status.success(), "the engine is still running after Stop");
+    let alive = theirs.try_wait().unwrap().is_none();
+    let _ = theirs.kill();
+    let _ = theirs.wait();
+    assert!(alive, "the person's own process was cut");
+    assert_eq!(state(), before);
+    assert!(!worktrees(&project).exists(), "no lane was made");
 }

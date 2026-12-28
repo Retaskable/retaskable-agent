@@ -6,6 +6,7 @@
 use serde_json::{Value, json};
 
 use super::{Command, PENDING, acts_check, nack};
+use crate::backlog::drive::SOURCE_ROOT;
 use crate::backlog::expert::ExpertFrom;
 use crate::engines::EngineId;
 use crate::expert::engines::{self, ExpertEngine};
@@ -99,6 +100,11 @@ fn action(cmd: &Command, listed: &dyn Fn() -> Option<Vec<ExpertEngine>>) -> Resu
         }
         "drive_start" => {
             let request = text_of(cmd, "request").ok_or("drive_start needs a request of 1 to 4000 characters.")?;
+            let source_root = match cmd.args.get("place") {
+                None | Some(Value::Null) => false,
+                Some(Value::String(place)) if place == SOURCE_ROOT => true,
+                Some(_) => return Err(format!("drive_start's place can only be {SOURCE_ROOT}.")),
+            };
             let listed = listed();
             let (engine, model) = engine_pick(
                 listed.as_deref(),
@@ -110,6 +116,7 @@ fn action(cmd: &Command, listed: &dyn Fn() -> Option<Vec<ExpertEngine>>) -> Resu
                 request: request.to_string(),
                 engine,
                 model,
+                source_root,
             })
         }
         "drive_drop" => Ok(ExpertAction::End {

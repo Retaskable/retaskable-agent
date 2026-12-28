@@ -61,6 +61,19 @@ What a ticket was asked and what its running turn is about are kept in the proje
 - Handed over (`drive_hand_over`), it pushes its branch first.
 - Dropped, the ticket is skipped, and the branch is deleted on the host, which closes its change. Not while the change is being opened.
 
+## 6a. In the source root ("No session")
+
+The person's words, 2026-12-24: "a "no session" option which will run an agent in the source root folder". `drive_start` with `place: "source-root"` starts one; the store keeps it as `directDrive.place`, so a restart has it again as one. Everything below differs from the sections above; the rest (messages, steering, **Send now**, pictures, live steps, history, the usage limit, the engine's permissions and sandbox) is as for any Direct Drive session.
+
+- **Where.** Turns run in the project's own checkout (`repoPath`), on the branch and with the uncommitted changes that are there. It has no lane, worktree or branch. The agent itself never fetches, checks out, resets, cleans, stashes, commits or pushes for it; the session does so only when its person asks (`prompts/drive-source-root.md`).
+- **After a turn** nothing follows: no commit, checks, review or change. The run ends `rested`, or `questions`, `stuck` or `interrupted` as in section 1, and the ticket stays in Building for the next message until it is dropped. It takes no fix, watch or merge, and there is no `sendOn`.
+- **Stopping.** Stop, a restart and Quit end the process tree the agent started and nothing else. The folder is never swept for processes, as a lane is: the person's editor, servers and terminals run there.
+- **The end.** Dropped, the ticket is skipped and the session forgotten; no file or branch is deleted. Handed over, the session is let go and nothing is pushed. It has no lane, so it never parks.
+- **One turn at a time** runs in a project's source root. The message that has waited longest goes next, and the history says that a session waits. Sessions in lanes run beside it.
+- **Refused in words:** helpers, and Cursor, whose permission file is written into the folder it runs in (it would replace the person's own `.cursor/cli.json`).
+- **What the site is told.** The snapshot has `driveSourceRoot: true` when this computer takes Direct Drive sessions and the folder exists. The site offers the option only then, since an older agent ignores `place` and would run a session that merges by itself.
+- With Claude Code's sandbox on, its ignore file (`retaskable-sandbox-ignore`) is written in the checkout's `.git` folder, as in a lane's.
+
 ## 7. Commands
 
-`drive_start { request, engine?, model? }`, `drive_say { itemId, text, now?, pictureIds? }`, `drive_stop { itemId }` and `drive_drop { itemId }`, checked as the `expert_*` ones are: only the ticket's own person, on their own computer. The `expert_*` commands keep working as they were until the website stops sending them.
+`drive_start { request, engine?, model?, place? }` (`place` can only be `source-root`; anything else is refused), `drive_say { itemId, text, now?, pictureIds? }`, `drive_stop { itemId }` and `drive_drop { itemId }`, checked as the `expert_*` ones are: only the ticket's own person, on their own computer. The `expert_*` commands keep working as they were until the website stops sending them.

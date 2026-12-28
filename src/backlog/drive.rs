@@ -7,6 +7,9 @@ use serde_json::{Value, json};
 use super::runs::RunDoneError;
 use super::{BacklogError, ClaimNextAgent, Client};
 
+/// The `place` of a ticket whose session runs in the project's source root, not in a lane ("No session").
+pub const SOURCE_ROOT: &str = "source-root";
+
 /// The run a turn holds: its token, and what a fix is to put right.
 #[derive(Debug, Clone, Deserialize)]
 pub struct DriveRun {
@@ -31,6 +34,8 @@ pub struct DriveStart<'a> {
     pub started_by: &'a str,
     pub engine: &'a str,
     pub model: Option<&'a str>,
+    /// It runs in the source root.
+    pub source_root: bool,
 }
 
 /// Whose session a saved ticket is, and what it runs on.
@@ -40,6 +45,15 @@ pub struct DirectDrive {
     pub started_by: String,
     #[serde(default)]
     pub machine: String,
+    #[serde(default)]
+    place: Option<String>,
+}
+
+impl DirectDrive {
+    /// Whether its session runs in the project's source root rather than in a lane.
+    pub fn in_source_root(&self) -> bool {
+        self.place.as_deref() == Some(SOURCE_ROOT)
+    }
 }
 
 /// A Direct Drive ticket as the store keeps it.
@@ -105,6 +119,9 @@ impl Client {
         });
         if let Some(model) = start.model {
             args["model"] = json!(model);
+        }
+        if start.source_root {
+            args["place"] = json!(SOURCE_ROOT);
         }
         self.op(repo_id, token, "drive_start", args, "Direct Drive ticket")
             .await

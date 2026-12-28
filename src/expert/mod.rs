@@ -23,6 +23,8 @@ use crate::prompt::render_prompt;
 const TEMPLATE: &str = include_str!("../../prompts/expert.md");
 /// `prompts/drive.md` and `prompts/drive-review.md`: a Direct Drive ticket's session, and its review of its own change.
 const DRIVE_TEMPLATE: &str = include_str!("../../prompts/drive.md");
+/// `prompts/drive-source-root.md`: a Direct Drive session in the person's own folder.
+const SOURCE_ROOT_TEMPLATE: &str = include_str!("../../prompts/drive-source-root.md");
 const REVIEW_TEMPLATE: &str = include_str!("../../prompts/drive-review.md");
 
 /// How a Direct Drive ticket's id begins.
@@ -36,6 +38,8 @@ pub enum Mode {
     Drive,
     /// The session's review of its own change before it goes on.
     Review,
+    /// A Direct Drive session in the project's source root ("No session"): it only answers, and nothing follows its turns.
+    SourceRoot,
 }
 
 /// What a Direct Drive session's review of its change says.
@@ -148,17 +152,20 @@ pub fn branch(id: &str, title: &str) -> String {
 
 /// What a fresh session is told before the person's first message.
 pub fn first_prompt(mode: Mode, branch: &str, base_branch: &str, message: &str) -> Result<String> {
-    let head = render_prompt(
-        if mode == Mode::Expert { TEMPLATE } else { DRIVE_TEMPLATE },
-        &[
-            ("branch", branch.to_string()),
-            ("baseBranch", base_branch.to_string()),
-            (
-                "answers",
-                "always with 2–4 suggested answers, the one you recommend first and the safe, sensible choice".into(),
-            ),
-        ],
-    )?;
+    let answers = (
+        "answers",
+        "always with 2–4 suggested answers, the one you recommend first and the safe, sensible choice".to_string(),
+    );
+    let on = [
+        ("branch", branch.to_string()),
+        ("baseBranch", base_branch.to_string()),
+        answers.clone(),
+    ];
+    let head = match mode {
+        Mode::Expert => render_prompt(TEMPLATE, &on)?,
+        Mode::Drive | Mode::Review => render_prompt(DRIVE_TEMPLATE, &on)?,
+        Mode::SourceRoot => render_prompt(SOURCE_ROOT_TEMPLATE, &[answers])?,
+    };
     Ok(format!("{head}\n\n{message}"))
 }
 
@@ -279,8 +286,11 @@ pub fn schema(mode: Mode) -> Value {
     let props = schema["properties"].as_object_mut().expect("the schema has properties");
     props.remove("helpers");
     props.remove("specs");
-    if mode == Mode::Drive {
+    if mode != Mode::Review {
         props.insert("stuck".into(), json!({ "type": "string", "description": "Only when you can't go on without help: what you tried, and what you need." }));
+        if mode == Mode::SourceRoot {
+            return schema;
+        }
         props.insert("sendOn".into(), json!({ "type": "boolean", "description": "true only when the person asks for your open change to go on (merge) and you changed nothing this turn." }));
         return schema;
     }

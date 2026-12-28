@@ -99,12 +99,12 @@ fn worktrees(project: &ProjectConfig) -> PathBuf {
 }
 
 /// Sets up the lane for the session: on the base for a new one, on its own branch after a park or a restart.
-async fn prepare(job: &ExpertJob) -> Result<PathBuf> {
+async fn prepare(job: &ExpertJob, lane: u32) -> Result<PathBuf> {
     let project = &job.project;
     let (repo, trees, lane, branch, base) = (
         PathBuf::from(&project.repo_path),
         worktrees(project),
-        job.lane,
+        lane,
         job.branch.clone(),
         project.base_branch.clone(),
     );
@@ -192,14 +192,23 @@ async fn run_turn(host: &ClaudeExperts, mut job: ExpertJob) -> Result<TurnEnd> {
     let project = &job.project;
     let on = job.engine;
     let placed = placed_on(host, on, Role::Implementer)?;
-    let cwd = if job.prepare {
-        prepare(&job).await?
-    } else {
-        let dir = lanes::lane_path(&worktrees(project), job.lane);
-        if job.mode == expert::Mode::Drive {
-            catch_up(&dir, &job.branch, &project.base_branch).await;
+    let cwd = match job.lane {
+        // The source root, as the person left it: no git of the agent's own runs there.
+        None => {
+            let root = PathBuf::from(&project.repo_path);
+            if !root.is_dir() {
+                bail!("the source folder {} isn't there", root.display());
+            }
+            root
         }
-        dir
+        Some(lane) if job.prepare => prepare(&job, lane).await?,
+        Some(lane) => {
+            let dir = lanes::lane_path(&worktrees(project), lane);
+            if job.mode == expert::Mode::Drive {
+                catch_up(&dir, &job.branch, &project.base_branch).await;
+            }
+            dir
+        }
     };
     // Only Claude Code resumes; the driver never asks another engine to.
     let resume = job.session_id.clone().filter(|_| on == EngineId::Claude);
@@ -229,7 +238,7 @@ async fn run_turn(host: &ClaudeExperts, mut job: ExpertJob) -> Result<TurnEnd> {
     let project_id = project.id_or_derived();
     let sink = TranscriptSink {
         path: paths::run_dir(&host.data_dir, &project_id, &job.item).join(format!("{id}.jsonl")),
-        lane: Some(job.lane),
+        lane: job.lane,
         append: true,
         said: job.said.clone(),
     };
@@ -265,13 +274,14 @@ async fn run_turn(host: &ClaudeExperts, mut job: ExpertJob) -> Result<TurnEnd> {
         () = job.stop.notified() => {
             // The engine by its own process: its command line needn't name the lane, which is how the rest is found.
             let tree = rx.try_recv().ok();
-            let dir = cwd.clone();
+            // Never swept in the source root: the person's own editor, servers and terminals run there.
+            let lane = job.lane.map(|_| cwd.clone());
             let _ = tokio::task::spawn_blocking(move || {
                 if let Some(tree) = tree {
                     tree.cut();
                     tree.kill_and_wait(crate::process_tree::KILL_LIMIT);
                 }
-                lanes::kill_processes_in(&dir)
+                lane.map(|dir| lanes::kill_processes_in(&dir))
             })
             .await;
             return Ok(TurnEnd::Stopped);

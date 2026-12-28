@@ -7,7 +7,7 @@
 //! Every end of a run is kept until the store has taken it (`owed`), so a store that can't be reached loses nothing.
 use super::*;
 use crate::backlog::BacklogError;
-use crate::backlog::drive::{DriveRun, DriveStart, Due};
+use crate::backlog::drive::{DirectDrive, DriveRun, DriveStart, Due};
 use crate::backlog::runs::RunDoneError;
 use crate::expert::{Mode, Verdict};
 use serde::{Deserialize, Serialize};
@@ -93,6 +93,8 @@ pub(super) struct Drive {
     refused: Option<Instant>,
     /// The last queued message the person was told waits: each one they send meanwhile is told once.
     waits_told: Option<String>,
+    /// In the source root: the person was told this waits for another session's turn there.
+    turn_told: bool,
     over: Option<Over>,
 }
 
@@ -249,12 +251,17 @@ pub(super) async fn start(
     by: &str,
     request: &str,
     (engine, model): (EngineId, Option<String>),
+    source_root: bool,
 ) -> Result<Value, String> {
     if cx.no_experts {
         return Err("This computer takes no Direct Drive sessions: start it on another one.".into());
     }
     if !cx.drives {
         return Err("This computer is still starting: try again in a moment.".into());
+    }
+    // Cursor writes what it may do into the folder it runs in, over the person's own `.cursor/cli.json`.
+    if source_root && engine == EngineId::Cursor {
+        return Err("Cursor can't run in your source folder: pick another engine.".into());
     }
     let title = expert::title(request);
     let on = engine.to_string();
@@ -271,6 +278,7 @@ pub(super) async fn start(
             started_by: by,
             engine: &on,
             model: model.as_deref(),
+            source_root,
         };
         match (cx.client.drive_start(cx.repo, Some(cx.token), &ticket, &cx.agent)).await {
             Ok(run) => {
@@ -295,7 +303,10 @@ pub(super) async fn start(
         ..Default::default()
     };
     let mut s = Session::new(by.to_string(), &id, &title, String::new(), item, request.to_string());
-    s.lane = Some(pool.claim_added(cx.holder(&id)));
+    if source_root {
+        in_source_root(&mut s);
+    }
+    s.place(cx.holder(&id), pool);
     s.queue = vec![first];
     s.engine = engine;
     s.model = model;
@@ -304,6 +315,12 @@ pub(super) async fn start(
     keep(cx, &id, &s, Some(request));
     ex.sessions.insert(id.clone(), s);
     Ok(json!({ "itemId": id }))
+}
+
+/// The session runs in the project's source root: no lane, and no branch of its own.
+fn in_source_root(s: &mut Session) {
+    s.source_root = true;
+    s.branch = String::new();
 }
 
 /// Has the tickets again that a restart dropped, once, at the project's first pass: theirs may be a fix that is due.
@@ -323,7 +340,7 @@ pub(super) async fn restore(cx: &Cx<'_>, ex: &mut Experts) {
         let head = found.sent_head();
         let open = found.item.status == crate::backlog::ItemStatus::Building;
         if let Some(d) = found.direct_drive.filter(|d| open && d.machine == cx.agent.machine) {
-            take_in(cx, ex, found.item, d.started_by, head);
+            take_in(cx, ex, found.item, d, head);
         }
     }
 }
@@ -333,7 +350,7 @@ pub(super) fn take_in(
     cx: &Cx<'_>,
     ex: &mut Experts,
     item: crate::backlog::Item,
-    started_by: String,
+    saved: DirectDrive,
     head: Option<String>,
 ) {
     let id = item.id.clone();
@@ -347,17 +364,25 @@ pub(super) fn take_in(
             request: title.clone(),
             ..Kept::default()
         });
-    let mut s = Session::new(started_by, &id, &title, String::new(), item, kept.request);
+    let mut s = Session::new(saved.started_by.clone(), &id, &title, String::new(), item, kept.request);
     if let Some((engine, model)) = cx.host.started_on(cx.project, &id) {
         s.engine = engine;
         s.model = model;
     }
-    s.from_branch = true;
+    let source_root = saved.in_source_root();
+    s.from_branch = !source_root;
     s.picked_up = true;
     s.drive = Some(Drive {
         due: kept.due,
         ..Drive::again(kept.doing, head)
     });
+    if source_root {
+        in_source_root(&mut s);
+        if let Some(d) = &mut s.drive {
+            // It never opens a change.
+            (d.sent, d.sent_head) = (false, None);
+        }
+    }
     s.stopped = kept.stopped;
     if kept.ask.is_some() {
         s.detail = Detail::Asking;
@@ -368,8 +393,9 @@ pub(super) fn take_in(
 }
 
 /// Whether the session's next queued message may start a turn now, its run taken. With nothing queued, a fix that is due
-/// (or a turn the usage limit cut) starts here instead.
-pub(super) async fn may_start(cx: &Cx<'_>, id: &str, s: &mut Session, pool: &mut LanePool) -> bool {
+/// (or a turn the usage limit cut) starts here instead. With `wait` another session's turn runs in the source root, so this
+/// one's begins after it.
+pub(super) async fn may_start(cx: &Cx<'_>, id: &str, s: &mut Session, pool: &mut LanePool, wait: bool) -> bool {
     let held_back = s.stopped || limit::held(s);
     let Some(d) = &mut s.drive else { return true };
     if d.busy() || d.over.is_some() || !cx.drives || crate::runs::winding_down() {
@@ -385,12 +411,28 @@ pub(super) async fn may_start(cx: &Cx<'_>, id: &str, s: &mut Session, pool: &mut
     if s.queue.is_empty() {
         // The message that was to go next was cancelled: the run goes on without it.
         if d.token.is_some() {
-            check(cx, s);
+            go_further(cx, id, s).await;
             return false;
         }
-        go_on(cx, id, s, pool).await;
+        if !wait {
+            go_on(cx, id, s, pool).await;
+        }
         return false;
     }
+    if wait {
+        let told = std::mem::replace(&mut d.turn_told, true);
+        s.detail = Detail::Idle;
+        if !told {
+            cx.note(
+                id,
+                &s.lease,
+                "Waiting for another session's turn in the source folder to end",
+            )
+            .await;
+        }
+        return false;
+    }
+    d.turn_told = false;
     if d.refused.is_some_and(|t| t.elapsed() < cx.beat_every) {
         return false;
     }
@@ -493,13 +535,10 @@ async fn go_on(cx: &Cx<'_>, id: &str, s: &mut Session, pool: &mut LanePool) {
     turn(cx, id, s, pool, text);
 }
 
-/// A turn nobody typed, on the session's lane (taking one again after a park).
+/// A turn nobody typed, where the session is placed (taking a lane again after a park).
 fn turn(cx: &Cx<'_>, id: &str, s: &mut Session, pool: &mut LanePool, text: String) {
-    let lane = match s.lane {
-        Some(lane) => lane,
-        None => *s.lane.insert(pool.claim_added(cx.holder(id))),
-    };
-    begin_turn(cx, id, s, lane, text, Pictures::default(), None);
+    s.place(cx.holder(id), pool);
+    begin_turn(cx, id, s, text, Pictures::default(), None);
 }
 
 /// `message` with what the open change still had to put right, when the person wrote before that fix began.
@@ -553,12 +592,14 @@ pub(super) async fn finished(cx: &Cx<'_>, id: &str, s: &mut Session, ended: Ende
             if reviewed {
                 return review(cx, id, s).await;
             }
-            let Some(lane) = s.lane else { return };
+            if !s.placed() {
+                return;
+            }
             let text = format!(
                 "Your last turn broke off before you answered: {why}\n\nWork without whatever stopped it, and finish. The \
                  turn was about:\n\n{told}"
             );
-            begin_turn(cx, id, s, lane, text, Pictures::default(), None);
+            begin_turn(cx, id, s, text, Pictures::default(), None);
         }
         Ended::Failed(why) => wait_for_person(cx, id, s, &format!("The turn failed: {why}")).await,
         Ended::Done(reply) => {
@@ -579,7 +620,7 @@ pub(super) async fn finished(cx: &Cx<'_>, id: &str, s: &mut Session, ended: Ende
                 return;
             }
             if !reviewed {
-                return check(cx, s);
+                return go_further(cx, id, s).await;
             }
             match reply.verdict {
                 Some(Verdict::Approve) => open(cx, s),
@@ -604,6 +645,16 @@ pub(super) async fn finished(cx: &Cx<'_>, id: &str, s: &mut Session, ended: Ende
             }
         }
     }
+}
+
+/// What follows a turn with nothing to ask: its change is checked. In the source root nothing does: what it changed is the
+/// person's to commit, and the ticket waits for their next message.
+async fn go_further(cx: &Cx<'_>, id: &str, s: &mut Session) {
+    if s.source_root {
+        s.detail = Detail::Idle;
+        return end(cx, id, s, "rested", json!({})).await;
+    }
+    check(cx, s);
 }
 
 /// Commits what the turn left and runs the project's checks, off the loop.
@@ -650,8 +701,10 @@ async fn send_back(cx: &Cx<'_>, id: &str, s: &mut Session, text: &str) {
     if d.rounds > ROUNDS {
         return stuck(cx, id, s, &format!("Still not right after {ROUNDS} rounds. {text}")).await;
     }
-    let Some(lane) = s.lane else { return };
-    begin_turn(cx, id, s, lane, text.to_string(), Pictures::default(), None);
+    if s.lane.is_none() {
+        return;
+    }
+    begin_turn(cx, id, s, text.to_string(), Pictures::default(), None);
 }
 
 async fn stuck(cx: &Cx<'_>, id: &str, s: &mut Session, why: &str) {
@@ -818,8 +871,10 @@ async fn review(cx: &Cx<'_>, id: &str, s: &mut Session) {
     match expert::review_prompt(&s.request, &base, &ready.stat, &ready.diff, &ready.checks) {
         Ok(text) => {
             d.reviewing = true;
-            let Some(lane) = s.lane else { return };
-            begin_turn(cx, id, s, lane, text, Pictures::default(), None);
+            if s.lane.is_none() {
+                return;
+            }
+            begin_turn(cx, id, s, text, Pictures::default(), None);
         }
         Err(e) => stuck(cx, id, s, &format!("Its review couldn't start: {e:#}")).await,
     }

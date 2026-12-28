@@ -39,7 +39,7 @@ pub(super) async fn pick_up(
         if d.machine != cx.agent.machine {
             return Err(format!("{item} is driven on {}.", d.machine));
         }
-        drive::take_in(cx, ex, found.item, d.started_by, head);
+        drive::take_in(cx, ex, found.item, d, head);
         return Ok(false);
     }
     let saved = (cx.client.expert_saved(cx.repo, Some(cx.token), item).await)
@@ -81,9 +81,14 @@ pub(super) async fn pick_up(
 /// The message the first turn of a picked-up session starts with: its conversation is gone, so what it was asked and
 /// where its work is go ahead of `text`.
 pub(super) fn first_message(s: &Session, text: &str) -> String {
+    let work = if s.source_root {
+        "Its work so far is in this folder, beside the person's own: look at the log and what is uncommitted"
+    } else {
+        "Its work so far is on this branch: look at the log and what it changed"
+    };
     format!(
-        "You are carrying on a session that was cut off; its conversation is gone. It was asked:\n\n{}\n\nIts work so \
-         far is on this branch: look at the log and what it changed before you answer. The person's message now:\n\n{text}",
+        "You are carrying on a session that was cut off; its conversation is gone. It was asked:\n\n{}\n\n{work} before you \
+         answer. The person's message now:\n\n{text}",
         s.request.trim()
     )
 }
