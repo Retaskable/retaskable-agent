@@ -84,6 +84,49 @@ pub struct TrayInput {
     pub spend: Option<Spend>,
     /// While a timed pause is on: how long until work resumes by itself.
     pub resumes_in: Option<Duration>,
+    /// What this computer is working on now, the ones that need the person first (agent-and-app-apart.md section 3).
+    pub work: Vec<WorkRow>,
+}
+
+/// One item this computer holds: its title and where it is, in a few plain words.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WorkRow {
+    pub title: String,
+    pub words: String,
+    /// It is the person's move: a question to answer or a decision to make.
+    pub needs_you: bool,
+}
+
+impl WorkRow {
+    /// From the backlog's spelling of an item's state ("needs_human", "building").
+    pub fn new(title: &str, state: &str) -> Self {
+        let needs_you = matches!(state, "needs_human" | "needs_clarification");
+        let words = if needs_you {
+            "needs you".to_string()
+        } else {
+            let plain = state.replace('_', " ");
+            let mut chars = plain.chars();
+            chars
+                .next()
+                .map(|c| c.to_uppercase().collect::<String>() + chars.as_str())
+                .unwrap_or_default()
+        };
+        WorkRow {
+            title: title.to_string(),
+            words,
+            needs_you,
+        }
+    }
+}
+
+/// The rows the menu has room for; the rest are counted in its heading.
+pub const WORK_SLOTS: usize = 5;
+
+/// The held items as rows, the ones that need the person first, each group in the order given.
+pub fn work_rows<'a>(items: impl IntoIterator<Item = (&'a str, &'a str)>) -> Vec<WorkRow> {
+    let mut rows: Vec<WorkRow> = items.into_iter().map(|(t, s)| WorkRow::new(t, s)).collect();
+    rows.sort_by_key(|r| !r.needs_you);
+    rows
 }
 
 /// Today's spend on this computer, in dollars, and its limit (0 when there is none).
@@ -124,7 +167,7 @@ pub fn icon_state(input: &TrayInput) -> IconState {
     let any = |f: fn(&LinkState) -> bool| input.clouds.iter().any(|c| f(&c.link));
     if input.attention.is_some() || any(|l| matches!(l, LinkState::Offline | LinkState::UnlinkedOnTheWebsite)) {
         IconState::Offline
-    } else if any(|l| matches!(l, LinkState::Waiting { .. })) {
+    } else if any(|l| matches!(l, LinkState::Waiting { .. })) || input.work.iter().any(|w| w.needs_you) {
         IconState::Waiting
     } else if any(|l| matches!(l, LinkState::Connected)) {
         IconState::Connected
@@ -167,6 +210,10 @@ pub fn tooltip(input: &TrayInput) -> String {
     }
     if input.backlog.is_some() {
         parts.push("1 waiting for you".into());
+    }
+    let needs = input.work.iter().filter(|w| w.needs_you).count();
+    if needs > 0 {
+        parts.push(format!("{needs} need{} you", if needs == 1 { "s" } else { "" }));
     }
     if input.attention.is_some() {
         parts.push("Needs attention".into());

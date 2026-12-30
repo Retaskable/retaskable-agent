@@ -25,6 +25,7 @@ pub(crate) fn input(clouds: Vec<CloudInput>) -> TrayInput {
         attention: None,
         spend: None,
         resumes_in: None,
+        work: vec![],
     }
 }
 
@@ -282,4 +283,36 @@ fn the_header_line_is_what_it_is_doing_and_the_spend_or_why_it_is_signed_out() {
     assert_eq!(header_line(&i), "Waiting for you to approve the sign-in");
     i.clouds[0].link = LinkState::Offline;
     assert_eq!(header_line(&i), "Working on 2 things");
+}
+
+#[test]
+fn an_item_that_needs_the_person_turns_the_icon_to_waiting_and_is_in_the_tooltip() {
+    let mut i = input(vec![cloud("Production", LinkState::Connected)]);
+    assert_eq!(icon_state(&i), IconState::Connected);
+    i.work = work_rows([
+        ("Pick a colour", "needs_human"),
+        ("Fix links", "needs_clarification"),
+        ("Add a footer", "building"),
+    ]);
+    assert_eq!(icon_state(&i), IconState::Waiting);
+    assert!(tooltip(&i).ends_with("2 need you"), "{}", tooltip(&i));
+    i.work = work_rows([("Pick a colour", "needs_human")]);
+    assert!(tooltip(&i).ends_with("1 needs you"), "{}", tooltip(&i));
+    // Offline still reads Offline: the worse news.
+    i.clouds[0].link = LinkState::Offline;
+    assert_eq!(icon_state(&i), IconState::Offline);
+}
+
+#[test]
+fn work_rows_put_the_ones_that_need_you_first_and_keep_each_groups_order() {
+    let rows = work_rows([
+        ("a", "building"),
+        ("b", "needs_human"),
+        ("c", "checking"),
+        ("d", "needs_clarification"),
+    ]);
+    let titles: Vec<&str> = rows.iter().map(|r| r.title.as_str()).collect();
+    assert_eq!(titles, ["b", "d", "a", "c"]);
+    assert_eq!(rows[0].words, "needs you");
+    assert_eq!(rows[2].words, "Building");
 }

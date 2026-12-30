@@ -5,7 +5,7 @@
 #[cfg(test)]
 mod tests;
 
-use super::state::{CloudInput, LinkState, TrayInput, header_line};
+use super::state::{CloudInput, LinkState, TrayInput, WORK_SLOTS, header_line};
 use crate::text::clip;
 
 /// Link to's slots: Production, Staging, Local and a Custom `cloud.url`.
@@ -184,6 +184,38 @@ pub fn tray_menu(input: &TrayInput) -> Menu {
             .hidden_if(linked.len() < 2)
             .inline()
             .with(many),
+    );
+
+    // What this computer is working on, the items that need the person first: a line each, a click opens the app. The slots are
+    // always there (the helper builds the menu once); the heading says how many there are in all.
+    let needs = input.work.iter().filter(|w| w.needs_you).count();
+    let heading = if needs > 0 {
+        format!("Needs you ({needs}) · {} working", input.work.len())
+    } else {
+        format!("Working on ({})", input.work.len())
+    };
+    let row_target = own.or_else(|| linked.first().copied()).filter(|c| is_linked(c));
+    let rows = (0..WORK_SLOTS)
+        .map(|i| match input.work.get(i) {
+            Some(w) => {
+                let item = Item::new(
+                    format!("work.{i}"),
+                    format!("{}: {}", clip(&w.title, TITLE_MAX), w.words),
+                );
+                match row_target {
+                    Some(c) => item.does(Action::OpenApp(format!("{}/", c.url))),
+                    None => item.disabled(),
+                }
+            }
+            None => Item::empty(format!("work.{i}")),
+        })
+        .collect();
+    items.push(
+        Item::new("work", heading)
+            .disabled()
+            .hidden_if(input.work.is_empty())
+            .inline()
+            .with(rows),
     );
 
     // Pause is a submenu that is always there: its choices while work runs, Resume while it's paused.

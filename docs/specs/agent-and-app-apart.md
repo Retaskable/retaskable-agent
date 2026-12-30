@@ -22,6 +22,15 @@ The Mac install is two things that do not need each other:
 - **[Decided]** The tray's **Open Retaskable** (signed in, linked) opens the installed app by its bundle id, `com.andrewstanbury.retaskable`. If that app is not installed, or this system cannot open it, it opens the website instead (`{cloud}/`, or `{cloud}/start` with no project). Not linked, it still starts the link.
 - **[Decided]** The app uses retaskable.com only. The agent's local port (127.0.0.1:4700) keeps `GET /api/health` and the settings page, and is not a way for the app to reach the agent.
 
+## 2.1 The menu-bar dropdown
+
+**[Decided]** (the human, 2026-12-30: "widen the tray's dropdown first", after the app on the Mac (an iPad app there) can't make a menu-bar icon of its own; a Catalyst build was tried and is blocked by Skia, so the agent's tray is the app's menu-bar icon.)
+
+- **[Decided]** The dropdown lists what this computer is working on, under a heading: **Working on (N)**, or **Needs you (K) · N working** when K of them are the person's move (`needs_human`, `needs_clarification`). Up to five rows, each `Title: Building` (or `Title: needs you`), the ones that need the person first. More than five are counted in the heading, not listed.
+- **[Decided]** A row opens the app, as **Open Retaskable** does (the installed app, else the website). With no linked cloud the rows are shown but do nothing.
+- **[Decided]** While anything needs the person, the icon shows its Waiting state (Offline still wins) and the tooltip says "K need(s) you". Chores and the person's own expert conversations are not listed.
+- **Not covered:** items that wait on the person but that this computer doesn't hold (the app's Needs you list is the whole picture).
+
 ## 3. Rules
 
 1. The agent starts, links and runs work with no app installed.
