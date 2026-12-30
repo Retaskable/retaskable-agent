@@ -88,11 +88,18 @@ impl LinkRegistry for Links {
     }
 }
 
+/// The Retaskable app's bundle id (the phone and desktop app, from TestFlight).
+pub const APP_BUNDLE_ID: &str = "com.andrewstanbury.retaskable";
+
 /// What the tray does on the computer: open a page or a file, show a notification.
 pub trait Opener: Send + Sync {
     /// Only ever called with an `http(s)` URL.
     fn open_url(&self, url: &str) -> Result<()>;
     fn open_file(&self, file: &Path) -> Result<()>;
+    /// Opens the installed Retaskable app by its bundle id; an error when it isn't installed or this system can't.
+    fn open_app(&self, _bundle_id: &str) -> Result<()> {
+        bail!("no app to open on this system")
+    }
     fn notify(&self, text: &str);
 }
 
@@ -102,6 +109,21 @@ pub struct SystemOpener;
 impl Opener for SystemOpener {
     fn open_url(&self, url: &str) -> Result<()> {
         crate::link::open_url(url)
+    }
+
+    #[cfg(target_os = "macos")]
+    fn open_app(&self, bundle_id: &str) -> Result<()> {
+        let status = crate::spawn::command("open")
+            .args(["-b", bundle_id])
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .status()
+            .with_context(|| format!("opening the app {bundle_id}"))?;
+        if !status.success() {
+            bail!("the app {bundle_id} isn't installed");
+        }
+        Ok(())
     }
 
     /// Explorer's on Windows, the default text editor on macOS, `xdg-open`'s on Linux.
@@ -611,6 +633,12 @@ impl TrayAgent {
             }
             Action::LinkBacklog => (self.deps.link_backlog)(),
             Action::OpenUrl(url) => self.open(url)?,
+            // The app is its own install (agent-and-app-apart.md): open it, or the website when it isn't there.
+            Action::OpenApp(url) => {
+                if self.deps.opener.open_app(APP_BUNDLE_ID).is_err() {
+                    self.open(url)?;
+                }
+            }
             Action::OpenWindow => {
                 if let Some(w) = &self.deps.window {
                     w.open(&self.deps.settings.settings_link())?;

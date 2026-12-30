@@ -106,12 +106,12 @@ fn release_build_shows_its_environment_and_its_own_items() {
     i.clouds[0].link = LinkState::Connected;
     assert_eq!(
         get(&tray_menu(&i), "open_app").action,
-        Some(Action::OpenUrl("https://staging.retaskable.com/".into()))
+        Some(Action::OpenApp("https://staging.retaskable.com/".into()))
     );
     i.has_project = false;
     assert_eq!(
         get(&tray_menu(&i), "open_app").action,
-        Some(Action::OpenUrl("https://staging.retaskable.com/start".into()))
+        Some(Action::OpenApp("https://staging.retaskable.com/start".into()))
     );
     i.clouds[0].link = waiting();
     i.clouds[0].link_page = Some("https://x/link?code=A".into());

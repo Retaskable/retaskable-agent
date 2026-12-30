@@ -75,8 +75,16 @@ struct FakeOpener {
     urls: Mutex<Vec<String>>,
     files: Mutex<Vec<PathBuf>>,
     notes: Mutex<Vec<String>>,
+    /// The bundle ids asked for, and whether the app is "installed".
+    apps: Mutex<Vec<String>>,
+    app_installed: std::sync::atomic::AtomicBool,
 }
 impl Opener for FakeOpener {
+    fn open_app(&self, bundle_id: &str) -> Result<()> {
+        self.apps.lock().unwrap().push(bundle_id.into());
+        anyhow::ensure!(self.app_installed.load(Ordering::SeqCst), "not installed");
+        Ok(())
+    }
     fn open_url(&self, url: &str) -> Result<()> {
         self.urls.lock().unwrap().push(url.into());
         Ok(())
@@ -229,6 +237,26 @@ async fn redraws_on_the_tick_and_at_once_on_a_pause_change() {
     tx.send(()).unwrap();
     task.await.unwrap();
     assert!(r.view.closed.load(Ordering::SeqCst));
+}
+
+#[test]
+fn open_app_opens_the_installed_app_and_not_the_website() {
+    let r = rig(false);
+    r.opener.app_installed.store(true, Ordering::SeqCst);
+    r.agent.act(&Action::OpenApp("https://retaskable.com/".into())).unwrap();
+    assert_eq!(*r.opener.apps.lock().unwrap(), [APP_BUNDLE_ID]);
+    assert!(r.opener.urls.lock().unwrap().is_empty());
+}
+
+#[test]
+fn open_app_falls_back_to_the_website_when_the_app_is_not_installed() {
+    let r = rig(false);
+    r.agent.act(&Action::OpenApp("https://retaskable.com/".into())).unwrap();
+    assert_eq!(*r.opener.apps.lock().unwrap(), [APP_BUNDLE_ID]);
+    assert_eq!(*r.opener.urls.lock().unwrap(), ["https://retaskable.com/"]);
+    // The fallback is held to the same rule as every other address.
+    r.agent.act(&Action::OpenApp("file:///etc/passwd".into())).unwrap_err();
+    assert_eq!(r.opener.urls.lock().unwrap().len(), 1);
 }
 
 #[test]
