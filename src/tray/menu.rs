@@ -22,6 +22,9 @@ pub enum Action {
     /// Link the shared backlog's store again.
     LinkBacklog,
     OpenUrl(String),
+    /// The Retaskable app (the TestFlight one) if it's installed on this computer, else that web address
+    /// (agent-and-app-apart.md).
+    OpenApp(String),
     /// The install's own window (one-install.md section 4a).
     OpenWindow,
     Pause,
@@ -218,7 +221,7 @@ fn open_app_action(c: &CloudInput, has_project: bool) -> Action {
     match (&c.link, &c.link_page) {
         (LinkState::Waiting { .. }, Some(page)) => Action::OpenUrl(page.clone()),
         _ if !is_linked(c) => Action::Link(c.url.clone()),
-        _ => Action::OpenUrl(format!("{}/{}", c.url, if has_project { "" } else { "start" })),
+        _ => Action::OpenApp(format!("{}/{}", c.url, if has_project { "" } else { "start" })),
     }
 }
 

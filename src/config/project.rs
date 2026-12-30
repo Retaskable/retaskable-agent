@@ -367,7 +367,10 @@ pub struct ReleaseConfig {
 
 impl Default for ReleaseConfig {
     fn default() -> Self {
-        Self { testflight: true, testflight_any_member: false }
+        Self {
+            testflight: true,
+            testflight_any_member: false,
+        }
     }
 }
 
@@ -675,8 +678,14 @@ mod tests {
         let off = read(serde_json::json!({ "testflight": "true", "testflightAnyMember": 1 })).release;
         assert!(!off.testflight && !off.testflight_any_member, "never an error");
         assert!(!read(serde_json::json!({ "testflight": null })).release.testflight);
-        assert!(read(serde_json::json!({})).release.testflight, "on when nothing is saved");
-        assert!(!read(serde_json::json!({ "testflight": false })).release.testflight, "saved off stays off");
+        assert!(
+            read(serde_json::json!({})).release.testflight,
+            "on when nothing is saved"
+        );
+        assert!(
+            !read(serde_json::json!({ "testflight": false })).release.testflight,
+            "saved off stays off"
+        );
         assert!(!read(serde_json::json!({})).release.testflight_any_member);
     }
 

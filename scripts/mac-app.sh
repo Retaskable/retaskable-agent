@@ -1,7 +1,10 @@
 #!/usr/bin/env bash
 # Builds Retaskable.app for this Mac (docs/specs/one-install.md section 4a): the agent, the window, the Chat Agent, the tray helper
 # and the app's web export in one bundle that lives in the menu bar.
-#   scripts/mac-app.sh --app <the app's web export, app/dist> [--out <folder>] [--environment production|staging]
+#   scripts/mac-app.sh [--out <folder>] [--environment production|staging] [--app <the app's web export, app/dist>]
+# By default the bundle is the agent alone (agent-and-app-apart.md): the agent, the Chat Agent and the tray helper, with no
+# window and no web export. The app is its own install (TestFlight); the tray's Open launches it. `--app` still builds the
+# one-install bundle with the window, as before.
 # Signed with CODESIGN_IDENTITY (a Developer ID Application identity to ship it); ad hoc ("-") when unset, which only
 # runs on the Mac it was built on. With a "Developer ID Application" identity the app is signed with the hardened runtime and a
 # timestamp, and with NOTARY_PROFILE too (a profile saved by `xcrun notarytool store-credentials`) it is notarized and stapled.
@@ -18,14 +21,18 @@ while [ $# -gt 0 ]; do
     *) echo "unknown argument: $1" >&2; exit 2 ;;
   esac
 done
-[ -f "$app/index.html" ] || { echo "--app must be the app's web export (a folder with index.html), not '$app'" >&2; exit 2; }
+[ -z "$app" ] || [ -f "$app/index.html" ] || { echo "--app must be the app's web export (a folder with index.html), not '$app'" >&2; exit 2; }
 
 target=mac-arm64; [ "$(uname -m)" = "x86_64" ] && target=mac-x64
 work="$(mktemp -d)"
 trap 'rm -rf "$work"' EXIT
 
 cargo run --release --bin bundle -- --target "$target" --environment "$environment" --out "$work/bundle"
-cargo build --release --features window --bin retaskable-window --bin retaskable-chat-agent
+if [ -n "$app" ]; then
+  cargo build --release --features window --bin retaskable-window --bin retaskable-chat-agent
+else
+  cargo build --release --bin retaskable-chat-agent
+fi
 
 name="Retaskable"; [ "$environment" = "staging" ] && name="Retaskable Staging"
 bundle_id="com.retaskable.agent"; [ "$environment" = "staging" ] && bundle_id="com.retaskable.agent.staging"
@@ -33,12 +40,13 @@ dest="$out/$name.app"
 rm -rf "$dest"
 mkdir -p "$dest/Contents/MacOS" "$dest/Contents/Resources"
 cp "$work/bundle/retaskable" "$dest/Contents/MacOS/retaskable"
-cp target/release/retaskable-window target/release/retaskable-chat-agent "$dest/Contents/MacOS/"
+cp target/release/retaskable-chat-agent "$dest/Contents/MacOS/"
+[ -z "$app" ] || cp target/release/retaskable-window "$dest/Contents/MacOS/"
 cp "$work/bundle/build.json" "$work/bundle/tray_darwin_release" "$dest/Contents/Resources/"
 # The npm package's helper is Intel-only: replace it with a universal build.
 "$(dirname "$0")/mac-tray-helper.sh" "$dest/Contents/Resources/tray_darwin_release"
 cp -R "$work/bundle/icons" "$dest/Contents/Resources/icons"
-cp -R "$app" "$dest/Contents/Resources/app"
+[ -z "$app" ] || cp -R "$app" "$dest/Contents/Resources/app"
 version="$(python3 -I -c "import json,sys; print(json.load(open(sys.argv[1]))['version'])" "$dest/Contents/Resources/build.json")"
 
 cat > "$dest/Contents/Info.plist" <<PLIST
@@ -63,6 +71,7 @@ identity="${CODESIGN_IDENTITY:--}"
 flags=()
 case "$identity" in "Developer ID Application"*) flags=(--options runtime --timestamp) ;; esac
 for f in "$dest/Contents/Resources/tray_darwin_release" "$dest/Contents/MacOS/retaskable-window" "$dest/Contents/MacOS/retaskable-chat-agent" "$dest/Contents/MacOS/retaskable"; do
+  [ -f "$f" ] || continue
   codesign --force ${flags[@]+"${flags[@]}"} --sign "$identity" "$f"
 done
 codesign --force ${flags[@]+"${flags[@]}"} --sign "$identity" "$dest"
