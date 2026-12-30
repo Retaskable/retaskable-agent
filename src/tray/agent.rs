@@ -458,6 +458,16 @@ impl TrayAgent {
                 })
             },
             resumes_in: self.timed_pause_left(),
+            work: {
+                let live = self.deps.view.live.snapshot();
+                super::state::work_rows(
+                    live.projects
+                        .values()
+                        .flat_map(|p| p.items.iter())
+                        .filter(|i| !i.chore && i.expert.is_none())
+                        .map(|i| (i.title.as_str(), i.state.as_str())),
+                )
+            },
             attention: {
                 let live = self.deps.view.live.snapshot();
                 let cutoff = crate::text::iso8601_ago(super::state::ATTENTION_AFTER);

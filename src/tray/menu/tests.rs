@@ -322,3 +322,61 @@ fn there_is_no_companion_item() {
     i.has_window = true;
     assert!(tray_menu(&i).flatten().into_iter().all(|it| it.id != "companion"));
 }
+
+#[test]
+fn what_the_computer_is_working_on_is_listed_with_the_ones_that_need_you_first() {
+    use crate::tray::state::work_rows;
+    let mut c = three();
+    c[1].link = LinkState::Connected;
+    let mut i = input(c);
+    // Nothing held: the section is there but hidden, every slot empty.
+    let m = tray_menu(&i);
+    assert!(get(&m, "work").hidden);
+    assert!((0..5).all(|n| get(&m, &format!("work.{n}")).hidden));
+
+    i.work = work_rows([
+        ("Add a footer", "building"),
+        ("Pick a colour", "needs_human"),
+        ("Fix links", "checking"),
+    ]);
+    let m = tray_menu(&i);
+    assert!(!get(&m, "work").hidden);
+    assert_eq!(get(&m, "work").text, "Needs you (1) · 3 working");
+    assert_eq!(get(&m, "work.0").text, "Pick a colour: needs you");
+    assert_eq!(get(&m, "work.1").text, "Add a footer: Building");
+    assert_eq!(get(&m, "work.2").text, "Fix links: Checking");
+    assert!(get(&m, "work.3").hidden);
+    // A click opens the app, or the website where it isn't installed.
+    assert_eq!(
+        get(&m, "work.0").action,
+        Some(Action::OpenApp("https://staging.retaskable.com/".into()))
+    );
+
+    // Nothing needs the person: the heading just counts.
+    i.work = work_rows([("Add a footer", "building")]);
+    assert_eq!(get(&tray_menu(&i), "work").text, "Working on (1)");
+}
+
+#[test]
+fn more_items_than_slots_show_the_first_ones_and_the_heading_counts_them_all() {
+    use crate::tray::state::work_rows;
+    let mut c = three();
+    c[1].link = LinkState::Connected;
+    let mut i = input(c);
+    let titles: Vec<String> = (0..8).map(|n| format!("Item {n}")).collect();
+    i.work = work_rows(titles.iter().map(|t| (t.as_str(), "building")));
+    let m = tray_menu(&i);
+    assert_eq!(get(&m, "work").text, "Working on (8)");
+    assert_eq!(get(&m, "work.4").text, "Item 4: Building");
+    assert!(m.flatten().iter().all(|x| x.id != "work.5"));
+}
+
+#[test]
+fn work_rows_do_nothing_while_no_cloud_is_linked() {
+    use crate::tray::state::work_rows;
+    let mut i = input(three());
+    i.work = work_rows([("Add a footer", "building")]);
+    let m = tray_menu(&i);
+    assert!(!get(&m, "work.0").enabled);
+    assert_eq!(get(&m, "work.0").action, None);
+}
