@@ -240,7 +240,12 @@ impl Link<'_> {
                     bail!("The {} approved the link but sent no refresh token.", self.target.name);
                 };
                 self.store.set(url, refresh)?;
-                return Ok(res.get("agent_id").and_then(Value::as_u64).unwrap_or(0));
+                // The cloud sends the id as a number, the backlog store as a string (`String(agentId)`).
+                let id = res.get("agent_id").and_then(|v| match v {
+                    Value::String(s) => s.parse().ok(),
+                    v => v.as_u64(),
+                });
+                return Ok(id.unwrap_or(0));
             }
             match res.get("error").and_then(Value::as_str) {
                 Some("authorization_pending") => {}
