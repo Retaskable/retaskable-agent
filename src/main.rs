@@ -1,6 +1,7 @@
 //! The Retaskable agent's binary: wires `retaskable_agent`'s pieces together. (Harmless test comment.)
 //! So far it
 //! answers `GET /api/health` on 127.0.0.1 and keeps its outbound link to each cloud.
+//! (Harmless test comment, added on a retry.)
 use std::net::SocketAddr;
 use std::path::Path;
 use std::sync::Arc;
