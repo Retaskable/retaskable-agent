@@ -372,6 +372,7 @@ pub fn router(settings: Arc<SettingsServer>) -> Router {
         .route("/api/projects/check", post(project_routes::post_check))
         .route("/api/projects/owners", get(project_routes::get_owners))
         .route("/api/projects/repos", get(project_routes::get_repos))
+        .route("/api/testflight", get(project_routes::get_testflight))
         .layer(DefaultBodyLimit::max(page_host::MAX_BODY_BYTES))
         .route_layer(middleware::from_fn_with_state(
             settings.host.clone(),

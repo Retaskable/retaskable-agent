@@ -258,6 +258,11 @@
             <span class="hint" id="releasesState"></span>
             <p class="hint" id="releasesHint" hidden></p>
             <button type="button" class="btn save" id="saveReleases">Save</button>
+            <div id="testflightPart" hidden>
+              <h3>TestFlight</h3>
+              <p class="hint" id="testflightSummary"></p>
+              <ul id="testflightLines"></ul>
+            </div>
           </section>
           <section class="card" id="computerCard" aria-labelledby="computer-h" hidden>
             <h2 id="computer-h">This computer</h2>
@@ -308,7 +313,7 @@
 <script nonce="{{NONCE}}">
 {{RT_JS}}
 {{SECRETS_JS}}
-{{PROJECTS_JS}}{{TRUST_JS}}
+{{PROJECTS_JS}}{{TRUST_JS}}{{TESTFLIGHT_JS}}
 {{WIZARD_JS}}
 </script>
 <!-- The programs tabs (RT.programs) before the page script below, which calls RT.programs.init as it loads. -->
@@ -472,6 +477,7 @@
       : "No password is set yet; one is needed to turn network access on.";
     applyEnvGating(s.envVars);
     renderReleases(s);
+    RT.testflight.load();
     renderSecrets(s);
   }
 

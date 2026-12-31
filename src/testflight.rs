@@ -6,6 +6,7 @@
 //! A restart (and quit) waits for a build (docs/specs/testflight-restart-wait.md): [`Running`] is held from the start of
 //! one until it drops, one build at a time per repo.
 pub mod build;
+pub mod card;
 mod checks;
 #[cfg(test)]
 pub(crate) mod fake;
