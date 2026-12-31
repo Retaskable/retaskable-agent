@@ -37,6 +37,7 @@ Only the specs whose subject is the computer itself:
 - [plan-impact-facts.md](plan-impact-facts.md): the plan says which built items, requirement and locked-in decision it touches.
 - [one-install.md](one-install.md): the agent and the app are one install with one account, in the menu bar or tray.
 - [agent-and-app-apart.md](agent-and-app-apart.md): on the Mac, the agent and the app are separate installs; the tray's Open launches the app.
+- [one-install-again.md](one-install-again.md): the Mac is one install again (agent, window, app); `--agent-only` keeps the split build.
 - [window-prefs.md](window-prefs.md): the desktop window's preferences file, `/this-computer/window/*` routes, applying them, and the Companion strip.
 - [questions-and-triage.md](questions-and-triage.md): options for a question, triage tasks, the classifier, bugs typed as ideas.
 - [app-map.md](app-map.md): the Map's builder (`retaskable map`), the model's words for parts, and sending the snapshot after each merge.

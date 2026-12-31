@@ -1,10 +1,11 @@
 #!/usr/bin/env bash
 # Builds Retaskable.app for this Mac (docs/specs/one-install.md section 4a): the agent, the window, the Chat Agent, the tray helper
 # and the app's web export in one bundle that lives in the menu bar.
-#   scripts/mac-app.sh [--out <folder>] [--environment production|staging] [--app <the app's web export, app/dist>]
-# By default the bundle is the agent alone (agent-and-app-apart.md): the agent, the Chat Agent and the tray helper, with no
-# window and no web export. The app is its own install (TestFlight); the tray's Open launches it. `--app` still builds the
-# one-install bundle with the window, as before.
+#   scripts/mac-app.sh --app <the app's web export, app/dist> [--out <folder>] [--environment production|staging]
+#   scripts/mac-app.sh --agent-only [--out <folder>] [--environment production|staging]
+# The bundle is one install (one-install-again.md): the agent, the window with the app's own files, the Chat Agent and the
+# tray helper. `--agent-only` builds the agent without a window and without the app (the tray's Open launches the installed
+# app, or the website), for anyone who wants the two apart.
 # Signed with CODESIGN_IDENTITY (a Developer ID Application identity to ship it); ad hoc ("-") when unset, which only
 # runs on the Mac it was built on. With a "Developer ID Application" identity the app is signed with the hardened runtime and a
 # timestamp, and with NOTARY_PROFILE too (a profile saved by `xcrun notarytool store-credentials`) it is notarized and stapled.
@@ -12,15 +13,17 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
-app="" out="dist/mac-app" environment="production"
+app="" agent_only="" out="dist/mac-app" environment="production"
 while [ $# -gt 0 ]; do
   case "$1" in
     --app) app="$2"; shift 2 ;;
+    --agent-only) agent_only=1; shift ;;
     --out) out="$2"; shift 2 ;;
     --environment) environment="$2"; shift 2 ;;
     *) echo "unknown argument: $1" >&2; exit 2 ;;
   esac
 done
+[ -n "$app" ] || [ -n "$agent_only" ] || { echo "pass --app <the app's web export, app/dist> (one install) or --agent-only" >&2; exit 2; }
 [ -z "$app" ] || [ -f "$app/index.html" ] || { echo "--app must be the app's web export (a folder with index.html), not '$app'" >&2; exit 2; }
 
 target=mac-arm64; [ "$(uname -m)" = "x86_64" ] && target=mac-x64
@@ -67,6 +70,11 @@ cat > "$dest/Contents/Info.plist" <<PLIST
 </plist>
 PLIST
 
+# A stable signature keeps the keychain's "Always Allow" across rebuilds (an ad hoc one changes with every build, so macOS asks
+# again each time): with no CODESIGN_IDENTITY, use this Mac's "Apple Development" certificate when there is one.
+if [ -z "${CODESIGN_IDENTITY:-}" ]; then
+  CODESIGN_IDENTITY="$(security find-identity -v -p codesigning 2>/dev/null | sed -n 's/.*"\(Apple Development: [^"]*\)".*/\1/p' | head -1)"
+fi
 identity="${CODESIGN_IDENTITY:--}"
 flags=()
 case "$identity" in "Developer ID Application"*) flags=(--options runtime --timestamp) ;; esac
