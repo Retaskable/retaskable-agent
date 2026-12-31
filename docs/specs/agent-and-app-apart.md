@@ -1,6 +1,6 @@
 # The agent and the app apart — Spec
 
-Status: v0.1, 2026-12-30. Backlog: `agent-and-app-apart`. Narrows [one-install.md](one-install.md) on macOS.
+Status: v0.1, 2026-12-30. Backlog: `agent-and-app-apart`. Narrows [one-install.md](one-install.md) on macOS. **Superseded 2026-12-31** by [one-install-again.md](one-install-again.md): the one install is the default again; this describes `--agent-only`.
 
 Theme: Product direction
 
