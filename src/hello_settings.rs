@@ -99,6 +99,9 @@ pub struct HelloSettings {
     found: Arc<OnceLock<Vec<String>>>,
     /// Whether this computer may release each project (`release_gate`), shared by every connection.
     gate: ReleaseGate,
+    /// What the last TestFlight check found and when, kept a minute so a busy hello does not run Xcode's tools each time
+    /// and an Xcode installed a moment ago still shows (testflight-setup-in-app.md).
+    testflight_facts: Arc<std::sync::Mutex<Option<(std::time::Instant, crate::testflight::card::Facts)>>>,
 }
 
 #[derive(Clone)]
@@ -122,6 +125,7 @@ impl Default for HelloSettings {
             context: Arc::default(),
             found: Arc::default(),
             gate: ReleaseGate::default(),
+            testflight_facts: Arc::default(),
         }
     }
 }
@@ -224,6 +228,24 @@ impl HelloSettings {
         self.source.as_ref().map(|s| s.dir.as_path())
     }
 
+    /// The TestFlight checklist for the hello (`computer.testflight`), none on a computer that isn't a Mac. The probe runs
+    /// `xcodebuild` and `security`, so its answer is kept for a minute.
+    fn testflight(&self, projects: &[crate::config::ProjectConfig]) -> Option<Value> {
+        use crate::testflight::card;
+        let facts = {
+            let mut kept = self.testflight_facts.lock().ok()?;
+            match &*kept {
+                Some((at, f)) if at.elapsed() < std::time::Duration::from_secs(60) => f.clone(),
+                _ => {
+                    let f = card::probe();
+                    *kept = Some((std::time::Instant::now(), f.clone()));
+                    f
+                }
+            }
+        };
+        card::card(&facts, projects).for_hello()
+    }
+
     pub fn subscribe(&self) -> watch::Receiver<u64> {
         self.saved.subscribe()
     }
@@ -267,6 +289,9 @@ impl HelloSettings {
         view.insert("secrets".into(), Value::Array(secrets));
         if let Some(r) = self.releases(project) {
             view.insert("releases".into(), releases_json(&r));
+        }
+        if let Some(t) = self.testflight(&cfg.projects) {
+            view.insert("testflight".into(), t);
         }
         Some(Value::Object(view))
     }

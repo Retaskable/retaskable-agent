@@ -127,6 +127,7 @@ fn computer(v: &Value) -> Check {
             "tags",
             "network",
             "releases",
+            "testflight",
             "trust",
         ],
         "computer",
@@ -137,6 +138,23 @@ fn computer(v: &Value) -> Check {
         unknown_keys(r, &["on", "why"], "computer.releases")?;
         boolean(required(r, "on")?, "releases.on")?;
         optional(r, "why", |w| text(w, "releases.why", 0, usize::MAX))
+    })?;
+    // `testflight`: `ComputerTestflight` (shared/computerView.ts), a Mac's checklist (testflight-in-hello.md).
+    optional(c, "testflight", |v| {
+        let t = object(v, "computer.testflight")?;
+        unknown_keys(t, &["ready", "summary", "lines"], "computer.testflight")?;
+        boolean(required(t, "ready")?, "testflight.ready")?;
+        text(required(t, "summary")?, "testflight.summary", 0, usize::MAX)?;
+        let lines = required(t, "lines")?
+            .as_array()
+            .ok_or("computer.testflight.lines isn't a list")?;
+        lines.iter().try_for_each(|l| {
+            let l = object(l, "computer.testflight.lines[]")?;
+            unknown_keys(l, &["ok", "text", "fix"], "computer.testflight.lines[]")?;
+            boolean(required(l, "ok")?, "testflight.ok")?;
+            text(required(l, "text")?, "testflight.text", 0, usize::MAX)?;
+            optional(l, "fix", |f| text(f, "testflight.fix", 0, usize::MAX))
+        })
     })?;
     for key in ["lanes", "concurrency", "pollIntervalSec", "port"] {
         int(required(c, key)?, &format!("computer.{key}"), 0)?;

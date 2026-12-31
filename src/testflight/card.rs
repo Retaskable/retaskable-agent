@@ -32,6 +32,15 @@ pub struct Card {
     pub projects: Vec<ProjectLine>,
 }
 
+impl Card {
+    /// What the hello's `computer.testflight` says (`ComputerTestflight`, testflight-setup-in-app.md): the summary and the
+    /// lines, nothing about the projects. None on a computer that isn't a Mac, which the site draws no panel for.
+    pub fn for_hello(&self) -> Option<serde_json::Value> {
+        self.mac
+            .then(|| serde_json::json!({ "ready": self.ready, "summary": self.summary, "lines": self.lines }))
+    }
+}
+
 /// What was found out about this computer.
 #[derive(Debug, Clone)]
 pub struct Facts {
