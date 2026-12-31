@@ -81,3 +81,32 @@ fn a_computer_that_is_not_a_mac_has_no_lines() {
     );
     assert!(!c.mac && c.lines.is_empty() && !c.ready);
 }
+
+#[test]
+fn the_hello_carries_the_summary_and_lines_of_a_mac_and_nothing_else() {
+    let dir = tempfile::tempdir().unwrap();
+    with_ios(dir.path());
+    let v = card(&facts(true, true), &[project("p", dir.path())])
+        .for_hello()
+        .unwrap();
+    assert_eq!(v["ready"], true);
+    assert!(v["summary"].as_str().unwrap().starts_with("Ready"));
+    assert!(v["lines"].as_array().unwrap().iter().all(|l| l["ok"] == true));
+    assert!(v.get("projects").is_none());
+}
+
+#[test]
+fn a_missing_thing_goes_to_the_hello_with_its_fix_and_a_computer_that_is_not_a_mac_sends_none() {
+    let v = card(&facts(false, true), &[]).for_hello().unwrap();
+    assert_eq!(v["ready"], false);
+    assert!(
+        v["lines"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|l| l["ok"] == false && l["fix"].is_string())
+    );
+    let mut f = facts(true, true);
+    f.mac = false;
+    assert!(card(&f, &[]).for_hello().is_none());
+}
