@@ -292,3 +292,23 @@ pub(super) async fn post_paused(
     }
     Json(json!({ "paused": view.paused.reason(&id) })).into_response()
 }
+
+/// `GET /api/testflight`: whether this Mac can build for TestFlight and what is missing (docs/specs/testflight-setup-card.md).
+/// Read only: it needs the session and nothing else.
+pub(super) async fn get_testflight(State(settings): State<Arc<SettingsServer>>, headers: HeaderMap) -> Response {
+    if settings.authenticate(&headers).is_none() {
+        return unauthorized("Sign in first.");
+    }
+    let projects = match crate::config::load(&settings.dir) {
+        Ok(cfg) => cfg.projects,
+        Err(_) => return internal_error("Couldn't read the settings."),
+    };
+    match tokio::task::spawn_blocking(move || {
+        crate::testflight::card::card(&crate::testflight::card::probe(), &projects)
+    })
+    .await
+    {
+        Ok(card) => Json(card).into_response(),
+        Err(_) => internal_error("Couldn't check this computer."),
+    }
+}

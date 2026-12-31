@@ -45,6 +45,7 @@ fn no_page_script_joins_or_spreads_elements_into_text() {
         "settings-trust.js",
         "settings-programs.js",
         "settings-secrets.js",
+        "settings-testflight.js",
     ] {
         let text = std::fs::read_to_string(format!("{}/assets/{file}", env!("CARGO_MANIFEST_DIR"))).unwrap();
         assert!(!text.contains("[object "), "{file} writes the placeholder itself");

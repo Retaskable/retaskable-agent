@@ -138,6 +138,7 @@ static SECRETS_JS: &str = include_str!("../../assets/settings-secrets.js");
 static PROGRAMS_JS: &str = include_str!("../../assets/settings-programs.js");
 static PROJECTS_JS: &str = include_str!("../../assets/settings-projects.js");
 static TRUST_JS: &str = include_str!("../../assets/settings-trust.js");
+static TESTFLIGHT_JS: &str = include_str!("../../assets/settings-testflight.js");
 static WIZARD_JS: &str = include_str!("../../assets/settings-wizard.js");
 
 /// A page's template with the shared parts put in: `{{BASE_CSS}}` inside its style, `{{RT_JS}}`, `{{SECRETS_JS}}`
@@ -150,6 +151,7 @@ pub fn assemble(template: &str) -> Arc<str> {
         .replace("{{PROGRAMS_JS}}", PROGRAMS_JS)
         .replace("{{PROJECTS_JS}}", PROJECTS_JS)
         .replace("{{TRUST_JS}}", TRUST_JS)
+        .replace("{{TESTFLIGHT_JS}}", TESTFLIGHT_JS)
         .replace("{{WIZARD_JS}}", WIZARD_JS)
         .into()
 }

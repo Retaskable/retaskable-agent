@@ -628,3 +628,32 @@ async fn another_computer_signed_in_by_password_cannot_pause_or_resume() {
     assert_eq!(res.status(), StatusCode::FORBIDDEN);
     assert!(view.paused.reason("first").is_none());
 }
+
+/// `GET /api/testflight` (docs/specs/testflight-setup-card.md): signed in only, and it lists each project with its why.
+#[tokio::test]
+async fn the_testflight_card_needs_a_session_and_lists_each_project() {
+    let rig = Rig::new(false).await;
+    let (status, body) = rig.get("/api/testflight").await;
+    assert_eq!(status, StatusCode::OK);
+    if cfg!(target_os = "macos") {
+        assert_eq!(body["mac"], true);
+        assert_eq!(body["projects"][0]["id"], "first");
+        assert_eq!(body["projects"][0]["ready"], false, "the test project has no app/ios");
+        assert!(body["summary"].as_str().unwrap().starts_with("Not ready yet"), "{body}");
+    } else {
+        assert_eq!(body["mac"], false);
+    }
+    let anonymous = rig
+        .app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri("/api/testflight")
+                .header("host", "localhost:4700")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(anonymous.status(), StatusCode::UNAUTHORIZED);
+}
