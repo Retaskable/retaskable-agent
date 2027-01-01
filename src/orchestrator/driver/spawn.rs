@@ -209,7 +209,8 @@ const BACKGROUND_KICK_FLOOR: Duration = Duration::from_secs(12);
 /// too) the fetch and the pass that reads every backlog and writes the `tick`s in its place. A fast kick (a run's
 /// end, a queued Approve, a landing task's end, a person's draft answer) ends the wait early, but not within
 /// [`KICK_FLOOR`] of the last pass; a background kick (a push the loop cares about) ends it too, but not within
-/// [`BACKGROUND_KICK_FLOOR`]. The first kick of either kind after a quiet spell runs at once. The pass is the same
+/// [`BACKGROUND_KICK_FLOOR`]; while it waits, the beat and the fast kick carry on, and either one's pass answers it.
+/// The first kick of either kind after a quiet spell runs at once. The pass is the same
 /// either way, so the store's `wait`, the pauses and the fail-closed gates apply as ever.
 async fn run(mut machine: Machine, poll_every: Duration) {
     let kick = machine.links.work.kick_handle();
@@ -230,30 +231,33 @@ pub(super) async fn run_until_kicked(
     let mut minute_at: Option<tokio::time::Instant> = None;
     let mut last_pass: Option<tokio::time::Instant> = None;
     let mut passes = 0;
+    // A background wake that waits out its floor. It is waited for beside the other two, never in place of them.
+    let mut held = false;
     loop {
+        let due = last_pass.map_or_else(tokio::time::Instant::now, |last| last + BACKGROUND_KICK_FLOOR);
         let now = tokio::select! {
             at = every.tick() => at,
             () = kick.notified() => {
                 if let Some(last) = last_pass {
                     tokio::time::sleep_until(last + KICK_FLOOR).await;
                 }
-                // A kick (of either floor) that came while it waited out the floor is answered by the pass about to run.
-                kick.notified().now_or_never();
-                background.notified().now_or_never();
                 // The next beat is a period after this pass, not a moment after it.
                 every.reset();
                 tokio::time::Instant::now()
             }
-            () = background.notified() => {
-                if let Some(last) = last_pass {
-                    tokio::time::sleep_until(last + BACKGROUND_KICK_FLOOR).await;
-                }
-                kick.notified().now_or_never();
-                background.notified().now_or_never();
+            () = background.notified(), if !held => {
+                held = true;
+                continue;
+            }
+            () = tokio::time::sleep_until(due), if held => {
                 every.reset();
                 tokio::time::Instant::now()
             }
         };
+        // A wake (of either floor) that came before this pass is answered by it.
+        kick.notified().now_or_never();
+        background.notified().now_or_never();
+        held = false;
         if minute_at.is_none_or(|at| now.duration_since(at) >= EVERY) {
             minute_at = Some(now);
             machine.fetch().await;

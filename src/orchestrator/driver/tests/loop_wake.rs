@@ -113,6 +113,22 @@ async fn a_fast_kick_right_after_a_background_pass_only_waits_out_the_fast_floor
     assert_eq!(times, vec![S(0), bg_pass_at, bg_pass_at + KICK_FLOOR]);
 }
 
+#[tokio::test(start_paused = true)]
+async fn a_fast_kick_is_not_held_up_by_a_background_wake_waiting_out_its_floor() {
+    // A push just after a pass waits out the background floor; a person's Approve meanwhile doesn't wait with it, and
+    // its pass answers the push too.
+    let kicks = [(S(3), 1)];
+    let wakes = [(S(2), 1)];
+    let times = pass_times(S(90), &kicks, &wakes, 3).await;
+    assert_eq!(times, vec![S(0), S(3), S(93)]);
+}
+
+#[tokio::test(start_paused = true)]
+async fn the_beat_goes_on_while_a_background_wake_waits_out_its_floor() {
+    let times = pass_times(S(5), &[], &[(S(2), 1)], 3).await;
+    assert_eq!(times, vec![S(0), S(5), S(10)]);
+}
+
 #[tokio::test]
 async fn a_run_ending_raises_the_wake_and_an_unkicked_sender_does_not() {
     use crate::orchestrator::driver::{RunEnd, RunEndSender};
