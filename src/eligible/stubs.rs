@@ -63,6 +63,10 @@ struct Inner {
     clone_failed: Mutex<HashMap<String, String>>,
     /// Why the last look at the site's list failed, until one works.
     note: Mutex<Option<String>>,
+    /// Repos unlinked from this computer by hand (agent-settings.md section 4.9): the automatic batch leaves these
+    /// out of `check`'s result entirely, so Unlink isn't undone by the next eligibility pass. Kept in the same
+    /// file as the stubs; forgotten once the repo is added again by hand (`Stubs::forget_unlinked`).
+    unlinked: Mutex<Vec<String>>,
     again: Notify,
     file: Option<PathBuf>,
 }
@@ -80,13 +84,20 @@ impl PartialEq for Stubs {
 impl Stubs {
     /// The stubs kept in `file`, none when it is missing or unreadable; later changes are written back.
     pub fn persisted(file: &Path) -> Self {
-        let kept: Vec<Stub> = std::fs::read_to_string(file)
+        let read: Option<serde_json::Value> = std::fs::read_to_string(file)
             .ok()
-            .and_then(|t| serde_json::from_str::<serde_json::Value>(&t).ok())
+            .and_then(|t| serde_json::from_str(&t).ok());
+        let kept: Vec<Stub> = read
+            .as_ref()
             .and_then(|v| serde_json::from_value(v.get("stubs")?.clone()).ok())
+            .unwrap_or_default();
+        let unlinked: Vec<String> = read
+            .as_ref()
+            .and_then(|v| serde_json::from_value(v.get("unlinked")?.clone()).ok())
             .unwrap_or_default();
         Self(Arc::new(Inner {
             list: watch::Sender::new(kept),
+            unlinked: Mutex::new(unlinked),
             file: Some(file.to_path_buf()),
             ..Default::default()
         }))
@@ -165,9 +176,48 @@ impl Stubs {
 
     fn save(&self) {
         let Some(file) = &self.0.file else { return };
-        let data = serde_json::json!({ "stubs": self.list() });
+        let data = serde_json::json!({ "stubs": self.list(), "unlinked": self.unlinked() });
         if let Err(e) = crate::fs_util::write_json_atomic(file, &data, true) {
             tracing::error!("Couldn't save {}: {e:#}", file.display());
+        }
+    }
+
+    /// Repos unlinked from this computer by hand (agent-settings.md section 4.9), kept out of `check`'s result.
+    pub fn unlinked(&self) -> Vec<String> {
+        self.0.unlinked.lock().unwrap().clone()
+    }
+
+    /// Whether `repo` was unlinked from this computer by hand and isn't picked up again automatically.
+    pub fn is_unlinked(&self, repo: &str) -> bool {
+        self.0
+            .unlinked
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|r| r.eq_ignore_ascii_case(repo))
+    }
+
+    /// Marks `repo` unlinked by hand: the next eligibility pass leaves it out entirely, even though the site's
+    /// list still carries it, until it is forgotten (`forget_unlinked`).
+    pub fn mark_unlinked(&self, repo: &str) {
+        let mut unlinked = self.0.unlinked.lock().unwrap();
+        if unlinked.iter().any(|r| r.eq_ignore_ascii_case(repo)) {
+            return;
+        }
+        unlinked.push(repo.to_string());
+        drop(unlinked);
+        self.save();
+    }
+
+    /// Forgets `repo` was unlinked by hand: an explicit add of it (`AddProject::begin`) works normally again.
+    pub fn forget_unlinked(&self, repo: &str) {
+        let mut unlinked = self.0.unlinked.lock().unwrap();
+        let before = unlinked.len();
+        unlinked.retain(|r| !r.eq_ignore_ascii_case(repo));
+        let changed = unlinked.len() != before;
+        drop(unlinked);
+        if changed {
+            self.save();
         }
     }
 
@@ -274,6 +324,22 @@ mod tests {
         assert!(Stubs::persisted(&file).list().is_empty());
         std::fs::write(&file, r#"{"stubs": 5}"#).unwrap();
         assert!(Stubs::persisted(&file).list().is_empty());
+    }
+
+    #[test]
+    fn unlinked_repos_are_marked_forgotten_and_kept_across_a_restart() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("stubs.json");
+        let stubs = Stubs::persisted(&file);
+        assert!(!stubs.is_unlinked("acme/app"));
+        stubs.mark_unlinked("Acme/App");
+        assert!(stubs.is_unlinked("acme/app"), "compared without regard to case");
+        stubs.mark_unlinked("acme/app"); // marking it again changes nothing
+        assert_eq!(stubs.unlinked(), vec!["Acme/App".to_string()]);
+        assert_eq!(Stubs::persisted(&file).unlinked(), vec!["Acme/App".to_string()]);
+        stubs.forget_unlinked("ACME/APP");
+        assert!(!stubs.is_unlinked("acme/app"));
+        assert!(Stubs::persisted(&file).unlinked().is_empty());
     }
 
     #[test]

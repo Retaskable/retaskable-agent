@@ -7,6 +7,7 @@
 //!
 //! Reach is `gh api repos/<owner/name> --jq .id`, the numeric id the store's `repoId` is ([`crate::repo_id`]); when the site
 //! knows a `repoId` it must be the same, else the name has been taken over by another repo and the project is refused.
+pub mod clone;
 pub mod organisation;
 mod stubs;
 #[cfg(test)]
@@ -100,10 +101,13 @@ fn new_id(repo: &str, taken: &[String]) -> String {
 
 /// The stubs and the projects out of reach, from the site's list. `have` is each project with a checkout here (its id and
 /// repo): never a stub. `before` are the stubs now, whose ids stay and which survive a `gh` that couldn't answer.
+/// `unlinked` are repos this computer's owner took off it by hand (agent-settings.md section 4.9): left out of both
+/// lists entirely, as if they weren't on the site's list at all, so Unlink is never undone by the next pass.
 pub fn check(
     listed: &[CloudProject],
     have: &[(String, String)],
     before: &[Stub],
+    unlinked: &[String],
     gh: &Runner,
 ) -> (Vec<Stub>, Vec<Cant>) {
     let mut taken: Vec<String> = have.iter().map(|(id, _)| id.clone()).collect();
@@ -117,6 +121,9 @@ pub fn check(
             continue;
         }
         seen.push(repo.to_lowercase());
+        if unlinked.iter().any(|r| r.eq_ignore_ascii_case(repo)) {
+            continue; // unlinked from this computer by hand: never cloned back by itself
+        }
         let kept = before.iter().find(|s| s.repo.eq_ignore_ascii_case(repo));
         let refused = |why: String| Cant {
             repo: repo.to_string(),
@@ -172,8 +179,14 @@ pub async fn run_once(view: &Arc<AgentView>, source: &Source, gh: &Runner) -> bo
                 .iter()
                 .map(|p| (p.id.clone(), p.github_repo.clone()))
                 .collect();
-            let (before, gh) = (view.stubs.list(), gh.clone());
-            let Ok((stubs, cant)) = tokio::task::spawn_blocking(move || check(&listed, &have, &before, &gh)).await
+            // A repo marked unlinked (section 4.9) that is checked out here again, by any explicit add, is forgotten:
+            // it's already in `have`, so the mark does nothing any more, and a later Unlink marks it again fresh.
+            for (_, repo) in &have {
+                view.stubs.forget_unlinked(repo);
+            }
+            let (before, unlinked, gh) = (view.stubs.list(), view.stubs.unlinked(), gh.clone());
+            let Ok((stubs, cant)) =
+                tokio::task::spawn_blocking(move || check(&listed, &have, &before, &unlinked, &gh)).await
             else {
                 return false;
             };
@@ -212,11 +225,15 @@ async fn fill_organisations(view: &Arc<AgentView>, listed: &[CloudProject]) {
     }
 }
 
-/// Looks now, then every [`EVERY`] and whenever the page asks.
+/// Looks now, then every [`EVERY`] and whenever the page asks. After each list read that succeeds, also clones
+/// every current stub and, at most once per pass, restarts to pick them up (section 4.9, `clone::pass`); a
+/// restart deferred because something was still running stays owed into the next pass.
 pub fn spawn(view: Arc<AgentView>, source: Source, gh: Runner) -> JoinHandle<()> {
     tokio::spawn(async move {
+        let mut restart_owed = false;
         loop {
             let wait = if run_once(&view, &source, &gh).await {
+                restart_owed = clone::pass(&view, restart_owed).await;
                 EVERY
             } else {
                 RETRY
