@@ -105,6 +105,7 @@ fn action(cmd: &Command, listed: &dyn Fn() -> Option<Vec<ExpertEngine>>) -> Resu
                 Some(Value::String(place)) if place == SOURCE_ROOT => true,
                 Some(_) => return Err(format!("drive_start's place can only be {SOURCE_ROOT}.")),
             };
+            let viewer_age = crate::expert::viewer::viewer_age_of(cmd.args.get("viewerAge"))?;
             let listed = listed();
             let (engine, model) = engine_pick(
                 listed.as_deref(),
@@ -117,6 +118,7 @@ fn action(cmd: &Command, listed: &dyn Fn() -> Option<Vec<ExpertEngine>>) -> Resu
                 engine,
                 model,
                 source_root,
+                viewer_age,
             })
         }
         "drive_drop" => Ok(ExpertAction::End {

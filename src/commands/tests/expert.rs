@@ -407,6 +407,29 @@ fn the_direct_drive_commands_are_carried_out_by_the_loop() {
         assert_eq!(nack["reason"], "drive_start's place can only be source-root.", "{nack}");
     }
     assert!(v.item_commands.take_experts("one").is_empty());
+    // A child's age comes only as the hub sends it: whole years 0 to 17 (direct-drive.md section 8).
+    let start_age = |age: Value| {
+        run_cmd(
+            &cmd("drive_start", json!({ "request": "Fix it", "viewerAge": age })),
+            &v,
+            &noop,
+        )
+    };
+    for age in [json!(10), json!(0), Value::Null] {
+        assert_eq!(start_age(age.clone())["type"], "pending", "{age}");
+    }
+    let ages: Vec<Option<u8>> = (v.item_commands.take_experts("one").iter())
+        .filter_map(|c| match &c.action {
+            ExpertAction::Drive { viewer_age, .. } => Some(*viewer_age),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(ages, [Some(10), Some(0), None]);
+    for age in [json!(18), json!(-1), json!(9.5), json!("10")] {
+        let nack = start_age(age);
+        assert_eq!(nack["reason"], "viewerAge must be 0 to 17", "{nack}");
+    }
+    assert!(v.item_commands.take_experts("one").is_empty());
     let nack = run_cmd(&cmd("drive_say", json!({ "itemId": "drive-x" })), &v, &noop);
     assert!(
         nack["reason"].as_str().unwrap().starts_with("drive_say needs text"),

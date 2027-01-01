@@ -113,6 +113,9 @@ pub struct SessionSpec {
     /// (`claude.rs`'s `sandbox_supported`/`sandbox_enabled`). Cursor and pi have no sandbox of
     /// their own, so they ignore this field.
     pub sandbox: bool,
+    /// Variables of the session's own, set after the engine's (`runner.rs`). Only a child's Direct Drive session has
+    /// any: `MEMOSY_VIEWER_AGE` (`expert::viewer`, direct-drive.md section 8).
+    pub env: Vec<(String, String)>,
 }
 
 /// A `SessionSpec` for a read-only session with nothing to resume (a `writer`, e.g. release notes'
@@ -143,6 +146,7 @@ pub fn ephemeral_readonly_spec(
         shell,
         cursor,
         sandbox,
+        env: Vec::new(),
     }
 }
 
@@ -436,6 +440,7 @@ pub(crate) fn test_spec(cwd: &std::path::Path, prompt: &str) -> SessionSpec {
         shell: true,
         cursor: None,
         sandbox: false,
+        env: Vec::new(),
     }
 }
 

@@ -218,7 +218,13 @@ async fn run_turn(host: &ClaudeExperts, mut job: ExpertJob) -> Result<TurnEnd> {
         Some(id) => (job.message.clone(), SessionStart::Resume(id.clone()), id.clone()),
         None => {
             let id = new_session_id();
-            let prompt = expert::first_prompt(job.mode, &job.branch, &project.base_branch, &job.message)?;
+            let prompt = expert::first_prompt(
+                job.mode,
+                &job.branch,
+                &project.base_branch,
+                &job.message,
+                job.viewer_age,
+            )?;
             (prompt, SessionStart::Fresh(id.clone()), id)
         }
     };
@@ -236,6 +242,7 @@ async fn run_turn(host: &ClaudeExperts, mut job: ExpertJob) -> Result<TurnEnd> {
         cursor: cursor_options(project, placed.cursor.clone(), job.model.as_deref()),
         // Only Claude Code reads it; the others run in their own sandbox, or none.
         sandbox: on == EngineId::Claude && sandbox_enabled(project.sandbox, cfg!(windows)),
+        env: expert::viewer::env(job.viewer_age),
     };
     let project_id = project.id_or_derived();
     let sink = TranscriptSink {
@@ -361,6 +368,7 @@ async fn run_helper(host: &ClaudeExperts, job: HelperJob) -> Result<Ended> {
         shell: true,
         cursor: cursor_options(&project, placed.cursor.clone(), None),
         sandbox: on == EngineId::Claude && sandbox_enabled(project.sandbox, cfg!(windows)),
+        env: Vec::new(),
     };
     let project_id = project.id_or_derived();
     let sink = TranscriptSink {

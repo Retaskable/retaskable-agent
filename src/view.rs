@@ -258,8 +258,8 @@ impl AgentView {
             "agentVersion": truncate_utf16(&self.version, 50),
             "os": platform(),
             "machine": truncate_utf16(&self.machine, 200),
-            // None: the TypeScript agent lists `chat_context` (its `ask` takes `context`) and `peer_code`; this coding agent's `ask` is the Chat Agent's and it has no peer code (agent-settings.md section 2.1).
-            "capabilities": [],
+            // The TypeScript agent lists `chat_context` (its `ask` takes `context`) and `peer_code`; this coding agent's `ask` is the Chat Agent's and it has no peer code (agent-settings.md section 2.1). `viewer_age`: its `drive_start` takes a child's age (direct-drive.md section 8).
+            "capabilities": [crate::expert::viewer::VIEWER_AGE_CAPABILITY],
             "policy": {},
             "project": repo.map(|p| self.hello_project(p, cloud)),
             "tags": self.tags.get(),

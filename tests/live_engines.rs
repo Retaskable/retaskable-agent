@@ -53,6 +53,7 @@ fn spec(engine: EngineId, cwd: &Path, prompt: &str, schema: Value, readonly: boo
         shell: readonly,
         cursor: None,
         sandbox: false,
+        env: Vec::new(),
     }
 }
 

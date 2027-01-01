@@ -18,6 +18,7 @@ fn begin(x: &Ex, id: &str, request: &str, engine: EngineId, source_root: bool) {
         engine,
         model: None,
         source_root,
+        viewer_age: None,
     };
     x.send(id, "ada", action);
 }

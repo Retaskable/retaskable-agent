@@ -17,6 +17,7 @@ fn begin(x: &Ex, id: &str, request: &str, engine: crate::engines::EngineId) {
         engine,
         model: None,
         source_root: false,
+        viewer_age: None,
     };
     x.send(id, "ada", action);
 }
@@ -61,7 +62,12 @@ async fn a_turn_with_changes_is_reviewed_by_its_own_session_and_opened_with_nobo
         (&start["startedBy"], &start["engine"], &start["item"]["id"]),
         (&json!("ada"), &json!("claude"), &json!(TICKET))
     );
+    assert!(
+        start.get("viewerAge").is_none(),
+        "an adult's start says nothing of an age"
+    );
     assert_eq!(modes(&x), [Mode::Drive, Mode::Review]);
+    assert!(x.jobs().iter().all(|j| j.viewer_age.is_none()));
     let review = &x.jobs()[1];
     assert_eq!(review.session_id.as_deref(), Some("sess-1"), "the same session reviews");
     assert!(
@@ -587,6 +593,58 @@ async fn stop_says_so_when_the_merge_has_begun() {
         a["type"] == "nack" && a["reason"].as_str().unwrap().contains("being merged"),
         "{a}"
     );
+}
+
+/// A child in the owner's care (direct-drive.md section 8): the hub's age goes to the store's ticket and to every turn,
+/// the review too, and the store's copy gives it back after a restart.
+#[tokio::test]
+async fn a_childs_session_carries_their_age_to_the_store_and_every_turn_and_has_it_again_after_a_restart() {
+    let mut x = drive().await;
+    let dir = tempfile::tempdir().unwrap();
+    x.rig.machine.projects[0].data_dir = Some(dir.path().to_path_buf());
+    x.send(
+        "s1",
+        "emma",
+        ExpertAction::Drive {
+            request: "Make the lobby pink".into(),
+            engine: crate::engines::EngineId::Claude,
+            model: None,
+            source_root: false,
+            viewer_age: Some(10),
+        },
+    );
+    let a = x.answer("s1").await;
+    assert_eq!(a["type"], "ack", "{a}");
+    x.until("its run's end", |x| !ends(x).is_empty()).await;
+    let start = &x.st.args("drive_start")[0];
+    assert_eq!((&start["startedBy"], &start["viewerAge"]), (&json!("emma"), &json!(10)));
+    let id = start["item"]["id"].as_str().unwrap().to_string();
+    assert_eq!(modes(&x), [Mode::Drive, Mode::Review]);
+    assert!(x.jobs().iter().all(|j| j.viewer_age == Some(10)), "the review turn too");
+    // The restart: the sessions held in memory are gone, and the store's copy says whose the ticket is and how old they are.
+    let machine = x.rig.machine.links.machine.clone();
+    *x.st.saved.lock().unwrap() = vec![
+        json!({ "id": id, "title": "Make the lobby pink", "status": "building", "rank": 1, "directDrive": { "startedBy": "emma", "agentId": "a", "machine": machine, "viewerAge": 10 } }),
+    ];
+    x.st.rows.lock().unwrap().clear();
+    x.rig.machine.projects[0].experts = Default::default();
+    x.rig.machine.projects[0].experts.beat_every = Duration::ZERO;
+    x.until("it is had again", |x| x.expert(&id).is_some()).await;
+    x.quiet().await;
+    let before = x.jobs().len();
+    x.send(
+        "m1",
+        "emma",
+        ExpertAction::Say {
+            item: id.clone(),
+            text: "Pinker".into(),
+            pictures: vec![],
+            now: false,
+        },
+    );
+    assert_eq!(x.answer("m1").await["type"], "ack");
+    x.until("the next turn", |x| x.jobs().len() > before).await;
+    assert_eq!(x.jobs()[before].viewer_age, Some(10));
 }
 
 #[tokio::test]

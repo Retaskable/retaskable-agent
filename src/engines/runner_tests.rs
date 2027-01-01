@@ -441,6 +441,19 @@ async fn a_process_that_lingers_after_its_result_is_ended_and_the_result_stands(
     assert_eq!(result.structured, Some(json!({"ok": true})));
 }
 
+/// A child's session runs with `MEMOSY_VIEWER_AGE` (direct-drive.md section 8); every other has nothing of its own.
+#[test]
+fn a_sessions_own_variables_come_after_the_engines() {
+    let mut spec = super::super::engine::test_spec(Path::new("."), "hi");
+    let engine = ArgsEngine { args: vec![] };
+    assert!(super::session_envs(&engine, &spec).is_empty());
+    spec.env = vec![("MEMOSY_VIEWER_AGE".to_string(), "10".to_string())];
+    assert_eq!(
+        super::session_envs(&engine, &spec),
+        [("MEMOSY_VIEWER_AGE".to_string(), "10".to_string())]
+    );
+}
+
 /// Stands in for an engine's own `args`/`env`/`prompt`/`reader`: whatever `args` it's given is
 /// exactly what the runner spawns, proving `run_session` never special-cases an engine.
 struct ArgsEngine {
@@ -498,6 +511,7 @@ fn a_budget_is_dropped_only_on_a_subscription() {
         shell: true,
         cursor: None,
         sandbox: false,
+        env: Vec::new(),
     };
     assert_eq!(uncapped_on(&spec, true).unwrap().budget_usd, 0.0);
     assert!(uncapped_on(&spec, false).is_none());

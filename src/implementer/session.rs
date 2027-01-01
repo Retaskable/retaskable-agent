@@ -183,6 +183,7 @@ pub fn session_spec(s: &Session<'_>, start: Start<'_>) -> Result<SessionSpec> {
         shell: true,
         cursor: s.cursor.clone(),
         sandbox: s.sandbox,
+        env: Vec::new(),
     })
 }
 

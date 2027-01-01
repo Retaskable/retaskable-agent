@@ -177,6 +177,9 @@ struct Kept {
     /// The question it waits on, with the answers to pick from.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     ask: Option<expert::Question>,
+    /// A child in the owner's care drives it: their age, for when the store's copy is late or missing.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    viewer_age: Option<u8>,
 }
 
 fn kept_at(cx: &Cx<'_>, id: &str) -> Option<PathBuf> {
@@ -191,6 +194,7 @@ pub(super) fn keep(cx: &Cx<'_>, id: &str, s: &Session, doing: Option<&str>) {
         due: s.drive.as_ref().is_some_and(|d| d.due),
         stopped: s.stopped,
         ask: s.ask.clone(),
+        viewer_age: s.viewer_age,
     };
     let wrote = (path.parent().map_or(Ok(()), std::fs::create_dir_all))
         .and_then(|()| std::fs::write(&path, serde_json::to_vec(&kept).unwrap_or_default()));
@@ -243,7 +247,9 @@ impl Ended {
     }
 }
 
-/// A new ticket and its session: in Building at once, on a lane of its own, its first message queued.
+/// A new ticket and its session: in Building at once, on a lane of its own, its first message queued. `viewer_age`: a
+/// child in the owner's care drives it (section 8).
+#[allow(clippy::too_many_arguments)]
 pub(super) async fn start(
     cx: &Cx<'_>,
     ex: &mut Experts,
@@ -252,6 +258,7 @@ pub(super) async fn start(
     request: &str,
     (engine, model): (EngineId, Option<String>),
     source_root: bool,
+    viewer_age: Option<u8>,
 ) -> Result<Value, String> {
     if cx.no_experts {
         return Err("This computer takes no Direct Drive sessions: start it on another one.".into());
@@ -279,6 +286,7 @@ pub(super) async fn start(
             engine: &on,
             model: model.as_deref(),
             source_root,
+            viewer_age,
         };
         match (cx.client.drive_start(cx.repo, Some(cx.token), &ticket, &cx.agent)).await {
             Ok(run) => {
@@ -303,6 +311,7 @@ pub(super) async fn start(
         ..Default::default()
     };
     let mut s = Session::new(by.to_string(), &id, &title, String::new(), item, request.to_string());
+    s.viewer_age = viewer_age;
     if source_root {
         in_source_root(&mut s);
     }
@@ -365,6 +374,7 @@ pub(super) fn take_in(
             ..Kept::default()
         });
     let mut s = Session::new(saved.started_by.clone(), &id, &title, String::new(), item, kept.request);
+    s.viewer_age = saved.viewer_age.or(kept.viewer_age);
     if let Some((engine, model)) = cx.host.started_on(cx.project, &id) {
         s.engine = engine;
         s.model = model;

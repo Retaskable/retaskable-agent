@@ -29,7 +29,7 @@ fn ids_and_branches_are_named_from_the_title() {
 
 #[test]
 fn a_fresh_session_is_told_its_branch_and_the_message() {
-    let p = first_prompt(Mode::Expert, "retaskable/x", "main", "Do it").unwrap();
+    let p = first_prompt(Mode::Expert, "retaskable/x", "main", "Do it", None).unwrap();
     assert!(p.contains("retaskable/x") && p.contains("`main`") && p.contains("2–4 suggested"));
     assert!(p.ends_with("Do it"));
 }
@@ -161,8 +161,55 @@ fn a_direct_drive_turn_may_be_stuck_and_its_review_has_a_verdict() {
 }
 
 #[test]
+fn a_childs_session_is_told_who_its_for_before_anything_else() {
+    let ten = first_prompt(
+        Mode::Drive,
+        "retaskable/drive-x",
+        "main",
+        "Make the lobby pink",
+        Some(10),
+    )
+    .unwrap();
+    assert!(
+        ten.starts_with("The person driving this session is 10 years old"),
+        "{ten}"
+    );
+    assert!(
+        ten.contains("fully clothed")
+            && ten.contains("`age: 10`")
+            && ten.contains("`retaskable/drive-x`")
+            && ten.ends_with("Make the lobby pink")
+            && !ten.contains("{{"),
+        "{ten}"
+    );
+    let teen = first_prompt(Mode::SourceRoot, "", "main", "Do it", Some(15)).unwrap();
+    assert!(
+        teen.contains("15 years old") && teen.contains("swimwear is fine") && !teen.contains("fully clothed"),
+        "{teen}"
+    );
+    let adult = first_prompt(Mode::Drive, "retaskable/drive-x", "main", "Fix it", None).unwrap();
+    assert!(!adult.contains("years old"));
+    assert_eq!(super::viewer::viewer_age_of(Some(&json!(17))), Ok(Some(17)));
+    assert_eq!(super::viewer::viewer_age_of(Some(&json!(0))), Ok(Some(0)));
+    assert_eq!(super::viewer::viewer_age_of(None), Ok(None));
+    assert_eq!(super::viewer::viewer_age_of(Some(&Value::Null)), Ok(None));
+    for bad in [json!(18), json!(-1), json!(9.5), json!("10"), json!(true)] {
+        assert_eq!(
+            super::viewer::viewer_age_of(Some(&bad)),
+            Err("viewerAge must be 0 to 17".into()),
+            "{bad}"
+        );
+    }
+    assert_eq!(
+        super::viewer::env(Some(10)),
+        [("MEMOSY_VIEWER_AGE".to_string(), "10".to_string())]
+    );
+    assert!(super::viewer::env(None).is_empty());
+}
+
+#[test]
 fn the_direct_drive_prompts_fill_in() {
-    let first = first_prompt(Mode::Drive, "retaskable/drive-x", "main", "Fix it").unwrap();
+    let first = first_prompt(Mode::Drive, "retaskable/drive-x", "main", "Fix it", None).unwrap();
     assert!(
         first.contains("`retaskable/drive-x`") && first.ends_with("Fix it") && !first.contains("{{"),
         "{first}"

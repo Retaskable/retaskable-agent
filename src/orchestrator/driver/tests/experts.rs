@@ -28,6 +28,7 @@ struct Ran {
     steerable: bool,
     mode: crate::expert::Mode,
     lane: Option<u32>,
+    viewer_age: Option<u8>,
 }
 
 #[derive(Default)]
@@ -105,6 +106,7 @@ impl ExpertHost for Host {
             steerable: job.steer.is_some(),
             mode: job.mode,
             lane: job.lane,
+            viewer_age: job.viewer_age,
         });
         let (hold, go) = (self.hold.load(Ordering::SeqCst), self.go.clone());
         let ask = self.question.lock().unwrap().take();

@@ -36,6 +36,8 @@ pub struct DriveStart<'a> {
     pub model: Option<&'a str>,
     /// It runs in the source root.
     pub source_root: bool,
+    /// A child in the owner's care drives it: their age in years (in-your-care.md there).
+    pub viewer_age: Option<u8>,
 }
 
 /// Whose session a saved ticket is, and what it runs on.
@@ -47,6 +49,9 @@ pub struct DirectDrive {
     pub machine: String,
     #[serde(default)]
     place: Option<String>,
+    /// A child in the owner's care drives it: their age in years, for its session after a restart.
+    #[serde(default)]
+    pub viewer_age: Option<u8>,
 }
 
 impl DirectDrive {
@@ -122,6 +127,9 @@ impl Client {
         }
         if start.source_root {
             args["place"] = json!(SOURCE_ROOT);
+        }
+        if let Some(age) = start.viewer_age {
+            args["viewerAge"] = json!(age);
         }
         self.op(repo_id, token, "drive_start", args, "Direct Drive ticket")
             .await

@@ -185,6 +185,7 @@ fn base_spec(cwd: &Path) -> SessionSpec {
         shell: true,
         cursor: None,
         sandbox: false,
+        env: Vec::new(),
     }
 }
 
