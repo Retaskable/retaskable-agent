@@ -346,3 +346,197 @@ pub(crate) async fn fake_store(reply: Value) -> (String, crate::backlog::tests::
     });
     (format!("http://{addr}"), seen)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn unknown_ops_and_non_objects_are_refused() {
+        assert!(check_op("nope", &json!({})).is_err());
+        assert!(check_op("health", &json!([])).is_err());
+        assert!(check_op("task_end", &json!(null)).is_err());
+    }
+
+    #[test]
+    fn task_end_needs_an_id_and_a_boolean_ok() {
+        assert!(check_op("task_end", &json!({ "id": "t1", "ok": true })).is_ok());
+        assert!(check_op("task_end", &json!({ "id": "t1", "ok": false })).is_ok());
+        assert!(check_op("task_end", &json!({ "ok": true })).is_err());
+        assert!(check_op("task_end", &json!({ "id": "  ", "ok": true })).is_err());
+        assert!(check_op("task_end", &json!({ "id": "t1", "ok": "yes" })).is_err());
+        assert!(check_op("task_end", &json!({ "id": "t1" })).is_err());
+    }
+
+    #[test]
+    fn string_limits_count_utf16_units_not_bytes() {
+        // 50 emoji are 100 UTF-16 units, over the 100-unit id limit only when past it.
+        let id = "\u{1F600}".repeat(50);
+        assert!(check_op("task_end", &json!({ "id": id, "ok": true })).is_ok());
+        let id = "\u{1F600}".repeat(51);
+        assert!(check_op("task_end", &json!({ "id": id, "ok": true })).is_err());
+    }
+
+    #[test]
+    fn claim_allows_absent_null_or_object_agent_only() {
+        assert!(check_op("claim", &json!({ "id": "i1" })).is_ok());
+        assert!(check_op("claim", &json!({ "id": "i1", "agent": null })).is_ok());
+        assert!(check_op("claim", &json!({ "id": "i1", "agent": {} })).is_ok());
+        assert!(check_op("claim", &json!({ "id": "i1", "agent": "me" })).is_err());
+        assert!(check_op("claim", &json!({ "agent": {} })).is_err());
+    }
+
+    #[test]
+    fn chores_get_accepts_any_object_or_none() {
+        assert!(check_op("chores_get", &json!({})).is_ok());
+        assert!(check_op("chores_get", &json!(null)).is_ok());
+        assert!(check_op("chores_get", &json!([1])).is_err());
+    }
+
+    #[test]
+    fn chore_nofix_needs_sha_and_branch() {
+        assert!(check_op("chore_nofix", &json!({ "sha": "abc", "branch": "main" })).is_ok());
+        assert!(check_op("chore_nofix", &json!({ "sha": "abc" })).is_err());
+        assert!(check_op("chore_nofix", &json!({ "branch": "main" })).is_err());
+    }
+
+    #[test]
+    fn health_requires_paused_and_draining_booleans() {
+        assert!(check_op("health", &json!({ "paused": false, "draining": false })).is_ok());
+        assert!(check_op("health", &json!({ "draining": false })).is_err());
+        assert!(check_op("health", &json!({ "paused": false, "draining": 0 })).is_err());
+        assert!(check_op("health", &json!({ "paused": false, "draining": false, "main": null })).is_ok());
+    }
+
+    #[test]
+    fn health_running_entries_allow_only_needs_human_state() {
+        let ok = json!({ "paused": false, "draining": false, "running": [{ "id": "t1", "state": "needs_human", "why": "stuck" }] });
+        assert!(check_op("health", &ok).is_ok());
+        let absent = json!({ "paused": false, "draining": false, "running": [{ "id": "t1" }] });
+        assert!(check_op("health", &absent).is_ok());
+        let running = json!({ "paused": false, "draining": false, "running": [{ "id": "t1", "state": "running" }] });
+        assert!(check_op("health", &running).is_err());
+        let blank_id = json!({ "paused": false, "draining": false, "running": [{ "id": " " }] });
+        assert!(check_op("health", &blank_id).is_err());
+    }
+
+    #[test]
+    fn health_usage_and_spend_must_stay_in_range() {
+        let base = |extra: Value| {
+            let mut a = json!({ "paused": false, "draining": false });
+            if let (Value::Object(a), Value::Object(e)) = (&mut a, extra) {
+                for (k, v) in e {
+                    a.insert(k, v);
+                }
+            }
+            a
+        };
+        assert!(
+            check_op(
+                "health",
+                &base(json!({ "usage": { "utilization": 1.0, "weekResetsAt": 1e12 } }))
+            )
+            .is_ok()
+        );
+        assert!(check_op("health", &base(json!({ "usage": { "utilization": 1.01 } }))).is_err());
+        assert!(check_op("health", &base(json!({ "usage": { "resetsAt": -1.0 } }))).is_err());
+        assert!(check_op("health", &base(json!({ "spend": { "claude": 0.0 } }))).is_ok());
+        assert!(check_op("health", &base(json!({ "spend": { "claude": -1.0 } }))).is_err());
+        assert!(check_op("health", &base(json!({ "limits": { "n": 5 } }))).is_ok());
+        assert!(check_op("health", &base(json!({ "limits": { "n": 5.5 } }))).is_err());
+        assert!(check_op("health", &base(json!({ "ownFailure": { "at": 42 } }))).is_ok());
+        assert!(check_op("health", &base(json!({ "ownFailure": { "at": 42.5 } }))).is_err());
+        assert!(check_op("health", &base(json!({ "ownFailure": {} }))).is_err());
+    }
+
+    #[test]
+    fn sha_is_7_to_64_lowercase_hex() {
+        assert!(main_facts(&json!({ "branch": "main", "sha": "abcdef1" })).is_ok());
+        assert!(main_facts(&json!({ "branch": "main", "sha": "a".repeat(64) })).is_ok());
+        assert!(main_facts(&json!({ "branch": "main", "sha": "abcdef" })).is_err());
+        assert!(main_facts(&json!({ "branch": "main", "sha": "a".repeat(65) })).is_err());
+        assert!(main_facts(&json!({ "branch": "main", "sha": "ABCDEF1" })).is_err());
+        assert!(main_facts(&json!({ "branch": "main", "sha": "abcdefg" })).is_err());
+        assert!(main_facts(&json!({ "sha": "abcdef1" })).is_err());
+    }
+
+    #[test]
+    fn main_facts_checks_ci_state_behind_and_coverage() {
+        let good = json!({ "branch": "main", "sha": "abcdef1", "tree": null,
+            "behind": { "branch": "main", "head": "abcdef2", "count": 3 },
+            "ci": { "sha": "abcdef1", "state": "pending" },
+            "coverage": { "base": "main", "tree": null } });
+        assert!(main_facts(&good).is_ok());
+        let bad_state = json!({ "branch": "main", "sha": "abcdef1", "ci": { "sha": "abcdef1", "state": "green" } });
+        assert!(main_facts(&bad_state).is_err());
+        let bad_count = json!({ "branch": "main", "sha": "abcdef1", "behind": { "branch": "main", "head": "abcdef2", "count": -1 } });
+        assert!(main_facts(&bad_count).is_err());
+        let missing_count =
+            json!({ "branch": "main", "sha": "abcdef1", "behind": { "branch": "main", "head": "abcdef2" } });
+        assert!(main_facts(&missing_count).is_err());
+    }
+
+    #[test]
+    fn main_result_needs_a_sha_and_valid_ci_state() {
+        assert!(main_result(&json!({ "sha": "abcdef1", "brief": "ok" })).is_ok());
+        assert!(main_result(&json!({ "brief": "ok" })).is_err());
+        assert!(main_result(&json!({ "sha": "abcdef1", "ci": { "sha": "abcdef1", "state": "fail" } })).is_ok());
+        assert!(main_result(&json!({ "sha": "abcdef1", "ci": { "sha": "abcdef1", "state": "ok" } })).is_err());
+    }
+
+    #[test]
+    fn behind_main_needs_a_positive_whole_behind_count() {
+        assert!(
+            check_op(
+                "chore_trigger",
+                &json!({ "trigger": "behind_main", "branch": "dev/x", "main": "main", "behind": 1 })
+            )
+            .is_ok()
+        );
+        assert!(
+            check_op(
+                "chore_trigger",
+                &json!({ "trigger": "behind_main", "branch": "dev/x", "main": "main", "behind": 0 })
+            )
+            .is_err()
+        );
+        assert!(
+            check_op(
+                "chore_trigger",
+                &json!({ "trigger": "behind_main", "branch": "dev/x", "main": "main", "behind": 1.5 })
+            )
+            .is_err()
+        );
+        assert!(
+            check_op(
+                "chore_trigger",
+                &json!({ "trigger": "behind_main", "branch": "dev/x", "main": "main" })
+            )
+            .is_err()
+        );
+    }
+
+    #[test]
+    fn red_main_and_staging_smoke_need_their_data() {
+        let red = json!({ "trigger": "red_main", "data": { "sha": "abc", "branch": "main", "checks": [{ "name": "test" }] } });
+        assert!(check_op("chore_trigger", &red).is_ok());
+        let red_no_checks = json!({ "trigger": "red_main", "data": { "sha": "abc", "branch": "main" } });
+        assert!(check_op("chore_trigger", &red_no_checks).is_ok());
+        let red_bad_check =
+            json!({ "trigger": "red_main", "data": { "sha": "abc", "branch": "main", "checks": [{ "name": "" }] } });
+        assert!(check_op("chore_trigger", &red_bad_check).is_err());
+        let smoke =
+            json!({ "trigger": "staging_smoke", "data": { "sha": "abc", "url": "https://x", "command": "curl" } });
+        assert!(check_op("chore_trigger", &smoke).is_ok());
+        assert!(
+            check_op(
+                "chore_trigger",
+                &json!({ "trigger": "staging_smoke", "data": { "sha": "abc", "url": "https://x" } })
+            )
+            .is_err()
+        );
+        assert!(check_op("chore_trigger", &json!({ "trigger": "other", "data": {} })).is_err());
+        assert!(check_op("chore_trigger", &json!({ "data": {} })).is_err());
+    }
+}
