@@ -66,7 +66,7 @@ New Roblox code goes under `src/roblox/`; the files named below only call it.
 - The commands, beside `needs_npm_install` / `npm_install_command`: in a Roblox checkout, `rokit install` when `rokit.toml` exists, then `wally install` when `wally.toml` exists, every time, each with a 10-minute timeout. An npm install that the existing rule asks for runs after them.
 - Used by `checks.rs` `run_all` (so the baseline too), `smoke.rs` and `rollout/deps.rs`. A failed install is the only run: no check runs.
 - A missing `rokit` or `wally` holds the item as a missing program (`unrunnable`), as with `npm`.
-- **[Proposal]** The agent never skips Rokit's trust question (no `--no-trust-check`, no `rokit trust`). An install that fails because a tool isn't trusted holds the item the same way, with: "Run `rokit install` once in a terminal on this computer and say yes to the tools."
+- The agent never skips Rokit's trust question (no `--no-trust-check`, no `rokit trust`). An install that fails because a tool isn't trusted holds the item the same way, with: "Run `rokit install` once in a terminal on this computer and say yes to the tools."
 
 ### 4.5 Checks (`src/checks.rs`)
 
@@ -78,7 +78,7 @@ New Roblox code goes under `src/roblox/`; the files named below only call it.
 ### 4.6 Setup check (`src/setup_check/`)
 
 - A `rokit` line from `rokit --version` (looked for in `~/.rokit/bin` too): "✓ Rokit 1.x".
-- **[Proposal]** Shown when Rokit is found, or when it isn't and a project on this computer is Roblox: "✗ Rokit isn't installed: install it from github.com/rojo-rbx/rokit". It doesn't count toward `setup_checks_pass`, and stays out of `hello.checks` (the hub's checks don't take it). The agent doesn't install Rokit.
+- Shown when Rokit is found, or when it isn't and a project on this computer is Roblox: "✗ Rokit isn't installed: install it from github.com/rojo-rbx/rokit". It doesn't count toward `setup_checks_pass`, and stays out of `hello.checks` (the hub's checks don't take it). The agent doesn't install Rokit.
 
 ### 4.7 Local Play (`src/play.rs`)
 

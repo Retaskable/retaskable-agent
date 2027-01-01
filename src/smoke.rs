@@ -264,8 +264,7 @@ fn wait_until(
 /// says which in its first line).
 fn run_smoke_command(dir: &Path, command: &str, timing: &Timing) -> anyhow::Result<Option<String>> {
     use anyhow::Context;
-    if proc::needs_npm_install(dir) {
-        let install = proc::npm_install_command(dir);
+    for install in proc::install_commands(dir) {
         let (code, output, timed_out) = proc::run_command_with_timeout(install, dir, timing.install)
             .with_context(|| format!("running `{install}`"))?;
         if code != 0 || timed_out {

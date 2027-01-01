@@ -164,14 +164,20 @@ pub(crate) fn run_all(
     runner: &impl Fn(&str, &Path, Duration) -> Result<(i32, String, bool)>,
 ) -> Vec<CheckRun> {
     let mut runs = Vec::new();
-    if proc::needs_npm_install(dir) {
-        let command = proc::npm_install_command(dir);
-        let install = run_timed(dir, runner, command, command, true, proc::NPM_INSTALL_TIMEOUT);
-        let install_failed = !install.passed();
-        runs.push(install);
-        if install_failed {
+    for command in proc::install_commands(dir) {
+        let mut install = run_timed(dir, runner, command, command, true, proc::NPM_INSTALL_TIMEOUT);
+        if !install.passed() {
+            // An untrusted tool holds the item the same way, with the one-terminal fix
+            // (roblox-projects.md 4.4).
+            if install.output_tail.to_lowercase().contains("trust") {
+                install
+                    .output_tail
+                    .push_str("\nRun `rokit install` once in a terminal on this computer and say yes to the tools.");
+            }
+            runs.push(install);
             return runs;
         }
+        runs.push(install);
     }
     for check in checks {
         runs.push(run_timed(
@@ -390,7 +396,56 @@ mod tests {
     }
 
     #[test]
-    fn run_installs_first_then_runs_the_checks_when_the_install_succeeds() {
+    fn run_all_installs_rokit_then_wally_before_the_checks() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("default.project.json"), "{}").unwrap();
+        std::fs::write(dir.path().join("wally.toml"), "").unwrap();
+        std::fs::write(dir.path().join("rokit.toml"), "").unwrap();
+        let calls = std::cell::RefCell::new(Vec::new());
+        let runner = |command: &str, _: &Path, _: Duration| {
+            calls.borrow_mut().push(command.to_string());
+            Ok((0, String::new(), false))
+        };
+        let runs = run_all(dir.path(), &[check("test", "lune run test", true)], &runner);
+        assert_eq!(
+            calls.borrow().as_slice(),
+            [
+                "rokit install".to_string(),
+                "wally install".to_string(),
+                "lune run test".to_string()
+            ]
+        );
+        assert_eq!(runs.len(), 3);
+    }
+
+    #[test]
+    fn run_all_runs_no_check_when_a_roblox_install_fails_and_says_so_for_an_untrusted_tool() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("default.project.json"), "{}").unwrap();
+        std::fs::write(dir.path().join("rokit.toml"), "").unwrap();
+        let runner = |command: &str, _: &Path, _: Duration| {
+            Ok((
+                1,
+                if command == "rokit install" {
+                    "tool is not trusted".to_string()
+                } else {
+                    String::new()
+                },
+                false,
+            ))
+        };
+        let runs = run_all(dir.path(), &[check("test", "lune run test", true)], &runner);
+        assert_eq!(runs.len(), 1);
+        assert_eq!(runs[0].name, "rokit install");
+        assert!(
+            runs[0].output_tail.contains("say yes to the tools"),
+            "{}",
+            runs[0].output_tail
+        );
+    }
+
+    #[test]
+    fn run_all_installs_first_then_runs_the_checks_when_the_install_succeeds() {
         let root = tempfile::tempdir().unwrap();
         let repo = repo_with_origin(root.path());
         std::fs::write(repo.join("package.json"), "{}").unwrap();

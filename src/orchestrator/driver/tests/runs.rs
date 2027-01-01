@@ -826,6 +826,7 @@ fn checks_with(claude_signed_in: Option<bool>, cursor: bool) -> crate::setup_che
         opencode: None,
         smart_coder: None,
         docker: None,
+        rokit: None,
         models: Default::default(),
     }
 }
