@@ -131,6 +131,9 @@ mod unlink {
             .unwrap();
         assert!(!state.exists());
         assert_eq!(restarts.0.load(Ordering::SeqCst), 1);
+        // Its repo is marked unlinked (agent-settings.md section 4.9), so the automatic batch doesn't clone it
+        // straight back, even though the site's list may still carry it.
+        assert!(v.stubs.is_unlinked("o/one"));
         // A refusal restarts nothing and keeps the folder.
         let ProjectCommand::Unlink { done, .. } = &queued[1] else {
             panic!("not an unlink")

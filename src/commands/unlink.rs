@@ -19,6 +19,14 @@ pub(super) fn unlink_project(cmd: &Command, project: &str, view: &AgentView) -> 
     if let Err(reason) = acts_check(view) {
         return nack(&cmd.id, reason);
     }
+    // Its repo, so the automatic batch (agent-settings.md section 4.9, eligible/clone.rs) never clones it straight
+    // back: kept once the unlink really happens, below, not here (the loop may still refuse it).
+    let repo = view
+        .projects
+        .iter()
+        .find(|p| p.id == project)
+        .map(|p| p.github_repo.clone());
+    let stubs = view.stubs.clone();
     let remove_lanes = cmd.args.get("removeLanes").and_then(Value::as_bool) != Some(false);
     let (sender, receiver) = tokio::sync::oneshot::channel();
     view.item_commands.projects.push(ProjectCommand::Unlink {
@@ -34,6 +42,9 @@ pub(super) fn unlink_project(cmd: &Command, project: &str, view: &AgentView) -> 
         if let Ok(Ok(())) = receiver.await {
             if let Err(e) = crate::unlink::remove_state(&dir, &id) {
                 tracing::error!("Couldn't remove {id}'s state folder: {e}");
+            }
+            if let Some(repo) = repo {
+                stubs.mark_unlinked(&repo);
             }
             adder.restart_now();
         }
