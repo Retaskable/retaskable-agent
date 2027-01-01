@@ -1,10 +1,10 @@
 //! Sync now (`sync_now.rs`, `main_sync.rs`): a `sync_requested` row starts the main sync at once, against a fake store that
 //! lists rows and items and records every op, real git repos (a bare origin) and a fake `gh`.
-use super::main_sync::{commit, fake_gh, push};
+use super::main_sync::{fake_gh, push};
 use super::store_script::Idle;
 use super::*;
 use crate::config::SyncMain;
-use crate::test_support::{git, repo_with_origin, run as run_git};
+use crate::test_support::{commit_file, git, remote_sha, repo_with_origin, run as run_git};
 use axum::http::StatusCode;
 use std::path::{Path, PathBuf};
 
@@ -76,10 +76,10 @@ async fn fixture() -> Fixture {
     let root = tempfile::tempdir().unwrap();
     let repo = repo_with_origin(root.path());
     run_git(git(&repo).args(["checkout", "--quiet", "-b", "team"]));
-    commit(&repo, "c.txt", "team side");
+    commit_file(&repo, "c.txt", "team side");
     push(&repo, "team");
     run_git(git(&repo).args(["checkout", "--quiet", "main"]));
-    commit(&repo, "m.txt", "main side");
+    commit_file(&repo, "m.txt", "main side");
     push(&repo, "main");
     let (base, script) = store().await;
     let mut rig = rig(1, &[&base]);
@@ -297,29 +297,16 @@ fn integration(f: &mut Fixture) {
     }
 }
 
-fn origin_sha(repo: &Path, branch: &str) -> String {
-    let out = git(repo)
-        .args(["ls-remote", "origin", &format!("refs/heads/{branch}")])
-        .output()
-        .unwrap();
-    String::from_utf8(out.stdout)
-        .unwrap()
-        .split_whitespace()
-        .next()
-        .unwrap_or("")
-        .to_string()
-}
-
 #[tokio::test]
 async fn with_the_integration_pattern_sync_now_rebases_at_once_and_asks_the_store_for_nothing() {
     let mut f = fixture().await;
     integration(&mut f);
-    let (team, main) = (origin_sha(&f.repo, "team"), origin_sha(&f.repo, "main"));
+    let (team, main) = (remote_sha(&f.repo, "team"), remote_sha(&f.repo, "main"));
     ask(&f, "in-1", json!({ "dev": true }));
     until(&mut f, "the row's finish", |s| !finishes(s).is_empty()).await;
     assert_eq!(finishes(&f.script.lock().unwrap())[0]["status"], "done");
     assert!(triggers(&f).is_empty(), "a person's ask is run here, not made a task");
-    let new = origin_sha(&f.repo, "team");
+    let new = remote_sha(&f.repo, "team");
     assert_ne!(new, team, "the base branch was rebased");
     run_git(git(&f.repo).args(["fetch", "--quiet", "origin"]));
     let out = git(&f.repo)
@@ -327,33 +314,33 @@ async fn with_the_integration_pattern_sync_now_rebases_at_once_and_asks_the_stor
         .output()
         .unwrap();
     assert!(out.status.success(), "it now holds all of main");
-    assert_eq!(origin_sha(&f.repo, "main"), main);
+    assert_eq!(remote_sha(&f.repo, "main"), main);
 }
 
 #[tokio::test]
 async fn a_rebase_waits_for_what_is_still_to_go_into_the_branch_and_says_what() {
     let mut f = fixture().await;
     integration(&mut f);
-    let team = origin_sha(&f.repo, "team");
+    let team = remote_sha(&f.repo, "team");
     let mut run = crate::item_lifecycle::ItemRun::new();
     run.state = crate::item_lifecycle::ItemState::Implementing;
     f.rig.machine.projects[0].runs.insert("a-1".into(), run);
     let f = refused_with(f, json!({ "dev": true }), "Waiting for a-1 to go into team first.").await;
-    assert_eq!(origin_sha(&f.repo, "team"), team, "nothing was rebased");
+    assert_eq!(remote_sha(&f.repo, "team"), team, "nothing was rebased");
 }
 
 #[tokio::test]
 async fn a_conflicting_rebase_names_the_files_and_pushes_nothing() {
     let mut f = fixture().await;
     integration(&mut f);
-    commit(&f.repo, "c.txt", "main's own c");
+    commit_file(&f.repo, "c.txt", "main's own c");
     push(&f.repo, "main");
-    let team = origin_sha(&f.repo, "team");
+    let team = remote_sha(&f.repo, "team");
     let f = refused_with(
         f,
         json!({ "dev": true }),
         "team needs a rebase onto main: it conflicts in c.txt.",
     )
     .await;
-    assert_eq!(origin_sha(&f.repo, "team"), team);
+    assert_eq!(remote_sha(&f.repo, "team"), team);
 }

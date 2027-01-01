@@ -1,7 +1,7 @@
 use super::*;
 use crate::backlog::pool::contract::{main_facts, main_result};
 use crate::config::ProjectConfig;
-use crate::test_support::{git, repo_with_origin, run as run_git, write_executable};
+use crate::test_support::{commit_file, git, remote_sha, repo_with_origin, run as run_git, write_executable};
 use serde_json::json;
 
 fn sha(c: char) -> String {
@@ -396,25 +396,6 @@ async fn a_base_branch_that_is_not_there_has_nothing_to_look_at() {
     let gh = gh_with_runs(f.root.path(), &[]);
     // The head of a branch that is not there is nothing for the store to ask about.
     assert_eq!(result(go(&f, &gh, "baseline", &f.head).await), json!({ "sha": f.head }));
-}
-
-fn commit_file(repo: &Path, name: &str, text: &str) {
-    std::fs::write(repo.join(name), text).unwrap();
-    run_git(git(repo).args(["add", name]));
-    run_git(git(repo).args(["commit", "--quiet", "-m", name]));
-}
-
-fn remote_sha(repo: &Path, branch: &str) -> String {
-    let out = git(repo)
-        .args(["ls-remote", "origin", &format!("refs/heads/{branch}")])
-        .output()
-        .unwrap();
-    String::from_utf8(out.stdout)
-        .unwrap()
-        .split_whitespace()
-        .next()
-        .unwrap_or("")
-        .to_string()
 }
 
 /// An integration-branch project: `dev` is the base, one commit of its own, and `main` has moved one commit ahead.

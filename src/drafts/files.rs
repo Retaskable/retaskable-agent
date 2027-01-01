@@ -108,22 +108,16 @@ fn describe(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::test_support::{git, repo_with_origin, run};
-
-    fn commit(repo: &Path, file: &str, contents: &[u8]) {
-        std::fs::write(repo.join(file), contents).unwrap();
-        run(git(repo).args(["add", file]));
-        run(git(repo).args(["commit", "--quiet", "-m", file]));
-    }
+    use crate::test_support::{commit_file, git, repo_with_origin, run};
 
     fn setup() -> (tempfile::TempDir, std::path::PathBuf) {
         let tmp = tempfile::tempdir().unwrap();
         let repo = repo_with_origin(tmp.path());
         let big: String = (0..500).map(|i| format!("line {i}\n")).collect();
-        commit(&repo, "big.md", big.as_bytes());
-        commit(&repo, "old.md", b"some words that stay the same\nmore words here\n");
-        commit(&repo, "gone.md", b"bye\n");
-        commit(&repo, "pic.bin", &[0, 1, 2, 3]);
+        commit_file(&repo, "big.md", big.as_bytes());
+        commit_file(&repo, "old.md", b"some words that stay the same\nmore words here\n");
+        commit_file(&repo, "gone.md", b"bye\n");
+        commit_file(&repo, "pic.bin", [0, 1, 2, 3]);
         run(git(&repo).args(["push", "--quiet", "origin", "main"]));
         run(git(&repo).args(["checkout", "--quiet", "-b", "draft"]));
         (tmp, repo)
@@ -145,7 +139,7 @@ mod tests {
                 }
             })
             .collect();
-        commit(&repo, "big.md", big.as_bytes());
+        commit_file(&repo, "big.md", big.as_bytes());
         let files = draft_files(&repo, "main").unwrap();
         assert_eq!(files.len(), 1);
         let f = &files[0];
@@ -159,7 +153,7 @@ mod tests {
     #[test]
     fn new_file_has_content_only_and_deleted_is_marked() {
         let (_tmp, repo) = setup();
-        commit(&repo, "new.md", b"fresh\n");
+        commit_file(&repo, "new.md", b"fresh\n");
         run(git(&repo).args(["rm", "--quiet", "gone.md"]));
         run(git(&repo).args(["commit", "--quiet", "-m", "rm"]));
         let files = draft_files(&repo, "main").unwrap();
@@ -190,8 +184,8 @@ mod tests {
     #[test]
     fn binary_file_gives_a_reason_and_no_patch() {
         let (_tmp, repo) = setup();
-        commit(&repo, "pic.bin", &[0, 9, 8, 7]);
-        commit(&repo, "other.bin", &[0, 1]);
+        commit_file(&repo, "pic.bin", [0, 9, 8, 7]);
+        commit_file(&repo, "other.bin", [0, 1]);
         let files = draft_files(&repo, "main").unwrap();
         for name in ["pic.bin", "other.bin"] {
             let f = find(&files, name);

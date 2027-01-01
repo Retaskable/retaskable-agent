@@ -330,6 +330,31 @@ pub(crate) fn run(cmd: &mut Command) {
     assert!(status.success(), "{cmd:?} failed");
 }
 
+/// Writes `file` (making its folders) and commits it on `repo`'s current branch, with the file's name as the message.
+pub(crate) fn commit_file(repo: &Path, file: &str, contents: impl AsRef<[u8]>) {
+    let path = repo.join(file);
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent).unwrap();
+    }
+    std::fs::write(path, contents).unwrap();
+    run(git(repo).args(["add", file]));
+    run(git(repo).args(["commit", "--quiet", "-m", file]));
+}
+
+/// Where `branch` is on `repo`'s `origin`, or empty when origin has no such branch.
+pub(crate) fn remote_sha(repo: &Path, branch: &str) -> String {
+    let out = git(repo)
+        .args(["ls-remote", "origin", &format!("refs/heads/{branch}")])
+        .output()
+        .unwrap();
+    String::from_utf8(out.stdout)
+        .unwrap()
+        .split_whitespace()
+        .next()
+        .unwrap_or("")
+        .to_string()
+}
+
 fn init_repo(dir: &Path, branch: &str) {
     run(git(dir).args(["init", "--quiet"]));
     run(git(dir).args(["config", "user.email", "test@example.com"]));

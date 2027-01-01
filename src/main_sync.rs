@@ -114,7 +114,7 @@ pub fn push(worktree: &Path, head: &str, branch: &str) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::test_support::{git as tgit, repo_with_origin, run as trun};
+    use crate::test_support::{commit_file, git as tgit, repo_with_origin, run as trun};
 
     #[test]
     fn names_and_pr_words() {
@@ -125,17 +125,11 @@ mod tests {
         assert!(body.contains("- abc one\n- def two"));
     }
 
-    fn commit(repo: &Path, name: &str, text: &str) {
-        std::fs::write(repo.join(name), text).unwrap();
-        trun(tgit(repo).args(["add", name]));
-        trun(tgit(repo).args(["commit", "--quiet", "-m", name]));
-    }
-
     /// origin has `main` and `team` (one extra commit); the clone sits detached at origin/team.
     fn setup(root: &Path) -> std::path::PathBuf {
         let repo = repo_with_origin(root);
         trun(tgit(&repo).args(["checkout", "--quiet", "-b", "team"]));
-        commit(&repo, "team.txt", "team");
+        commit_file(&repo, "team.txt", "team");
         trun(tgit(&repo).args(["push", "--quiet", "origin", "team"]));
         trun(tgit(&repo).args(["checkout", "--quiet", "main"]));
         repo
@@ -161,7 +155,7 @@ mod tests {
     fn a_clean_main_gives_a_merge_commit() {
         let root = tempfile::tempdir().unwrap();
         let repo = setup(root.path());
-        commit(&repo, "m.txt", "m");
+        commit_file(&repo, "m.txt", "m");
         trun(tgit(&repo).args(["push", "--quiet", "origin", "main"]));
         trun(tgit(&repo).args(["fetch", "--quiet", "origin"]));
         trun(tgit(&repo).args(["checkout", "--quiet", "--detach", "origin/team"]));
@@ -201,10 +195,10 @@ mod tests {
         let root = tempfile::tempdir().unwrap();
         let repo = setup(root.path());
         trun(tgit(&repo).args(["checkout", "--quiet", "team"]));
-        commit(&repo, "c.txt", "team side");
+        commit_file(&repo, "c.txt", "team side");
         trun(tgit(&repo).args(["push", "--quiet", "origin", "team"]));
         trun(tgit(&repo).args(["checkout", "--quiet", "main"]));
-        commit(&repo, "c.txt", "main side");
+        commit_file(&repo, "c.txt", "main side");
         trun(tgit(&repo).args(["push", "--quiet", "origin", "main"]));
         trun(tgit(&repo).args(["fetch", "--quiet", "origin"]));
         trun(tgit(&repo).args(["checkout", "--quiet", "--detach", "origin/team"]));
