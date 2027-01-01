@@ -893,4 +893,200 @@ mod tests {
             release: ReleaseConfig::default(),
         }
     }
+
+    fn deploy_target(branch: &str) -> DeployTarget {
+        DeployTarget {
+            branch: branch.to_string(),
+            ..DeployTarget::empty()
+        }
+    }
+
+    #[test]
+    fn effective_drops_staging_and_names_production_the_default_branch() {
+        let deploy = DeployConfig {
+            merges_to: Some("production".into()),
+            staging: Some(deploy_target("staging")),
+            production: Some(deploy_target("old")),
+        };
+        let out = deploy.effective("main");
+        assert_eq!(out.staging, None);
+        assert_eq!(out.production.as_ref().map(|p| p.branch.as_str()), Some("main"));
+        // The input is untouched: effective returns a copy.
+        assert!(deploy.staging.is_some());
+    }
+
+    #[test]
+    fn effective_creates_production_when_production_only_names_none() {
+        let out = DeployConfig {
+            merges_to: Some("production".into()),
+            staging: None,
+            production: None,
+        }
+        .effective("trunk");
+        assert_eq!(out.production.as_ref().map(|p| p.branch.as_str()), Some("trunk"));
+    }
+
+    #[test]
+    fn effective_keeps_staging_and_production_as_configured_when_not_production_only() {
+        for merges_to in [None, Some("staging".to_string()), Some("Production".to_string())] {
+            let deploy = DeployConfig {
+                merges_to: merges_to.clone(),
+                staging: Some(deploy_target("staging")),
+                production: Some(deploy_target("prod")),
+            };
+            assert_eq!(deploy.effective("main"), deploy, "merges_to {merges_to:?}");
+        }
+        // Production-only with no default branch known also leaves things alone.
+        let deploy = DeployConfig {
+            merges_to: Some("production".into()),
+            staging: Some(deploy_target("staging")),
+            production: None,
+        };
+        assert_eq!(deploy.effective(""), deploy);
+    }
+
+    #[test]
+    fn with_store_lays_its_branches_urls_and_version_paths_over_the_local_ones() {
+        let deploy = DeployConfig {
+            merges_to: Some("staging".into()),
+            staging: Some(DeployTarget {
+                branch: "local-staging".into(),
+                url: Some("https://local.example".into()),
+                smoke: Some("npm run smoke".into()),
+                version_path: None,
+                rollout: None,
+            }),
+            production: Some(deploy_target("local-prod")),
+        };
+        let store = serde_json::json!({
+            "mergesTo": "production",
+            "staging": { "branch": "store-staging", "url": "https://store.example", "versionPath": "/v.json", "smoke": "store smoke" },
+            "production": { "branch": "store-prod" }
+        });
+        let out = deploy.with_store(&store);
+        assert_eq!(out.merges_to.as_deref(), Some("production"));
+        let staging = out.staging.as_ref().unwrap();
+        assert_eq!(staging.branch, "store-staging");
+        assert_eq!(staging.url.as_deref(), Some("https://store.example"));
+        assert_eq!(staging.version_path.as_deref(), Some("/v.json"));
+        // Commands are approved locally, never taken from the store.
+        assert_eq!(staging.smoke.as_deref(), Some("npm run smoke"));
+        // Fields the store does not name keep the local value.
+        assert_eq!(out.production.as_ref().unwrap().branch, "store-prod");
+    }
+
+    #[test]
+    fn with_store_creates_missing_slots_and_ignores_non_string_and_non_object_values() {
+        let out = DeployConfig::default().with_store(&serde_json::json!({
+            "mergesTo": 42,
+            "staging": "not-an-object",
+            "production": { "branch": 7, "url": "https://p.example" }
+        }));
+        assert_eq!(out.merges_to, None);
+        assert_eq!(out.staging, None);
+        let production = out.production.as_ref().unwrap();
+        assert_eq!(production.branch, "");
+        assert_eq!(production.url.as_deref(), Some("https://p.example"));
+        assert_eq!(
+            DeployConfig::default().with_store(&serde_json::json!({})),
+            DeployConfig::default()
+        );
+    }
+
+    #[test]
+    fn ci_required_is_the_setting_or_the_agent_ci_runner() {
+        assert!(!empty_config().ci_required());
+        assert!(
+            ProjectConfig {
+                require_ci: true,
+                ..empty_config()
+            }
+            .ci_required()
+        );
+        assert!(
+            ProjectConfig {
+                agent_ci: true,
+                ..empty_config()
+            }
+            .ci_required()
+        );
+    }
+
+    #[test]
+    fn ci_when_ready_defaults_to_the_agent_ci_runner_once_ci_is_required() {
+        assert!(!empty_config().ci_when_ready_active());
+        // Required by the setting alone: not when-ready unless the setting says so.
+        assert!(
+            !ProjectConfig {
+                require_ci: true,
+                ..empty_config()
+            }
+            .ci_when_ready_active()
+        );
+        assert!(
+            ProjectConfig {
+                require_ci: true,
+                ci_when_ready: Some(true),
+                ..empty_config()
+            }
+            .ci_when_ready_active()
+        );
+        assert!(
+            !ProjectConfig {
+                require_ci: true,
+                ci_when_ready: Some(false),
+                agent_ci: true,
+                ..empty_config()
+            }
+            .ci_when_ready_active()
+        );
+        // The agent-ci runner checks only once ready, so it defaults to when-ready.
+        assert!(
+            ProjectConfig {
+                agent_ci: true,
+                ..empty_config()
+            }
+            .ci_when_ready_active()
+        );
+    }
+
+    #[test]
+    fn host_kind_and_ref_default_to_github_and_fall_back_for_gitlab_without_a_project() {
+        let cfg = ProjectConfig {
+            github_repo: "owner/repo".into(),
+            ..empty_config()
+        };
+        assert!(cfg.on_github());
+        assert_eq!(cfg.host_kind(), "github");
+        assert_eq!(cfg.host_ref(), "owner/repo");
+        let gitlab = ProjectConfig {
+            github_repo: "owner/repo".into(),
+            code_host: Some(CodeHostConfig {
+                kind: "gitlab".into(),
+                project: Some("group/sub".into()),
+            }),
+            ..empty_config()
+        };
+        assert!(!gitlab.on_github());
+        assert_eq!(gitlab.host_kind(), "gitlab");
+        assert_eq!(gitlab.host_ref(), "group/sub");
+        let no_project = ProjectConfig {
+            code_host: Some(CodeHostConfig {
+                kind: "gitlab".into(),
+                project: None,
+            }),
+            github_repo: "owner/repo".into(),
+            ..empty_config()
+        };
+        assert_eq!(no_project.host_ref(), "owner/repo");
+        // An empty kind reads as GitHub in the hello's codeHost.
+        let blank = ProjectConfig {
+            code_host: Some(CodeHostConfig {
+                kind: String::new(),
+                project: None,
+            }),
+            ..empty_config()
+        };
+        assert_eq!(blank.host_kind(), "github");
+    }
 }
