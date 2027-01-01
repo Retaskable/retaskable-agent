@@ -102,21 +102,7 @@ impl Live {
     }
 
     async fn ready(&self) -> Result<(u64, String), String> {
-        let token = match access::current(&*self.access).await {
-            Ok(Some(t)) => t,
-            Ok(None) => return Err("this computer holds no link to the backlog store".into()),
-            Err(e) => return Err(format!("reading the backlog link: {e:#}")),
-        };
-        let mut cached = self.repo_id.lock().await;
-        if cached.is_none() {
-            *cached = Some(
-                crate::repo_id::lookup(&self.project.github_repo)
-                    .await
-                    .map_err(|u| u.why)?,
-            );
-        }
-        let repo = cached.ok_or_else(|| format!("gh couldn't say the id of {}", self.project.github_repo))?;
-        Ok((repo, token))
+        access::repo_and_token(&*self.access, &self.repo_id, &self.project.github_repo).await
     }
 
     fn repo(&self) -> PathBuf {
