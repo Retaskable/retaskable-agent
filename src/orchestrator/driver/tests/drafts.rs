@@ -226,7 +226,10 @@ fn claims(asked: &Asked) -> usize {
 #[tokio::test]
 async fn a_claimed_draft_runs_and_its_pr_is_reported_with_the_link() {
     let answer = json!({"status": "pr_opened", "changeTitle": "Spec: Charts", "changeBody": "Adds charts.",
-        "itemIds": ["charts-1", "charts-2"], "summary": "Charts",
+        "items": [
+            {"id": "charts-1", "title": "Charts data", "dependsOn": [], "specRefs": []},
+            {"id": "charts-2", "title": "Charts view", "dependsOn": [], "specRefs": []}
+        ], "summary": "Charts",
         "pieces": [{"title": "Charts", "kind": "feature"}],
         "breakdown": {"build": [{"id": "charts-1", "line": "Draw them", "size": "M"}], "people": []}});
     let (mut rig, host, asked) = rig_with(claimed(), vec![answer]).await;
@@ -790,7 +793,8 @@ async fn a_plan_waiting_for_approval_keeps_its_files_for_the_site() {
     run(git(&repo).args(["add", "-A"]));
     run(git(&repo).args(["commit", "--quiet", "-m", "Spec: Charts"]));
     let answer = json!({"status": "pr_opened", "changeTitle": "Spec: Charts", "changeBody": "Adds charts.",
-        "itemIds": ["charts-1"], "summary": "Charts", "pieces": [{"title": "Charts", "kind": "feature"}]});
+        "summary": "Charts", "pieces": [{"title": "Charts", "kind": "feature"}],
+        "items": [{"id": "charts-1", "title": "Charts", "dependsOn": [], "specRefs": []}]});
     let (mut rig, host, asked) = rig_with(claimed(), vec![answer]).await;
     *host.worktree.lock().unwrap() = Some(repo);
     rig.lp(0).project.base_branch = "main".into();

@@ -202,17 +202,75 @@ async fn the_items_the_store_already_has_are_left_as_they_are() {
 }
 
 #[tokio::test]
-async fn a_plan_with_no_items_sends_nothing() {
+async fn a_plan_with_no_items_is_asked_again_then_held_for_a_person() {
+    // The drafter's raw `itemIds` names an entry with no `items` behind it (no spec carries an `Items:` header any more to
+    // add it from): no pull request ever opens for it, since it would never reach the store (live, 2027-01-01:
+    // jamez667/roblox-2 reported `itemIds` on merged drafts whose roadmap stayed empty). It is asked again instead, the
+    // same as any other unusable drafter result.
     let draft = json!({ "id": "d1", "request": "Add charts", "requestedBy": "ada" });
     let answer =
         json!({ "status": "pr_opened", "changeTitle": "Spec: Charts", "summary": "Charts", "itemIds": ["charts-1"] });
-    let (mut rig, host, asked) = rig_with(draft, vec![answer]).await;
-    reports(&mut rig, &asked, 3).await;
-    for _ in 0..10 {
-        rig.machine.pass().await;
-        tokio::task::yield_now().await;
-    }
-    assert_eq!(*host.merges.lock().unwrap(), 1);
+    let (mut rig, host, asked) = rig_with(draft, vec![answer.clone()]).await;
+    let sent = reports(&mut rig, &asked, 2).await;
+    assert_eq!(sent[1]["status"], "queued");
+    assert_eq!(sent[1]["retried"], true);
+    let said = sent[1]["summary"].as_str().unwrap();
+    assert!(
+        said.starts_with("Trying again by itself: ") && said.contains("charts-1"),
+        "{said}"
+    );
+    assert_eq!(*host.merges.lock().unwrap(), 0);
+    assert!(host.published.lock().unwrap().is_empty());
+    assert!(calls(&asked, "add").is_empty());
+    assert!(kept(&rig).is_empty());
+
+    // It still names no usable items: held for a person, never merged or opened as a pull request.
+    let again = json!({ "id": "d1", "request": "Add charts", "requestedBy": "ada", "retried": true });
+    let (mut rig, host, asked) = rig_with(again, vec![answer]).await;
+    let sent = reports(&mut rig, &asked, 2).await;
+    assert_eq!(sent[1]["status"], "needs_person");
+    assert_eq!(sent[1]["detail"], "needs_clarification");
+    let said = sent[1]["summary"].as_str().unwrap();
+    assert!(said.contains("charts-1"), "{said}");
+    assert!(sent[1]["questions"].is_array(), "{:?}", sent[1]);
+    assert_eq!(*host.merges.lock().unwrap(), 0);
+    assert!(host.published.lock().unwrap().is_empty());
+    assert!(calls(&asked, "add").is_empty());
+    assert!(kept(&rig).is_empty());
+}
+
+#[tokio::test]
+async fn a_plan_whose_items_all_fail_their_check_is_asked_again_then_held_for_a_person() {
+    // Every entry is dropped by `checked_items`: one with a blank title, one whose id is no slug at all. Same as a plan
+    // that names items with no `items` behind them: no pull request opens, it's asked again, then held.
+    let draft = json!({ "id": "d1", "request": "Add charts", "requestedBy": "ada" });
+    let answer = json!({ "status": "pr_opened", "changeTitle": "Spec: Charts", "summary": "Charts",
+        "itemIds": ["charts-1"],
+        "items": [
+            { "id": "charts-1", "title": "", "dependsOn": [], "specRefs": [] },
+            { "id": "123", "title": "Charts view", "dependsOn": [], "specRefs": [] }
+        ] });
+    let (mut rig, host, asked) = rig_with(draft, vec![answer.clone()]).await;
+    let sent = reports(&mut rig, &asked, 2).await;
+    assert_eq!(sent[1]["status"], "queued");
+    assert_eq!(sent[1]["retried"], true);
+    let said = sent[1]["summary"].as_str().unwrap();
+    assert!(
+        said.contains("it has no title") && said.contains("its id isn't a readable slug"),
+        "{said}"
+    );
+    assert_eq!(*host.merges.lock().unwrap(), 0);
+    assert!(host.published.lock().unwrap().is_empty());
+    assert!(calls(&asked, "add").is_empty());
+    assert!(kept(&rig).is_empty());
+
+    let again = json!({ "id": "d1", "request": "Add charts", "requestedBy": "ada", "retried": true });
+    let (mut rig, host, asked) = rig_with(again, vec![answer]).await;
+    let sent = reports(&mut rig, &asked, 2).await;
+    assert_eq!(sent[1]["status"], "needs_person");
+    assert_eq!(sent[1]["detail"], "needs_clarification");
+    assert_eq!(*host.merges.lock().unwrap(), 0);
+    assert!(host.published.lock().unwrap().is_empty());
     assert!(calls(&asked, "add").is_empty());
     assert!(kept(&rig).is_empty());
 }
