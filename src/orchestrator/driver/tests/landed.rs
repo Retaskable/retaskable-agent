@@ -337,3 +337,24 @@ async fn a_plan_nobody_approved_is_not_taken_while_its_pull_request_is_open() {
     quiet_passes(&mut rig).await;
     assert!(ops_named(&asked, "draft_take").is_empty() && reports(&asked).is_empty());
 }
+
+#[tokio::test]
+async fn an_approved_plan_waits_in_the_store_until_the_stores_numbers_are_known() {
+    // Taken before then, `land` would drop it and the take would have cleared the person's yes.
+    let (mut rig, asked, listed, _host, _root) = rig_draft(merging(json!({ "remaining": "x" })), None, vec![]).await;
+    let tuning = rig.lp(0).project.tuning.store;
+    rig.lp(0).take_store_tuning(None);
+    let mut plan = listed_plan(Value::Null);
+    plan["approved"] = json!({ "by": "ana", "at": 1 });
+    listed.drafts.lock().unwrap().push(plan);
+    pass_until(&mut rig, "looked", || !ops_named(&asked, "drafts").is_empty()).await;
+    quiet_passes(&mut rig).await;
+    assert!(
+        ops_named(&asked, "draft_take").is_empty(),
+        "not taken without the store's numbers"
+    );
+    rig.lp(0).take_store_tuning(tuning);
+    rig.lp(0).landing.early_gap = Duration::ZERO;
+    pass_until(&mut rig, "merged", || !reports(&asked).is_empty()).await;
+    assert_eq!(reports(&asked)[0]["status"], "merged");
+}

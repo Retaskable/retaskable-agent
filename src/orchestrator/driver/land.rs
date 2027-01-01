@@ -546,7 +546,12 @@ impl ProjectLoop {
                 continue;
             };
             // A person's Approve on the site is kept on the draft, not sent to a computer: it is queued here as the press
-            // was, and `land_drafts` takes it this pass (`draft_take` clears the yes, so it is queued once).
+            // was, and `land_drafts` takes it this pass (`draft_take` clears the yes, so it is queued once). Until the store's
+            // numbers are known `land` would drop it after the take, losing the yes: it is left in the store and looked at again.
+            if row.approved.is_some() && self.project.tuning.store.is_none() {
+                self.landing.look_soon = true;
+                continue;
+            }
             if row.approved.is_some() {
                 tracing::info!("{}: draft {} was approved on the site", self.id, row.id);
                 shared.links.item_commands.push_draft(DraftCommand::Approve {
