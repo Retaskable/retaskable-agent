@@ -631,6 +631,7 @@ async fn serve(args: ServeArgs<'_>, env: &Env) -> Result<()> {
         machine: link::machine_name(env),
         runners: &runners,
         expert_only: &expert_only,
+        env,
     });
     // deploy-requests.md section 3.2: starts only for a kind this computer can run.
     retaskable_agent::deploy_requests::spawn_all(retaskable_agent::deploy_requests::SpawnArgs {
