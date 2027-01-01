@@ -78,6 +78,12 @@ impl BugLink {
         self.state().out = Some(out);
     }
 
+    /// Sends `msg` up the project's connection as it is (a website chat answer's `chat_report`, 06.6). False when it
+    /// isn't connected.
+    pub fn send(&self, msg: Value) -> bool {
+        self.state().out.as_ref().is_some_and(|out| out.send(msg).is_ok())
+    }
+
     /// The connection closed: off again until the next hello's `bug_reports`, and anything waiting gives up.
     pub(crate) fn closed(&self) {
         let mut state = self.state();
