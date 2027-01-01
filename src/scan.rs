@@ -2,8 +2,8 @@
 //! section 9.1, "The scan"; [project-types.md](https://github.com/Retaskable/Retaskable.com/blob/main/docs/specs/project-types.md)
 //! sections 2 and 5), ported from `detectProjectType` and `detectChecks` in Retaskable.com's
 //! `agent/src/setup.ts`. Pure and synchronous: it only reads files already checked out, runs
-//! nothing, and whatever calls it (the Setup screen's own suggestion, a later piece) decides
-//! whether to use what it finds. Nothing in this crate calls it yet. Whether the picked base
+//! nothing, and adding a project (`crate::add_project`) fills its settings from it. A Roblox project
+//! (`crate::roblox`) is recognised ahead of every other rule. Whether the picked base
 //! branch's workflows cover it (`hasWorkflows`'s other half, team-branch.md section 3.2) is
 //! `crate::ci_coverage` instead: that reads a specific git ref, not the checked-out files here.
 use std::collections::HashSet;
@@ -26,6 +26,9 @@ pub(crate) const SERVER_DEPS: [&str; 4] = ["express", "fastify", "koa", "hono"];
 
 /// Guesses the project type from the repo's files; the first match wins (project-types.md section 2).
 pub fn detect_project_type(repo: &Path) -> ProjectType {
+    if let Some(roblox) = crate::roblox::detect_in(repo) {
+        return roblox.project_type;
+    }
     let cargo = read_repo_file(repo, "Cargo.toml");
     let pkgs = package_jsons(repo);
     let deps = deps_of(&pkgs);
@@ -60,6 +63,12 @@ pub struct DetectedChecks {
 /// Suggests checks and a play command from the repo's own manifest; an npm `launch` script wins
 /// over `start` (project-types.md section 5, "Retaskable's own repo").
 pub fn detect_checks(repo: &Path) -> DetectedChecks {
+    if let Some(roblox) = crate::roblox::detect_in(repo) {
+        return DetectedChecks {
+            checks: roblox.suggested_checks,
+            play_command: roblox.play_command.to_string(),
+        };
+    }
     if repo.join("Cargo.toml").exists() {
         return DetectedChecks {
             checks: vec![
@@ -328,6 +337,31 @@ mod tests {
     fn a_repo_matching_nothing_is_other() {
         let dir = repo(&[("README.md", "")]);
         assert_eq!(detect_project_type(dir.path()), ProjectType::Other);
+    }
+
+    #[test]
+    fn a_roblox_project_wins_over_a_package_json_and_a_cargo_toml() {
+        let dir = repo(&[
+            ("default.project.json", "{}"),
+            ("rokit.toml", ""),
+            ("Cargo.toml", "[[bin]]\nname = \"x\"\n"),
+            (
+                "package.json",
+                &pkg(r#"{"dependencies":{"react":"^19"},"scripts":{"test":"x"}}"#),
+            ),
+        ]);
+        assert_eq!(detect_project_type(dir.path()), ProjectType::Game);
+        let found = detect_checks(dir.path());
+        assert_eq!(found.play_command, "rojo serve");
+        let names: Vec<&str> = found.checks.iter().map(|c| c.name.as_str()).collect();
+        assert_eq!(names, ["stylua", "selene", "types", "test", "build"]);
+    }
+
+    #[test]
+    fn a_differently_cased_roblox_file_is_not_a_roblox_project() {
+        let dir = repo(&[("Default.project.json", "{}"), ("wally.toml", "")]);
+        assert_eq!(detect_project_type(dir.path()), ProjectType::Other);
+        assert_eq!(detect_checks(dir.path()), DetectedChecks::default());
     }
 
     #[test]
