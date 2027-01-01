@@ -41,6 +41,7 @@ Only the specs whose subject is the computer itself:
 - [window-prefs.md](window-prefs.md): the desktop window's preferences file, `/this-computer/window/*` routes, applying them, and the Companion strip.
 - [questions-and-triage.md](questions-and-triage.md): options for a question, triage tasks, the classifier, bugs typed as ideas.
 - [app-map.md](app-map.md): the Map's builder (`retaskable map`), the model's words for parts, and sending the snapshot after each merge.
+- [system-design.md](system-design.md): the agent keeps the System Design as a file in the repo, and plans and builds against it.
 - [idea-sort.md](idea-sort.md): sorting what the plus box sent (idea, bug or unsure, visible, split).
 - [testflight-restart-wait.md](testflight-restart-wait.md): a restart waits for a TestFlight build.
 - [small-agent-jobs.md](small-agent-jobs.md): usage recheck, keep awake, native app facts, no half emoji.
