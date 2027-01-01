@@ -1,7 +1,7 @@
 //! The team branch read model (`team_branch.rs`): pure refusals and parsing, then a temp repo with a bare origin and a
 //! fake `gh`.
 use super::*;
-use crate::test_support::{git, repo_with_origin, run as run_git, write_executable};
+use crate::test_support::{commit_file, git, repo_with_origin, run as run_git, write_executable};
 use std::path::PathBuf;
 
 fn tb() -> TeamBranch {
@@ -127,22 +127,16 @@ fn items_say_whether_a_sync_is_open_and_whether_one_is_merging() {
     assert_eq!(held_in(&[item(None, ItemStatus::InReview)]), (false, false));
 }
 
-fn commit(repo: &Path, name: &str) {
-    std::fs::write(repo.join(name), name).unwrap();
-    run_git(git(repo).args(["add", name]));
-    run_git(git(repo).args(["commit", "--quiet", "-m", name]));
-}
-
 /// origin's `dev` is two commits ahead of and one behind `main`.
 fn repo() -> (tempfile::TempDir, PathBuf) {
     let root = tempfile::tempdir().unwrap();
     let repo = repo_with_origin(root.path());
     run_git(git(&repo).args(["checkout", "--quiet", "-b", "dev"]));
-    commit(&repo, "a.txt");
-    commit(&repo, "b.txt");
+    commit_file(&repo, "a.txt", "a.txt");
+    commit_file(&repo, "b.txt", "b.txt");
     run_git(git(&repo).args(["push", "--quiet", "origin", "dev"]));
     run_git(git(&repo).args(["checkout", "--quiet", "main"]));
-    commit(&repo, "m.txt");
+    commit_file(&repo, "m.txt", "m.txt");
     run_git(git(&repo).args(["push", "--quiet", "origin", "main"]));
     (root, repo)
 }

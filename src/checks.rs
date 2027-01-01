@@ -299,20 +299,10 @@ fn changed_files(lane_dir: &Path, base_branch: &str) -> Result<Vec<String>> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::test_support::{git, repo_with_origin, run as run_git};
+    use crate::test_support::{commit_file, repo_with_origin};
 
     fn ok(_: &str, _: &Path, _: Duration) -> Result<(i32, String, bool)> {
         Ok((0, String::new(), false))
-    }
-
-    fn commit(repo: &Path, file: &str, contents: &str) {
-        let path = repo.join(file);
-        if let Some(parent) = path.parent() {
-            std::fs::create_dir_all(parent).unwrap();
-        }
-        std::fs::write(&path, contents).unwrap();
-        run_git(git(repo).args(["add", file]));
-        run_git(git(repo).args(["commit", "--quiet", "-m", file]));
     }
 
     fn check(name: &str, command: &str, blocking: bool) -> CheckConfig {
@@ -328,8 +318,8 @@ mod tests {
     fn run_collects_diff_evidence_and_passes_when_only_a_nonblocking_check_fails() {
         let root = tempfile::tempdir().unwrap();
         let repo = repo_with_origin(root.path());
-        commit(&repo, "docs/backlog.md", "- an item");
-        commit(&repo, "src/new.rs", "fn new() {}");
+        commit_file(&repo, "docs/backlog.md", "- an item");
+        commit_file(&repo, "src/new.rs", "fn new() {}");
         let checks = vec![check("test", "exit 0", true), check("lint", "exit 1", false)];
 
         let result = run_with(
@@ -356,7 +346,7 @@ mod tests {
     fn run_fails_when_a_blocking_check_fails_and_still_reports_the_diff() {
         let root = tempfile::tempdir().unwrap();
         let repo = repo_with_origin(root.path());
-        commit(&repo, "src/new.rs", "fn new() {}");
+        commit_file(&repo, "src/new.rs", "fn new() {}");
         let checks = vec![check("test", "exit 1", true)];
 
         let result = run_with(
@@ -379,7 +369,7 @@ mod tests {
         let root = tempfile::tempdir().unwrap();
         let repo = repo_with_origin(root.path());
         std::fs::write(repo.join("package.json"), "{}").unwrap();
-        commit(&repo, "src/new.rs", "fn new() {}");
+        commit_file(&repo, "src/new.rs", "fn new() {}");
         let calls = std::cell::RefCell::new(Vec::new());
         let runner = |command: &str, _: &Path, _: Duration| {
             calls.borrow_mut().push(command.to_string());
@@ -404,7 +394,7 @@ mod tests {
         let root = tempfile::tempdir().unwrap();
         let repo = repo_with_origin(root.path());
         std::fs::write(repo.join("package.json"), "{}").unwrap();
-        commit(&repo, "src/new.rs", "fn new() {}");
+        commit_file(&repo, "src/new.rs", "fn new() {}");
         let checks = vec![check("test", "exit 0", true)];
 
         let result = run_with(&repo, "main", &checks, "docs/backlog.md", ok).unwrap();
@@ -530,7 +520,7 @@ mod tests {
         let root = tempfile::tempdir().unwrap();
         let repo = repo_with_origin(root.path());
         std::fs::write(repo.join("package.json"), "{}").unwrap();
-        commit(&repo, "src/new.rs", "fn new() {}");
+        commit_file(&repo, "src/new.rs", "fn new() {}");
         let runner = |_: &str, _: &Path, _: Duration| Ok((127, "sh: 1: npm: not found".to_string(), false));
 
         let result = run_with(&repo, "main", &[], "docs/backlog.md", runner).unwrap();
