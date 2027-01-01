@@ -120,7 +120,9 @@ impl Handler<AskCx> for AskHandler {
             // left for the store to open again.
             let chat = website.then(|| ChatReply::new(&row));
             if let Some(chat) = &chat
-                && !hub.as_ref().is_some_and(|hub| hub.send(chat.report("thinking", None)))
+                && !hub
+                    .as_ref()
+                    .is_some_and(|hub| hub.send_raw(chat.report("thinking", None)))
             {
                 return Outcome::Abandoned;
             }
@@ -193,13 +195,13 @@ fn reply(chat: Option<ChatReply>, hub: Option<&crate::connector::bug_link::BugLi
                 .get("answer")
                 .and_then(serde_json::Value::as_str)
                 .unwrap_or_default();
-            if !hub.send(chat.report("done", Some(answer))) {
+            if !hub.send_raw(chat.report("done", Some(answer))) {
                 return Outcome::Failed("The answer couldn't reach retaskable.com.".into());
             }
             Outcome::Done(serde_json::json!({ "messageId": chat.ask["id"] }))
         }
         Outcome::Failed(why) | Outcome::Refused(why) => {
-            hub.send(chat.report("failed", Some(&why)));
+            hub.send_raw(chat.report("failed", Some(&why)));
             Outcome::Failed(why)
         }
         Outcome::Abandoned => Outcome::Abandoned,
