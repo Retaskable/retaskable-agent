@@ -73,7 +73,8 @@ async fn a_plan_that_revises_none_reads_no_item() {
 #[tokio::test]
 async fn a_revision_for_its_item_is_reported_and_the_item_is_no_new_entry() {
     let answer = plan(
-        json!({ "itemIds": ["rollout", "alerts", "alerts"], "revision": { "id": " rollout ", "remaining": " Roll out every promotion " },
+        json!({ "items": [{ "id": "alerts", "title": "Alerts", "dependsOn": [], "specRefs": [] }],
+        "revision": { "id": " rollout ", "remaining": " Roll out every promotion " },
         "breakdown": { "build": [{ "id": "rollout", "line": "Gradual", "size": "L" }, { "id": "alerts", "line": "Alerts", "size": "S" }], "people": [] } }),
     );
     let (mut rig, _host, asked, _) = rig_drafting(claimed(json!("rollout")), vec![answer], "").await;

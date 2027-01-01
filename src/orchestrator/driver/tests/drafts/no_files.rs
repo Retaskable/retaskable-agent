@@ -75,7 +75,11 @@ async fn a_plan_that_changed_a_file_is_published_as_usual() {
 
 #[tokio::test]
 async fn a_plan_that_changed_no_file_and_planned_no_item_fails_with_nothing_to_approve() {
-    let (mut rig, host, asked) = rig_no_files(plan(json!([]))).await;
+    // Truly nothing named: no `items`, no legacy `itemIds` either (`plan()`'s own decoy one left out).
+    let answer = json!({ "status": "pr_opened", "title": "Charts", "changeTitle": "Spec: Charts",
+        "summary": "Links to the specs", "items": [],
+        "breakdown": { "build": [{ "id": "chart-view", "line": "Draw them", "size": "M" }], "people": [] } });
+    let (mut rig, host, asked) = rig_no_files(answer).await;
     host.publish_fails.store(true, Ordering::SeqCst);
     let sent = reports(&mut rig, &asked, 2).await;
     assert_eq!(sent[1]["status"], "queued");
@@ -84,5 +88,19 @@ async fn a_plan_that_changed_no_file_and_planned_no_item_fails_with_nothing_to_a
         said.ends_with("The drafter changed no file and planned no item, so there is nothing to approve."),
         "{said}"
     );
+    assert!(ops_named(&asked, "add").is_empty());
+}
+
+#[tokio::test]
+async fn a_plan_that_changed_no_file_and_named_items_with_none_behind_them_is_asked_again_not_approved() {
+    // `itemIds` names one, `items` is empty: no pull request opens for it (it was never going to, here), and it's
+    // asked again instead of falling through to the generic "nothing to approve" failure.
+    let (mut rig, host, asked) = rig_no_files(plan(json!([]))).await;
+    let sent = reports(&mut rig, &asked, 2).await;
+    assert_eq!(sent[1]["status"], "queued");
+    assert_eq!(sent[1]["retried"], true);
+    let said = sent[1]["summary"].as_str().unwrap();
+    assert!(said.contains("not-this"), "{said}");
+    assert!(host.published.lock().unwrap().is_empty());
     assert!(ops_named(&asked, "add").is_empty());
 }
