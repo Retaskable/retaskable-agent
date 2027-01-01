@@ -109,6 +109,17 @@ pub fn pr_state(gh: &Path, dir: &Path, pr: u64) -> Result<PrState> {
     }
 }
 
+/// Whether `branch` is gone from the code host (`git ls-remote --heads origin refs/heads/<branch>`; blank means gone):
+/// a plan whose drafter never opened a pull request, abandoned by hand rather than through a press
+/// (`driver::land::settle_branch_gone`).
+pub fn branch_gone(git: &Path, dir: &Path, branch: &str) -> Result<bool> {
+    let mut listed = crate::spawn::command(git);
+    listed
+        .current_dir(dir)
+        .args(["ls-remote", "--heads", "origin", &format!("refs/heads/{branch}")]);
+    Ok(crate::text::is_blank(&run(listed, None, "git ls-remote")?))
+}
+
 /// The arguments that delete `branch` on the code host (`gh api -X DELETE repos/{owner}/{repo}/git/refs/heads/<branch>`;
 /// gh fills the placeholders in from the checkout it runs in). `gh pr merge --delete-branch` is never used: it also
 /// deletes the local branch, which fails when a lane's worktree has it checked out, after the merge has already landed.
@@ -299,6 +310,25 @@ mod tests {
         // Rewrite the pushed commit: a plain push would be rejected.
         run(git(&repo).args(["commit", "--quiet", "--amend", "-m", "rewritten"]));
         push_rebased(Path::new("git"), &repo, "b").unwrap();
+    }
+
+    #[test]
+    fn a_branch_is_gone_only_once_its_remote_ref_is_deleted() {
+        use crate::test_support::{git, repo_with_origin, run};
+        let root = tempfile::tempdir().unwrap();
+        let repo = repo_with_origin(root.path());
+        run(git(&repo).args(["checkout", "--quiet", "-b", "retaskable/x"]));
+        std::fs::write(repo.join("a.txt"), "1").unwrap();
+        run(git(&repo).args(["add", "-A"]));
+        run(git(&repo).args(["commit", "--quiet", "-m", "one"]));
+        run(git(&repo).args(["push", "--quiet", "origin", "retaskable/x"]));
+        assert!(!branch_gone(crate::git_bin::program(), &repo, "retaskable/x").unwrap());
+        assert!(
+            branch_gone(crate::git_bin::program(), &repo, "never-existed").unwrap(),
+            "a branch never pushed is gone too"
+        );
+        run(git(&repo).args(["push", "--quiet", "origin", "--delete", "retaskable/x"]));
+        assert!(branch_gone(crate::git_bin::program(), &repo, "retaskable/x").unwrap());
     }
 
     #[test]

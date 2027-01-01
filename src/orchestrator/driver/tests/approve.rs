@@ -26,6 +26,10 @@ pub(super) struct Host {
     pub(super) looked: Mutex<Vec<u64>>,
     /// Where origin/<default> stands in the clone.
     pub(super) main: Mutex<Option<String>>,
+    /// Whether a branch checked with `branch_gone` is gone; `None` says the host can't tell (an error).
+    pub(super) branch_gone: Mutex<Option<bool>>,
+    /// Every branch `branch_gone` was asked about.
+    pub(super) branches_checked: Mutex<Vec<String>>,
 }
 
 impl Host {
@@ -93,6 +97,13 @@ impl DraftHost for Host {
     }
     fn main_head(&self, _: &ProjectConfig) -> Option<String> {
         self.main.lock().unwrap().clone()
+    }
+    fn branch_gone(&self, _: &ProjectConfig, branch: &str) -> Result<bool> {
+        self.branches_checked.lock().unwrap().push(branch.to_string());
+        match *self.branch_gone.lock().unwrap() {
+            Some(gone) => Ok(gone),
+            None => anyhow::bail!("this fake host wasn't told whether the branch is gone"),
+        }
     }
 }
 
