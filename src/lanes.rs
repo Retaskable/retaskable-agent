@@ -18,12 +18,16 @@ use crate::repo::git;
 use crate::sync::lock;
 
 mod build_output;
+mod folders;
 mod manifest_scan;
 mod on_branch;
 mod play_checkout;
 mod processes;
 mod save_work;
 pub use build_output::clear_build_output;
+pub(crate) use folders::forget;
+pub use folders::kept_lanes;
+use folders::{LastStart, finish_removals, is_readable, reconnect, remove_lane};
 use manifest_scan::{file_or_link_values, path_eq_values, strip_line_comments};
 pub use on_branch::{ensure_on_branch, prepare_on_branch, resume_on_branch};
 pub use play_checkout::{play_path, prepare_play_checkout};
@@ -45,51 +49,51 @@ static FETCHED_AT: LazyLock<Mutex<HashMap<PathBuf, Instant>>> = LazyLock::new(||
 pub struct Reconciled {
     pub created: Vec<u32>,
     pub removed: Vec<u32>,
-    /// Lanes past the count left in place: one may hold work that couldn't be saved, or its removal failed.
+    /// Lanes left as they were and given to no session: one may hold work that couldn't be saved, or couldn't be removed.
     pub kept: Vec<u32>,
 }
 
 /// Reconciles `<worktrees_dir>/lane-<k>` for k = 1..=`lane_count` to exist as worktrees of
 /// `repo_path`, creating what's missing and removing anything numbered higher than that
 /// ("raising lanes adds worktrees on demand. Lowering it removes the highest-numbered lanes once
-/// they're free"). Work that only such a lane has is put on a branch first ([`save_work`]); a lane where that fails is
-/// kept. A lane folder left behind with no `.git` (a worktree remove that failed
-/// part-way, e.g. a locked file on Windows) is deleted before a lane is made there again
-/// ("No half-removed lanes"). Safe to call repeatedly: an already-reconciled pool is left as it
-/// is.
+/// they're free"). Work that only such a lane has is put on a branch first ([`save_work`]). So is that of a lane a raised
+/// count takes in: it was a session's, and the next run there would reset it, so it is made again. A lane where that fails,
+/// or that git can't read, is kept. Safe to call repeatedly: an already-reconciled pool is left as it is.
 pub fn ensure(repo_path: &Path, worktrees_dir: &Path, lane_count: u32) -> Result<Reconciled> {
     std::fs::create_dir_all(worktrees_dir).with_context(|| format!("creating {}", worktrees_dir.display()))?;
+    finish_removals(worktrees_dir);
     let mut result = Reconciled::default();
-    for lane in 1..=lane_count {
+    let last = LastStart::read(worktrees_dir);
+    for lane in existing_lane_numbers(worktrees_dir)? {
         let path = lane_path(worktrees_dir, lane);
-        if is_worktree(&path) {
+        let goes = lane > lane_count || last.as_ref().is_some_and(|l| l.may_hold_work(lane));
+        if !goes && is_readable(&path) {
             continue;
         }
+        let _ = kill_processes_in(&path);
+        let done = reconnect(repo_path, &path).and_then(|()| {
+            if goes && path.exists() {
+                save_work::save_work(&path)?;
+                remove_lane(repo_path, &path)?;
+            }
+            Ok(())
+        });
+        if let Err(e) = done {
+            tracing::warn!("keeping lane {lane} at {}: {e:#}", path.display());
+            result.kept.push(lane);
+        } else if goes {
+            result.removed.push(lane);
+        }
+    }
+    LastStart::write(worktrees_dir, lane_count, result.kept.clone())?;
+    for lane in 1..=lane_count {
+        let path = lane_path(worktrees_dir, lane);
         if path.exists() {
-            let _ = kill_processes_in(&path);
-            std::fs::remove_dir_all(&path).with_context(|| format!("removing {}", path.display()))?;
+            continue;
         }
         add_worktree(repo_path, &path)?;
         link_outside_deps(repo_path, worktrees_dir, &path)?;
         result.created.push(lane);
-    }
-    for lane in existing_lane_numbers(worktrees_dir)? {
-        if lane <= lane_count {
-            continue;
-        }
-        let path = lane_path(worktrees_dir, lane);
-        if is_worktree(&path) {
-            let _ = kill_processes_in(&path);
-            if let Err(e) = save_work::save_work(&path).and_then(|()| remove_worktree(repo_path, &path)) {
-                tracing::warn!("keeping lane {lane} at {}: {e:#}", path.display());
-                result.kept.push(lane);
-                continue;
-            }
-        } else {
-            let _ = kill_processes_in(&path);
-            std::fs::remove_dir_all(&path).with_context(|| format!("removing {}", path.display()))?;
-        }
-        result.removed.push(lane);
     }
     Ok(result)
 }
@@ -250,11 +254,15 @@ pub(crate) fn parse_lane_name(name: &str) -> Option<u32> {
 }
 
 fn ensure_worktree(repo_path: &Path, worktrees_dir: &Path, dir: &Path) -> Result<()> {
-    if !is_worktree(dir) {
-        if dir.exists() {
-            let _ = kill_processes_in(dir);
+    if !is_worktree(dir) && dir.exists() {
+        let _ = kill_processes_in(dir);
+        if lane_number(dir).is_some() {
+            reconnect(repo_path, dir).with_context(|| dir.display().to_string())?;
+        } else {
             std::fs::remove_dir_all(dir).with_context(|| format!("removing {}", dir.display()))?;
         }
+    }
+    if !is_worktree(dir) {
         if let Some(parent) = dir.parent() {
             std::fs::create_dir_all(parent).with_context(|| format!("creating {}", parent.display()))?;
         }
@@ -439,8 +447,9 @@ pub(crate) fn fetch_latest_with(git: &dyn Fn(&Path) -> Command, repo_path: &Path
     fetch_with(git, repo_path, true)
 }
 
+/// One whose `.git` can't be looked at counts: git then fails on it, and nothing takes it for a folder to delete.
 pub(crate) fn is_worktree(path: &Path) -> bool {
-    path.join(".git").exists()
+    path.join(".git").try_exists().unwrap_or(true)
 }
 
 pub(crate) fn existing_lane_numbers(worktrees_dir: &Path) -> Result<Vec<u32>> {
@@ -488,8 +497,11 @@ pub(crate) fn git_output_in_worktree(dir: &Path, args: &[&str]) -> Result<String
     Ok(String::from_utf8_lossy(&output.stdout).into_owned())
 }
 
+/// Forced, as git refuses a path still on its list whose folder is gone.
 fn add_worktree(repo_path: &Path, lane_path: &Path) -> Result<()> {
-    run(git(repo_path).args(["worktree", "add", "--detach"]).arg(lane_path))
+    run(git(repo_path)
+        .args(["worktree", "add", "--force", "--detach"])
+        .arg(lane_path))
 }
 
 pub(crate) fn remove_worktree(repo_path: &Path, lane_path: &Path) -> Result<()> {
@@ -604,22 +616,6 @@ mod tests {
         assert_eq!(result.created, vec![2, 3]);
         assert!(is_worktree(&lane_path(worktrees.path(), 2)));
         assert!(is_worktree(&lane_path(worktrees.path(), 3)));
-    }
-
-    #[test]
-    fn a_half_removed_lane_folder_is_deleted_before_its_lane_is_made_again() {
-        let repo = tempfile::tempdir().unwrap();
-        init_repo(repo.path());
-        let worktrees = tempfile::tempdir().unwrap();
-        let stray = lane_path(worktrees.path(), 2);
-        std::fs::create_dir_all(&stray).unwrap();
-        std::fs::write(stray.join("leftover.txt"), "junk").unwrap();
-
-        let result = ensure(repo.path(), worktrees.path(), 2).unwrap();
-
-        assert_eq!(result.created, vec![1, 2]);
-        assert!(is_worktree(&stray));
-        assert!(!stray.join("leftover.txt").exists());
     }
 
     #[test]

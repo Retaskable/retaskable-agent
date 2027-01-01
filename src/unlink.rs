@@ -63,6 +63,7 @@ pub fn remove_lanes(repo_path: &Path, worktrees_dir: &Path) -> Result<()> {
             ));
         }
     }
+    lanes::forget(worktrees_dir);
     if std::fs::read_dir(worktrees_dir).is_ok_and(|mut d| d.next().is_none()) {
         let _ = std::fs::remove_dir(worktrees_dir);
     }

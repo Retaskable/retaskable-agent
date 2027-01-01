@@ -79,7 +79,7 @@ pub struct LanePool {
     /// How much of the 5-hour window is used, in percent; `None` until it's known (then every lane takes work).
     used_pct: Option<f64>,
     held: BTreeMap<u32, Holder>,
-    /// Lanes past `lanes` that the start left in place, as they may hold work ([`crate::lanes::ensure`]).
+    /// Lanes that the start left in place, as they may hold work ([`crate::lanes::ensure`]).
     kept: BTreeSet<u32>,
     /// The lane each piece's last run took here, by project and piece: in memory only, never sent or saved.
     run_lanes: BTreeMap<(String, String), u32>,
@@ -168,7 +168,7 @@ impl LanePool {
     pub fn free_lane(&self, side: bool, prefer: Option<u32>, may: impl Fn(u32) -> bool) -> Option<u32> {
         let r = &self.rules;
         let chore = r.chore_lane.filter(|c| (1..=r.lanes).contains(c));
-        let open = |k: u32| !self.held.contains_key(&k) && may(k);
+        let open = |k: u32| !self.held.contains_key(&k) && !self.kept.contains(&k) && may(k);
         let limit = self.limit();
         let exempt = |k: u32| r.other_engine_lanes.contains(&k);
         // The added lanes run alongside the others: none is a lane that is busy, and none sits out for them.

@@ -17,6 +17,13 @@ const LEFT: &str = "wip: saved by Retaskable before removing the lane";
 /// hold some.
 pub(super) fn save_work(dir: &Path) -> Result<()> {
     let git = |args: &[&str]| git_output_in_worktree(dir, args).map(|out| out.trim().to_string());
+    // The branch has moved on from another lane (the session carried on there): a commit on it here would undo what came
+    // since, so this lane's work goes on a branch of its own.
+    if let Ok(was_at) = git(&["rev-parse", "--verify", "--quiet", "HEAD@{0}"])
+        && was_at != git(&["rev-parse", "HEAD"])?
+    {
+        git(&["update-ref", "--no-deref", "HEAD", &was_at])?;
+    }
     // Untracked files are listed even when the repo's own settings hide them.
     let uncommitted = || git(&["status", "--porcelain", "--untracked-files=normal"]);
     if !uncommitted()?.is_empty() {
@@ -77,7 +84,7 @@ fn branch_left(dir: &Path) -> Option<String> {
 mod tests {
     use std::path::PathBuf;
 
-    use super::super::{Reconciled, ensure, lane_path, prepare, resume_on_branch};
+    use super::super::{Reconciled, ensure, kept_lanes, lane_path, prepare, resume_on_branch};
     use super::*;
     use crate::git_bin::test_git_stdout as run_git;
 
@@ -218,13 +225,134 @@ mod tests {
         commit(&inner, "deep.txt");
         // A lane git can't read.
         std::fs::write(b.join("b.txt"), "work").unwrap();
-        std::fs::write(b.join(".git"), "gitdir: /nowhere\n").unwrap();
+        forget_lane(&repo, &b);
 
         for _ in 0..2 {
             let r = restart(&repo, &trees);
             assert_eq!((r.removed, r.kept), (vec![], vec![3, 4]));
         }
         assert!(inner.join("deep.txt").exists() && b.join("b.txt").exists());
+    }
+
+    /// Loses the lane at `dir` both its `.git` and the repo's own record of it, so git can't put it back.
+    fn forget_lane(repo: &Path, dir: &Path) {
+        std::fs::remove_file(dir.join(".git")).unwrap();
+        std::fs::remove_dir_all(repo.join(".git/worktrees").join(dir.file_name().unwrap())).unwrap();
+    }
+
+    #[test]
+    fn a_lane_that_lost_its_git_file_is_put_back_and_its_work_saved() {
+        let (_root, repo, trees) = rig();
+        let (one, a, b) = (lane_path(&trees, 1), lane_path(&trees, 3), lane_path(&trees, 4));
+        for dir in [&one, &a, &b] {
+            std::fs::write(dir.join("new.txt"), "untracked").unwrap();
+        }
+        std::fs::remove_file(one.join(".git")).unwrap();
+        std::fs::remove_file(a.join(".git")).unwrap();
+        std::fs::write(b.join(".git"), "").unwrap();
+
+        let r = restart(&repo, &trees);
+
+        assert_eq!((r.created, r.removed, r.kept), (vec![], vec![3, 4], vec![]));
+        assert!(one.join("new.txt").exists(), "a lane within the count stays as it was");
+        assert!(resume(&repo, &trees, 4, A).join("new.txt").exists());
+        assert!(resume(&repo, &trees, 3, B).join("new.txt").exists());
+    }
+
+    #[test]
+    fn a_lane_git_cant_put_back_is_kept_and_reset_by_no_run() {
+        let (_root, repo, trees) = rig();
+        let two = lane_path(&trees, 2);
+        std::fs::write(two.join("new.txt"), "untracked").unwrap();
+        forget_lane(&repo, &two);
+
+        for _ in 0..2 {
+            let r = restart(&repo, &trees);
+            assert!(r.kept == [2] && r.created.is_empty());
+            assert_eq!(kept_lanes(&trees), vec![2]);
+        }
+        assert!(prepare(&repo, &trees, 2, "retaskable/x", "main").is_err());
+        assert!(resume_on_branch(&repo, &trees, &two, A, "main", "wip").is_err());
+        assert!(two.join("new.txt").exists());
+
+        // Once the folder is emptied the lane is made again.
+        std::fs::remove_dir_all(&two).unwrap();
+        std::fs::create_dir(&two).unwrap();
+        assert_eq!(restart(&repo, &trees).created, vec![2]);
+        assert!(kept_lanes(&trees).is_empty());
+    }
+
+    #[test]
+    fn a_lane_whose_folder_went_while_the_repo_still_lists_it_is_made_again() {
+        let (_root, repo, trees) = rig();
+        std::fs::remove_dir_all(lane_path(&trees, 2)).unwrap();
+        assert_eq!(restart(&repo, &trees).created, vec![2]);
+        std::fs::remove_dir_all(lane_path(&trees, 2)).unwrap();
+        prepare(&repo, &trees, 2, "retaskable/x", "main").unwrap();
+    }
+
+    #[test]
+    fn a_raised_count_takes_in_a_sessions_lane_only_once_its_work_is_saved() {
+        let (_root, repo, trees) = rig();
+        let (one, a, b) = (lane_path(&trees, 1), lane_path(&trees, 3), lane_path(&trees, 4));
+        std::fs::write(one.join("new.txt"), "an item's").unwrap();
+        std::fs::write(a.join("new.txt"), "a's").unwrap();
+        std::fs::write(b.join("b.txt"), "b's").unwrap();
+        forget_lane(&repo, &b);
+
+        let r = ensure(&repo, &trees, 5).unwrap();
+
+        assert_eq!((r.removed, r.created, r.kept), (vec![3], vec![3, 5], vec![4]));
+        prepare(&repo, &trees, 3, "retaskable/x", "main").unwrap();
+        assert!(resume(&repo, &trees, 6, A).join("new.txt").exists());
+        assert!(one.join("new.txt").exists() && b.join("b.txt").exists());
+        // The lanes it made are ordinary ones from now on; the one it kept is still no one's.
+        std::fs::write(a.join("item.txt"), "an item's").unwrap();
+        let r = ensure(&repo, &trees, 5).unwrap();
+        assert_eq!((r.removed, r.created, r.kept), (vec![6], vec![], vec![4]));
+        assert!(a.join("item.txt").exists());
+    }
+
+    #[test]
+    fn a_lane_whose_session_went_on_in_another_never_undoes_what_it_did_there() {
+        let (_root, repo, trees) = rig();
+        let (a, b) = (lane_path(&trees, 3), lane_path(&trees, 4));
+        std::fs::write(a.join("old.txt"), "left here").unwrap();
+        run_git(&b, &["checkout", "--quiet", "--ignore-other-worktrees", A]);
+        let went_on = commit(&b, "new.txt");
+
+        assert_eq!(restart(&repo, &trees).removed, vec![3, 4]);
+
+        assert_eq!(run_git(&repo, &["rev-parse", A]), went_on);
+        let shown = format!("{}:old.txt", saved_branch(&repo));
+        assert_eq!(run_git(&repo, &["show", &shown]), "left here");
+    }
+
+    #[test]
+    fn a_removal_cut_off_half_way_is_finished_at_the_next_start() {
+        let (_root, repo, trees) = rig();
+        let rest = trees.join("removing-lane-3");
+        std::fs::create_dir_all(rest.join("target")).unwrap();
+        assert_eq!(restart(&repo, &trees).removed, vec![3, 4]);
+        assert!(!rest.exists());
+    }
+
+    /// Windows won't rename a folder with a file open in it, so the lane stays whole for the next start.
+    #[cfg(windows)]
+    #[test]
+    fn a_lane_with_a_file_open_in_it_stays_whole() {
+        let (_root, repo, trees) = rig();
+        let a = lane_path(&trees, 3);
+        std::fs::write(a.join("new.txt"), "untracked").unwrap();
+        let open = std::fs::File::open(a.join("new.txt")).unwrap();
+
+        let r = restart(&repo, &trees);
+
+        assert_eq!((r.removed, r.kept), (vec![4], vec![3]));
+        assert!(a.join(".git").exists() && a.join("new.txt").exists());
+        drop(open);
+        assert_eq!(restart(&repo, &trees).removed, vec![3]);
+        assert!(resume(&repo, &trees, 3, A).join("new.txt").exists());
     }
 
     #[test]
