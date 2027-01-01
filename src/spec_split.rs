@@ -35,13 +35,13 @@ struct Entry {
 }
 
 /// Cuts `text` before each line starting with `marker` (`"## "`), outside code fences. The first
-/// chunk is whatever comes before the first heading.
+/// chunk is whatever comes before the first heading, empty when `text` starts with one.
 fn chunks(text: &str, marker: &str) -> Vec<String> {
     let mut out = vec![String::new()];
     let mut fences = Fences::default();
     for line in text.split_inclusive('\n') {
         fences.is_fence(line);
-        if !fences.inside() && line.starts_with(marker) && !out.last().unwrap().is_empty() {
+        if !fences.inside() && line.starts_with(marker) {
             out.push(String::new());
         }
         out.last_mut().unwrap().push_str(line);
@@ -147,7 +147,7 @@ fn plan(text: &str, limit: usize) -> (String, Vec<(String, Vec<Entry>)>) {
                 entries(&format!("{n:02}.{m}-{}", slug(st)), sub, Some(st), limit, &mut list);
             }
         }
-        planned.push((title.clone(), list));
+        planned.push((section.lines().next().unwrap_or("").to_string(), list));
     }
     (opening, planned)
 }
@@ -248,14 +248,14 @@ fn rewrite(text: &str, here: &str, stem: &str, anchors: &HashMap<String, String>
     out
 }
 
-fn index_text(opening: &str, folder: &str, planned: &[(String, Vec<Entry>)], text: &str) -> String {
+/// The index: the opening, then each section's heading line (as written) over the links to its files.
+fn index_text(opening: &str, folder: &str, planned: &[(String, Vec<Entry>)]) -> String {
     let mut out = opening.to_string();
     if !out.is_empty() && !out.ends_with("\n\n") {
         out.push_str(if out.ends_with('\n') { "\n" } else { "\n\n" });
     }
     out.push_str(SPLIT_NOTE);
-    let headings: Vec<&str> = text.lines().filter(|l| l.starts_with("## ")).collect();
-    for ((_, list), heading) in planned.iter().zip(headings) {
+    for (heading, list) in planned {
         out.push_str(&format!("{heading}\n\n"));
         for e in list {
             let path = format!("{folder}/{}", e.file);
@@ -296,7 +296,7 @@ pub fn split_spec(root: &Path, index_path: &Path, limit: usize) -> Result<Outcom
     }
     let dir = index_path.parent().unwrap_or(Path::new(""));
     let folder = dir.join(stem);
-    let index = index_text(&opening, stem, &planned, &text);
+    let index = index_text(&opening, stem, &planned);
     let mut files = vec![(index_path.to_path_buf(), index)];
     for e in planned.into_iter().flat_map(|(_, list)| list) {
         files.push((folder.join(&e.file), e.text));
@@ -402,6 +402,29 @@ mod tests {
         r.unwrap();
         assert!(read(dir.path(), "01-a.md").contains("## not a heading"));
         assert_eq!(spec_parts(&idx(), dir.path()).len(), 2);
+    }
+
+    #[test]
+    fn the_index_heads_each_file_with_its_own_heading() {
+        let spec = format!(
+            "{OPENING}## 1. A\n\n```\n## not a heading\n```\n\n{}## 2. B\n\n{}",
+            para('a', 250),
+            para('b', 250)
+        );
+        let (dir, r) = run(&spec, 400);
+        r.unwrap();
+        let index = std::fs::read_to_string(dir.path().join("docs/s.md")).unwrap();
+        assert!(index.contains("## 2. B\n\n- [s/02-b.md](s/02-b.md)\n"), "{index}");
+        assert!(!index.contains("## not a heading"), "{index}");
+    }
+
+    #[test]
+    fn a_spec_with_no_opening_still_moves_its_first_section() {
+        let spec = format!("## 1. A\n\n{}## 2. B\n\n{}", para('a', 250), para('b', 250));
+        let (dir, r) = run(&spec, 400);
+        r.unwrap();
+        assert_eq!(read(dir.path(), "01-a.md"), format!("## 1. A\n\n{}", para('a', 250)));
+        assert_eq!(whole_spec(&idx(), dir.path()).replace(SPLIT_NOTE, ""), spec);
     }
 
     #[test]
