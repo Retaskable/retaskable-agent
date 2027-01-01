@@ -117,9 +117,6 @@ impl ProjectLoop {
             let (id, project) = (self.id.clone(), self.project.clone());
             let removed = tokio::task::spawn_blocking(move || {
                 crate::unlink::remove_from_config(&dir, &id)?;
-                if let Err(e) = crate::start_paused::forget(&dir, &id) {
-                    tracing::warn!("Couldn't forget {id}'s start-paused marker: {e:#}");
-                }
                 if remove_lanes
                     && let Err(e) = crate::unlink::remove_lanes(
                         std::path::Path::new(&project.repo_path),

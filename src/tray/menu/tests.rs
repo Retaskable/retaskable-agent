@@ -173,23 +173,8 @@ fn quit_items() {
 }
 
 #[test]
-fn pause_offers_a_choice_and_resume_replaces_it_while_paused() {
+fn settings_opens_the_settings_page() {
     let m = tray_menu(&input(three()));
-    assert_eq!(get(&m, "pause").text, "Pause work");
-    assert_eq!(get(&m, "pause").action, None);
-    assert_eq!(get(&m, "pause.until").action, Some(Action::Pause));
-    assert_eq!(get(&m, "pause.hour").action, Some(Action::PauseHour));
-    assert!(!get(&m, "pause.until").hidden && !get(&m, "pause.hour").hidden);
-    assert!(get(&m, "pause.resume").hidden);
-    let mut i = input(three());
-    i.all_paused = true;
-    let m = tray_menu(&i);
-    assert_eq!(get(&m, "pause").text, "Paused");
-    assert!(get(&m, "pause.until").hidden && get(&m, "pause.hour").hidden);
-    assert!(!get(&m, "pause.resume").hidden);
-    assert_eq!(get(&m, "pause.resume").action, Some(Action::Resume));
-    i.has_project = false;
-    assert!(!get(&tray_menu(&i), "pause").enabled);
     assert_eq!(get(&m, "settings").action, Some(Action::Settings));
 }
 
@@ -223,11 +208,11 @@ fn the_top_is_one_grey_line_and_the_setup_items_are_on_the_settings_page() {
     }
     assert_eq!(get(&m, "status").text, "Working on 2 things · $3.70 of $10 today");
     assert!(!get(&m, "status").enabled, "the line is grey");
-    // Three groups, the 1Password way: the line (with Waiting for you), then Open and Pause, then Settings and Quit.
+    // Three groups, the 1Password way: the line (with Waiting for you), then Open, then Settings and Quit.
     let top: Vec<&str> = m.items.iter().map(|x| x.id.as_str()).collect();
     let at = |id: &str| top.iter().position(|x| *x == id).unwrap();
     assert!(at("status") < at("sep.requests") && at("sep.requests") < at("open_app"));
-    assert!(at("open_app") < at("pause") && at("pause") < at("sep.actions"));
+    assert!(at("open_app") < at("sep.actions"));
     assert!(at("sep.actions") < at("settings") && at("settings") < at("quit"));
     assert!(!top.contains(&"sep.quit"), "Settings and Quit are one group");
 }
@@ -261,7 +246,7 @@ fn no_hideable_item_has_a_submenu() {
         // Hidden in at least one state: every item that is hidden here, plus the ones always hideable.
         all.retain(|x| !x.children.is_empty());
         for x in all {
-            if ["link", "pause"].contains(&x.id.as_str()) {
+            if x.id == "link" {
                 continue; // never hidden
             }
             assert!(x.inline, "{} has children but isn't inline", x.id);

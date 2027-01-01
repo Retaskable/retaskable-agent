@@ -27,7 +27,7 @@ use crate::backlog::deploy::{DeployRequest, DeployStatus, Finish, checked_result
 use crate::owed_file::{KEPT_SECS, OwedFile};
 use crate::telemetry::now_secs;
 pub use deps::{Deps, Outcome, RunError};
-pub use live::{Live, PORTED, SpawnArgs, spawn_all, waits_while_paused};
+pub use live::{Live, PORTED, SpawnArgs, spawn_all};
 
 /// The file in the project's folder that holds the results the store hasn't taken, across a restart.
 pub const FINISH_FILE: &str = "deploy_finish.pending.json";

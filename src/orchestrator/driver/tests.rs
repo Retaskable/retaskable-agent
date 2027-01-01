@@ -12,7 +12,6 @@ use crate::store::{RunRecord, Store};
 use crate::telemetry::EventLog;
 use crate::telemetry::event::Entry;
 use crate::test_support::item_lifecycle_cfg;
-use crate::view::PauseState;
 use anyhow::Result;
 use axum::{Json, Router, routing::post};
 use futures_util::FutureExt;
@@ -131,8 +130,15 @@ impl Rig {
         &mut self.machine.projects[i]
     }
 
-    fn pause(&self, project: &str, on: bool) {
-        self.machine.links.paused.set(project, on.then(|| "test".to_string()));
+    /// Holds (or releases) `project`'s new work, standing in for the old per-project computer pause that this
+    /// test suite used: there is no pause any more (docs/specs/agent/07-orchestrator-loop.md's `[Decided]`
+    /// note), so these tests now drive the one hold `Machine::paused()` still reads, `old_engine_hold`.
+    fn pause(&mut self, project: &str, on: bool) {
+        if on {
+            self.machine.links.old_engine_hold.insert(project.to_string());
+        } else {
+            self.machine.links.old_engine_hold.remove(project);
+        }
     }
 
     /// Puts every project in `claim` mode with a fake session starter.
@@ -171,8 +177,7 @@ fn rig(lanes: u32, bases: &[&str]) -> Rig {
             keys.clone(),
             "https://backlog.example".into(),
         )),
-        paused: PauseState::default(),
-        store_paused: Default::default(),
+        old_engine_hold: Default::default(),
         item_commands: Default::default(),
         work: Default::default(),
         machine: "my-pc".into(),
@@ -203,11 +208,6 @@ fn rig(lanes: u32, bases: &[&str]) -> Rig {
         lp.repo = Some(7);
         // The gate is open with nothing in the store: config.json's commands run as written.
         machine.links.item_commands.gates().open_unrecorded(&lp.id);
-        // A poll with no pass before it reads the store's pause as known and clear.
-        machine
-            .links
-            .store_paused
-            .set(&lp.id, crate::view::StorePause::NotPaused);
         machine.add(lp);
     }
     Rig {
@@ -954,12 +954,10 @@ mod runs_playtests;
 mod runs_rig;
 mod settings_report;
 mod settling;
-mod shared_pause;
 mod ship;
 mod start_blocked;
 mod starter;
 mod step_events;
-mod store_pause;
 mod store_script;
 mod stuck_release;
 mod sweep;

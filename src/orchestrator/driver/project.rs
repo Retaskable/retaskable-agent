@@ -732,6 +732,23 @@ impl ProjectLoop {
         );
     }
 
+    /// Keeps `status` (by id) fresh from the latest backlog read, for every item the store lists, not only a
+    /// leased one: [`Self::stop_held_pieces`] needs a run's item looked up by id to see `held` the same pass
+    /// the store reports it, not only at the lifecycle points (`take_lease` and the like) that already write
+    /// one in. Only `status` is copied over: a tracked item can carry fields (`pr_url` and the like) this
+    /// pass's backlog read doesn't echo back yet, and those stay as this computer already has them. An item
+    /// not yet tracked is inserted whole, since there's nothing of its own to keep.
+    pub(super) fn refresh_items(&mut self, items: &[Item]) {
+        for item in items {
+            match self.items.get_mut(&item.id) {
+                Some(tracked) => tracked.status = item.status,
+                None => {
+                    self.items.insert(item.id.clone(), item.clone());
+                }
+            }
+        }
+    }
+
     /// Writes the item's run into its record: its state now, `lane`, its branch and slice, `session` and
     /// `context_tokens` (the implementer session's id and its last known size). Does nothing for an item with
     /// no lease. Call `save_leases` after.

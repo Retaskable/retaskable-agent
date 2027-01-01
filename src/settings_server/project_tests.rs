@@ -1,6 +1,8 @@
 //! **Add project** over HTTP (`project_routes.rs`, agent-settings.md section 4.7): the picker's lists from a fake `gh`,
-//! an add with a fake clone (a temp repo) through to `config.json`, the paused start and the restart, and what is refused
-//! (no session, no CSRF, another computer, a bad or repeated name, a failed clone). No token reaches a response.
+//! an add with a fake clone (a temp repo) through to `config.json`, the working start and the restart, and what is refused
+//! (no session, no CSRF, another computer, a bad or repeated name, a failed clone). No token reaches a response. Also
+//! **Start** (section 4.9): cloning a project that is still only a stub. There is no pause any more: un-approving an
+//! item on retaskable.com is how work on it is held.
 use std::sync::atomic::{AtomicI32, Ordering};
 
 use axum::body::Body;
@@ -22,7 +24,7 @@ struct Rig {
     csrf: String,
     /// The code agent's exit code once an add asked it to restart, else 0.
     exited: Arc<AtomicI32>,
-    /// The agent's own view the page's Pause and Resume change (it shares the pause with the connectors and the driver).
+    /// The agent's own view, shared with the connectors and the driver.
     view: crate::view::AgentView,
     seen: Mutex<String>,
 }
@@ -84,13 +86,11 @@ impl Rig {
             Box::new(|job| job()),
             Box::new(move || code.store(75, Ordering::SeqCst)),
         );
-        server.set_add_project(add);
+        server.set_add_project(add.clone());
         let view =
             crate::test_support::agent_view(vec![], vec![crate::test_support::project_view("first")], "1.2.3", 1);
-        let view = crate::view::AgentView {
-            paused: crate::view::PauseState::persisted(&data.join("paused.json")),
-            ..view
-        };
+        // `post_start` clones a stub through the view's own add flow, the same `add` the page's POSTs use.
+        view.add_project.set(add);
         server.set_status_source(crate::settings_server::StatusSource {
             view: view.clone(),
             started: std::time::Instant::now(),
@@ -136,6 +136,30 @@ impl Rig {
         self.send(req).await
     }
 
+    async fn start(&self, id: &str) -> (StatusCode, Value) {
+        let req = request("POST", &format!("/api/projects/{id}/start"))
+            .header("Origin", format!("http://{HOST}"))
+            .header("Cookie", self.cookie.clone())
+            .header("X-CSRF-Token", self.csrf.clone())
+            .body(Body::empty())
+            .unwrap();
+        self.send(req).await
+    }
+
+    /// Makes `id` a stub of `repo`: on this computer's list, reachable, but with no checkout yet.
+    fn add_stub(&self, id: &str, repo: &str) {
+        self.view.stubs.replace(
+            vec![crate::eligible::Stub {
+                id: id.to_string(),
+                repo: repo.to_string(),
+                organisation_slug: None,
+                organisation_id: None,
+                base_branch: None,
+            }],
+            vec![],
+        );
+    }
+
     fn config(&self) -> Value {
         let text = std::fs::read_to_string(self.dir.path().join("data/config.json")).unwrap();
         serde_json::from_str(&text).unwrap()
@@ -172,7 +196,7 @@ async fn the_picker_lists_owners_then_an_owners_repos_marking_the_ones_added() {
 }
 
 #[tokio::test]
-async fn an_add_clones_writes_the_entry_starts_it_paused_and_restarts_the_agent() {
+async fn an_add_clones_writes_the_entry_starts_it_working_and_restarts_the_agent() {
     let rig = Rig::new(false).await;
     let (status, body) = rig.add("Org/app").await;
     assert_eq!((status, body), (StatusCode::ACCEPTED, json!({ "adding": true })));
@@ -180,7 +204,6 @@ async fn an_add_clones_writes_the_entry_starts_it_paused_and_restarts_the_agent(
     assert_eq!(view["canAdd"], true);
     assert_eq!(view["add"]["state"], "done");
     assert_eq!(view["add"]["id"], "app");
-    assert_eq!(view["add"]["paused"], true);
     assert_eq!(view["projects"][1]["id"], "app");
     assert_eq!(view["projects"][1]["githubRepo"], "Org/app");
     let entry = &rig.config()["projects"][1];
@@ -190,9 +213,7 @@ async fn an_add_clones_writes_the_entry_starts_it_paused_and_restarts_the_agent(
         rig.dir.path().join("code/app/.git").exists(),
         "cloned beside the first project"
     );
-    // Held to start paused, and restarted to pick it up.
-    let held = std::fs::read_to_string(rig.dir.path().join("data/start-paused.json")).unwrap();
-    assert!(held.contains("\"hold\"") && held.contains("app"), "{held}");
+    // There is no pause any more: the clone is restarted into, straight to working.
     assert_eq!(rig.exited.load(Ordering::SeqCst), 75);
     rig.no_token_was_sent();
 }
@@ -374,7 +395,8 @@ fn the_page_has_the_add_project_card_and_its_script_builds_no_markup_and_holds_n
     assert_eq!(page.matches("{{PROJECTS_JS}}").count(), 1);
     let js = include_str!("../../assets/settings-projects.js");
     assert!(!js.contains("innerHTML") && !js.contains("insertAdjacentHTML") && !js.contains("fetch("));
-    assert!(js.contains("\"Add project\"") && js.contains("\"Resume\"") && js.contains("\"Pause\""));
+    // There is no pause any more: un-approving the item on retaskable.com is how work on it is held.
+    assert!(js.contains("\"Add project\"") && !js.contains("Pause") && !js.contains("Resume"));
     assert!(js.lines().count() < 1000 && page.lines().count() < 1000);
     // The served page has the script in it, and no placeholder left.
     let served = crate::page_host::assemble(page);
@@ -384,7 +406,7 @@ fn the_page_has_the_add_project_card_and_its_script_builds_no_markup_and_holds_n
 #[test]
 fn each_project_is_a_row_with_a_state_chip_and_the_profile_is_read_again_after_every_settings_load() {
     let js = include_str!("../../assets/settings-projects.js");
-    assert!(js.contains("\"proj\"") && js.contains("\"Working\"") && js.contains("\"Paused for every computer\""));
+    assert!(js.contains("\"proj\"") && js.contains("\"Working\""));
     // A GH_TOKEN saved on the page must show in "Who this computer works as" without a restart: the profile is
     // fetched by loadSettings (run after every save), not only once at sign-in.
     let page = include_str!("../../assets/settings.html");
@@ -399,137 +421,43 @@ fn each_project_is_a_row_with_a_state_chip_and_the_profile_is_read_again_after_e
     assert_eq!(page.matches("api(\"/api/profile\")").count(), 1);
 }
 
-impl Rig {
-    async fn pause(&self, id: &str, paused: bool) -> (StatusCode, Value) {
-        let req = request("POST", &format!("/api/projects/{id}/paused"))
-            .header("Origin", format!("http://{HOST}"))
-            .header("Cookie", self.cookie.clone())
-            .header("X-CSRF-Token", self.csrf.clone())
-            .body(Body::from(json!({ "paused": paused }).to_string()))
-            .unwrap();
-        self.send(req).await
-    }
-
-    fn paused_file(&self) -> Option<String> {
-        let text = std::fs::read_to_string(self.dir.path().join("data/paused.json")).ok()?;
-        serde_json::from_str::<Value>(&text).ok()?["projects"]["first"]
-            .as_str()
-            .map(str::to_string)
-    }
-}
-
 #[tokio::test]
-async fn pause_and_resume_set_this_computers_pause_live_and_keep_it_across_a_restart() {
+async fn starting_a_stub_clones_it_writes_the_entry_and_restarts_the_agent() {
     let rig = Rig::new(false).await;
     let (_, view) = rig.get("/api/projects").await;
-    assert_eq!(view["canPause"], true);
-    assert_eq!(view["projects"][0]["paused"], Value::Null);
-    let mut snapshots = rig.view.paused.subscribe();
-    snapshots.mark_unchanged();
-
-    let (status, body) = rig.pause("first", true).await;
-    assert_eq!(
-        (status, body["paused"].as_str()),
-        (StatusCode::OK, Some("Paused from the settings page"))
-    );
-    // Live: the pass reads this state, and the hub's snapshot is resent by the change.
-    assert!(rig.view.paused.reason("first").is_some());
-    assert!(
-        snapshots.has_changed().unwrap(),
-        "the change resends the project's snapshot"
-    );
-    assert_eq!(rig.paused_file().as_deref(), Some("Paused from the settings page"));
-    let (_, view) = rig.get("/api/projects").await;
-    assert_eq!(view["projects"][0]["paused"], "Paused from the settings page");
-    // A restarted agent reads it back before its first pass, so it sends no run_take.
-    let reread = crate::view::PauseState::persisted(&rig.dir.path().join("data/paused.json"));
-    assert!(reread.reason("first").is_some());
-
-    let (status, body) = rig.pause("first", false).await;
-    assert_eq!((status, body["paused"].clone()), (StatusCode::OK, Value::Null));
-    assert!(rig.view.paused.reason("first").is_none());
-    assert_eq!(rig.paused_file(), None);
-    // Pausing twice, or resuming what isn't paused, is no error.
-    assert_eq!(rig.pause("first", false).await.0, StatusCode::OK);
+    assert_eq!(view["canStart"], true);
+    rig.add_stub("app", "Org/app");
+    let (status, body) = rig.start("app").await;
+    assert_eq!((status, body), (StatusCode::ACCEPTED, json!({ "cloning": true })));
+    // The clone runs inline (the rig's `add` runs its job on the calling thread), but `post_start`
+    // waits for it on a spawned task, so give that task a turn before checking.
+    tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    assert_eq!(rig.config()["projects"][1]["githubRepo"], "Org/app");
+    assert!(rig.view.stubs.get("app").is_none(), "the stub is gone once cloned");
+    assert_eq!(rig.exited.load(Ordering::SeqCst), 75);
     rig.no_token_was_sent();
 }
 
 #[tokio::test]
-async fn the_pages_pause_is_the_hubs_computer_pause_with_the_pages_own_reason() {
+async fn starting_an_unknown_project_is_404_and_an_already_added_one_is_409() {
     let rig = Rig::new(false).await;
-    crate::commands::pause_computer(&rig.view, "first", "the settings page");
-    let via_hub_path = rig.view.paused.reason("first");
-    crate::commands::resume_computer(&rig.view, "first");
-    rig.pause("first", true).await;
-    assert_eq!(rig.view.paused.reason("first"), via_hub_path);
-    assert!(
-        via_hub_path.unwrap().starts_with("Paused from "),
-        "the site's and the chat's words"
-    );
+    assert_eq!(rig.start("nope").await.0, StatusCode::NOT_FOUND);
+    assert_eq!(rig.start("first").await.0, StatusCode::CONFLICT);
 }
 
 #[tokio::test]
-async fn a_pause_the_agent_started_with_is_shown_with_its_reason_and_resumed_from_the_page() {
+async fn start_needs_a_session_the_csrf_token_and_this_computer() {
     let rig = Rig::new(false).await;
-    let why = "Paused at its first start (RETASKABLE_START_PAUSED): resume it when it's ready";
-    rig.view.paused.set("first", Some(why.into()));
-    let (_, view) = rig.get("/api/projects").await;
-    assert_eq!(view["projects"][0]["paused"], why);
-    assert_eq!(rig.pause("first", false).await.0, StatusCode::OK);
-    assert!(rig.view.paused.reason("first").is_none());
-}
-
-#[tokio::test]
-async fn the_stores_own_pause_is_shown_read_only_and_resuming_this_computer_leaves_it() {
-    let rig = Rig::new(false).await;
-    let (_, view) = rig.get("/api/projects").await;
-    assert_eq!(view["projects"][0]["storePaused"], Value::Null, "not known yet");
-    rig.view
-        .store_paused
-        .set("first", crate::view::StorePause::Paused("Paused by Sam".into()));
-    let (_, view) = rig.get("/api/projects").await;
-    assert_eq!(view["projects"][0]["storePaused"], true);
-    assert_eq!(view["projects"][0]["storePausedReason"], "Paused by Sam");
-    rig.pause("first", true).await;
-    rig.pause("first", false).await;
-    assert_eq!(
-        rig.view.store_paused.get("first"),
-        crate::view::StorePause::Paused("Paused by Sam".into())
-    );
-    rig.view.store_paused.set("first", crate::view::StorePause::NotPaused);
-    let (_, view) = rig.get("/api/projects").await;
-    assert_eq!(view["projects"][0]["storePaused"], false);
-}
-
-#[tokio::test]
-async fn pausing_an_unknown_project_is_404_and_a_bad_body_is_400() {
-    let rig = Rig::new(false).await;
-    assert_eq!(rig.pause("nope", true).await.0, StatusCode::NOT_FOUND);
-    assert!(rig.view.paused.reason("nope").is_none());
-    let req = request("POST", "/api/projects/first/paused")
-        .header("Origin", format!("http://{HOST}"))
-        .header("Cookie", rig.cookie.clone())
-        .header("X-CSRF-Token", rig.csrf.clone())
-        .body(Body::from("{}"))
-        .unwrap();
-    assert_eq!(rig.send(req).await.0, StatusCode::BAD_REQUEST);
-    assert!(rig.view.paused.reason("first").is_none());
-}
-
-#[tokio::test]
-async fn pause_needs_a_session_the_csrf_token_and_this_computer() {
-    let rig = Rig::new(false).await;
+    rig.add_stub("app", "Org/app");
     let post = |cookie: Option<&str>, csrf: Option<&str>| {
-        let mut req = request("POST", "/api/projects/first/paused").header("Origin", format!("http://{HOST}"));
+        let mut req = request("POST", "/api/projects/app/start").header("Origin", format!("http://{HOST}"));
         if let Some(c) = cookie {
             req = req.header("Cookie", c.to_string());
         }
         if let Some(c) = csrf {
             req = req.header("X-CSRF-Token", c.to_string());
         }
-        rig.app
-            .clone()
-            .oneshot(req.body(Body::from(json!({ "paused": true }).to_string())).unwrap())
+        rig.app.clone().oneshot(req.body(Body::empty()).unwrap())
     };
     assert_eq!(post(None, None).await.unwrap().status(), StatusCode::UNAUTHORIZED);
     assert_eq!(
@@ -540,18 +468,18 @@ async fn pause_needs_a_session_the_csrf_token_and_this_computer() {
         post(Some(&rig.cookie), Some("wrong")).await.unwrap().status(),
         StatusCode::UNAUTHORIZED
     );
-    let foreign = request("POST", "/api/projects/first/paused")
+    let foreign = request("POST", "/api/projects/app/start")
         .header("Origin", "http://evil.example")
         .header("Cookie", rig.cookie.clone())
         .header("X-CSRF-Token", rig.csrf.clone())
-        .body(Body::from(json!({ "paused": true }).to_string()))
+        .body(Body::empty())
         .unwrap();
     assert!(!rig.app.clone().oneshot(foreign).await.unwrap().status().is_success());
-    assert!(rig.view.paused.reason("first").is_none(), "none of them paused it");
+    assert!(rig.view.stubs.get("app").is_some(), "none of them started it");
 }
 
 #[tokio::test]
-async fn another_computer_signed_in_by_password_cannot_pause_or_resume() {
+async fn another_computer_signed_in_by_password_cannot_start() {
     let dir = tempfile::tempdir().unwrap();
     let mut server = SettingsServer::new(
         dir.path().to_path_buf(),
@@ -582,6 +510,16 @@ async fn another_computer_signed_in_by_password_cannot_pause_or_resume() {
         Box::new(|| panic!("a restart")),
     ));
     let view = crate::test_support::agent_view(vec![], vec![crate::test_support::project_view("first")], "1", 1);
+    view.stubs.replace(
+        vec![crate::eligible::Stub {
+            id: "app".into(),
+            repo: "Org/app".into(),
+            organisation_slug: None,
+            organisation_id: None,
+            base_branch: None,
+        }],
+        vec![],
+    );
     server.set_status_source(crate::settings_server::StatusSource {
         view: view.clone(),
         started: std::time::Instant::now(),
@@ -615,18 +553,18 @@ async fn another_computer_signed_in_by_password_cannot_pause_or_resume() {
         .oneshot(
             Request::builder()
                 .method("POST")
-                .uri("/api/projects/first/paused")
+                .uri("/api/projects/app/start")
                 .header("Host", host.clone())
                 .header("Origin", format!("http://{host}"))
                 .header("Cookie", cookie)
                 .header("X-CSRF-Token", csrf)
-                .body(Body::from(json!({ "paused": true }).to_string()))
+                .body(Body::empty())
                 .unwrap(),
         )
         .await
         .unwrap();
     assert_eq!(res.status(), StatusCode::FORBIDDEN);
-    assert!(view.paused.reason("first").is_none());
+    assert!(view.stubs.get("app").is_some());
 }
 
 /// `GET /api/testflight` (docs/specs/testflight-setup-card.md): signed in only, and it lists each project with its why.

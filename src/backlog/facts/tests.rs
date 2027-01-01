@@ -89,32 +89,10 @@ async fn draft_queue_sends_null_audience_and_revises() {
 }
 
 #[tokio::test]
-async fn project_facts_reads_the_pause_with_who_and_why() {
-    let (base, seen) = store(
-        200,
-        json!({ "value": { "paused": { "by": "james", "at": 1, "reason": "before the demo" }, "log": [] } }),
-    )
-    .await;
-    let facts = Client::new(base).project_facts(1, Some("tok")).await.unwrap();
-    assert_eq!(seen.lock().unwrap()[0], json!({ "op": "pause_get", "args": {} }));
-    assert!(facts.paused);
-    assert_eq!(
-        facts.paused_reason.as_deref(),
-        Some("Paused by @james for everyone: before the demo")
-    );
-    let (base, _) = store(200, json!({ "value": { "paused": null, "log": [] } })).await;
-    assert_eq!(
-        Client::new(base).project_facts(1, None).await.unwrap(),
-        ProjectFacts::default()
-    );
-}
-
-#[tokio::test]
-async fn the_pause_audiences_and_draft_queue_fail_loudly() {
+async fn the_audiences_and_draft_queue_fail_loudly() {
     for status in [400, 500, 503] {
         let (base, _) = store(status, json!({ "error": "boom", "message": "no" })).await;
         let client = Client::new(base);
-        assert!(client.project_facts(1, None).await.is_err(), "{status}");
         assert!(client.audiences(1, None).await.is_err(), "{status}");
         assert!(
             client.draft_queue(1, None, &QueuedDraft::default()).await.is_err(),

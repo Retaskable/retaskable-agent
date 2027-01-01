@@ -9,15 +9,13 @@ use super::{Rollout, Runners, uses_store};
 use crate::backlog::Client;
 use crate::backlog::access::AccessTokens;
 use crate::config::ProjectConfig;
-use crate::view::{ItemCommands, PauseState, StorePause, StorePauseState};
+use crate::view::ItemCommands;
 
 pub struct SpawnArgs<'a> {
     pub dir: &'a Path,
     pub projects: &'a [ProjectConfig],
     pub backlog_url: &'a str,
     pub access: &'a Arc<dyn AccessTokens>,
-    pub paused: &'a PauseState,
-    pub store_paused: &'a StorePauseState,
     pub item_commands: &'a ItemCommands,
     pub machine: String,
     /// Each project's flag for whether this computer is its runner, for the CI watcher.
@@ -26,25 +24,19 @@ pub struct SpawnArgs<'a> {
     pub expert_only: &'a crate::expert_only::LiveExpertOnly,
 }
 
-/// Why this computer does not poll for `id` this round, or `Ok` when it may: expert-only, paused here or in the store,
-/// or its commands not approved as a rollout (`uses_store`).
-pub(super) fn gate<T>(
-    expert_only: bool,
-    paused: bool,
-    store_paused: &StorePause,
-    uses: Result<T, &'static str>,
-) -> Result<(), &'static str> {
+/// Why this computer does not poll for `id` this round, or `Ok` when it may: expert-only, or its commands not
+/// approved as a rollout (`uses_store`). There is no pause any more (docs/specs/agent/07-orchestrator-loop.md's
+/// `[Decided]` note).
+pub(super) fn gate<T>(expert_only: bool, uses: Result<T, &'static str>) -> Result<(), &'static str> {
     match uses {
         _ if expert_only => Err("expert sessions only"),
-        _ if paused => Err("paused"),
-        _ if matches!(store_paused, StorePause::Paused(_)) => Err("paused in the store"),
         Ok(_) => Ok(()),
         Err(why) => Err(why),
     }
 }
 
-/// One task per project that rolls out through the store. A computer that may not release the project (it is
-/// paused, or its commands wait for approval) sends no report and does not poll; the gate is re-read each round.
+/// One task per project that rolls out through the store. A computer that may not release the project (its
+/// commands wait for approval) sends no report and does not poll; the gate is re-read each round.
 pub fn spawn_all(args: SpawnArgs) {
     for project in args.projects {
         let id = project.id_or_derived();
@@ -52,11 +44,7 @@ pub fn spawn_all(args: SpawnArgs) {
             continue;
         }
         let project_dir = args.dir.join("projects").join(&id);
-        let (paused, store_paused, commands) = (
-            args.paused.clone(),
-            args.store_paused.clone(),
-            args.item_commands.clone(),
-        );
+        let commands = args.item_commands.clone();
         let file_project = project.clone();
         let expert_only = args.expert_only.clone();
         let runner = args.runners.flag(&id);
@@ -74,17 +62,12 @@ pub fn spawn_all(args: SpawnArgs) {
         tokio::spawn(async move {
             let (mut live, mut rollout, mut said) = (Some(live), None::<Rollout<Live>>, String::new());
             loop {
-                // This computer's own gate: not paused, and a rollout in the commands as approved now. A project
-                // whose commands arrive later (from the store, or a saved settings change) starts then.
+                // This computer's own gate: a rollout in the commands as approved now. A project whose commands
+                // arrive later (from the store, or a saved settings change) starts then.
                 let mut allowed = commands.allowed_config(&id, &file_project);
                 // Production only: no staging, and production is the default branch (TS `effectiveDeploy`).
                 allowed.deploy = allowed.deploy.effective(&allowed.base_branch);
-                let gate = gate(
-                    expert_only.get(),
-                    paused.reason(&id).is_some(),
-                    &store_paused.get(&id),
-                    uses_store(&allowed),
-                );
+                let gate = gate(expert_only.get(), uses_store(&allowed));
                 match gate {
                     Ok(()) => {
                         if rollout.is_none() {
@@ -124,25 +107,10 @@ mod tests {
     use super::*;
 
     #[test]
-    fn an_expert_only_computer_never_polls_and_the_other_holds_keep_their_words() {
+    fn an_expert_only_computer_never_polls_and_otherwise_the_commands_decide() {
         let ok = || Ok::<_, &'static str>(("main".to_string(), None::<String>));
-        assert_eq!(gate(false, false, &StorePause::NotPaused, ok()), Ok(()));
-        assert_eq!(
-            gate(true, false, &StorePause::NotPaused, ok()),
-            Err("expert sessions only")
-        );
-        assert_eq!(
-            gate(true, true, &StorePause::NotPaused, ok()),
-            Err("expert sessions only")
-        );
-        assert_eq!(gate(false, true, &StorePause::NotPaused, ok()), Err("paused"));
-        assert_eq!(
-            gate(false, false, &StorePause::Paused("x".into()), ok()),
-            Err("paused in the store")
-        );
-        assert_eq!(
-            gate(false, false, &StorePause::NotPaused, Err::<(), _>("no rollout")),
-            Err("no rollout")
-        );
+        assert_eq!(gate(false, ok()), Ok(()));
+        assert_eq!(gate(true, ok()), Err("expert sessions only"));
+        assert_eq!(gate(false, Err::<(), _>("no rollout")), Err("no rollout"));
     }
 }

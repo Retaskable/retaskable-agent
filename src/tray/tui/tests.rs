@@ -68,33 +68,26 @@ fn starting_takes_the_alternate_screen_and_draws_the_menu() {
     let s = setup();
     let text = s.term.text();
     assert!(text.starts_with(ENTER));
-    assert!(text.contains("Pause work"));
+    assert!(text.contains("Settings…"));
     assert_eq!(*s.term.entered.lock().unwrap(), 1);
 }
 
 #[test]
 fn a_choice_runs_the_trays_handler() {
     let s = setup();
-    let paused = || {
-        s.rig
-            .agent_view
-            .projects
-            .iter()
-            .all(|p| s.rig.agent_view.paused.reason(&p.id).is_some())
-    };
-    // Move down to Pause work, open it, then choose Until I resume.
+    // Move down to Quit, a leaf item, and choose it.
     let mut found = false;
-    for _ in 0..12 {
+    for _ in 0..20 {
         let before = s.term.text().len();
         press(&s, &[Key::Down]);
-        if s.term.text()[before..].contains("› Pause work") {
+        if s.term.text()[before..].contains("› Quit") {
             found = true;
             break;
         }
     }
-    assert!(found, "never reached Pause work");
-    press(&s, &[Key::Enter, Key::Enter]);
-    assert!(paused());
+    assert!(found, "never reached Quit");
+    press(&s, &[Key::Enter]);
+    assert_eq!(s.rig.quit.now.load(Ordering::SeqCst), 1);
 }
 
 #[test]

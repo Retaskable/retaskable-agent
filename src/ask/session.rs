@@ -104,7 +104,6 @@ mod tests {
             lanes: vec![],
             drafts: vec![],
             status: "running".into(),
-            paused_reason: None,
             spent_today_usd: 0.0,
             daily_usd: 10.0,
         };
@@ -178,11 +177,11 @@ mod tests {
     #[test]
     fn a_good_result_parses_to_answer_actions_and_dropped() {
         let r = parse_result(
-            done(json!({"answer": "Paused it.", "actions": [{"type": "pause"}, {"type": "bogus"}]})),
+            done(json!({"answer": "Stopped it.", "actions": [{"type": "stop", "lane": 1}, {"type": "bogus"}]})),
             1.0,
         );
-        assert_eq!(r.answer, "Paused it.");
-        assert_eq!(r.actions, vec![Action::Pause]);
+        assert_eq!(r.answer, "Stopped it.");
+        assert_eq!(r.actions, vec![Action::Stop { lane: 1 }]);
         assert_eq!(r.dropped.len(), 1);
     }
 

@@ -43,7 +43,6 @@ fn state(about: Option<&str>) -> StateSummary {
             state: "drafting".into(),
         }],
         status: "running".into(),
-        paused_reason: None,
         spent_today_usd: 1.5,
         daily_usd: 20.0,
     }

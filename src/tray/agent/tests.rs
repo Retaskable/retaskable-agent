@@ -1,7 +1,6 @@
 use std::sync::atomic::AtomicUsize;
 
 use super::*;
-use crate::view::PauseState;
 
 #[derive(Default)]
 pub(crate) struct FakeView {
@@ -131,7 +130,6 @@ pub(crate) struct Rig {
     opener: Arc<FakeOpener>,
     pub(crate) quit: Arc<FakeQuit>,
     sessions: Arc<AtomicUsize>,
-    pub(crate) agent_view: Arc<AgentView>,
     restart: Arc<RestartState>,
     backlog_links: Arc<AtomicUsize>,
 }
@@ -147,7 +145,6 @@ pub(crate) fn rig_with(release: bool, window: Option<Arc<dyn AppWindow>>) -> Rig
         .collect();
     let mut v = AgentView::blank();
     v.projects = projects;
-    v.paused = PauseState::default();
     let agent_view = Arc::new(v);
     let (prod, local) = (FakeConn::new(CloudLink::Connected), FakeConn::new(CloudLink::Connected));
     let links = Arc::new(FakeLinks {
@@ -201,7 +198,6 @@ pub(crate) fn rig_with(release: bool, window: Option<Arc<dyn AppWindow>>) -> Rig
         opener,
         quit,
         sessions,
-        agent_view,
         restart,
         backlog_links,
     }
@@ -220,17 +216,15 @@ async fn settle() {
 }
 
 #[tokio::test]
-async fn redraws_on_the_tick_and_at_once_on_a_pause_change() {
+async fn redraws_on_the_tick_and_at_once_on_a_link_change() {
     let r = rig(false);
     let (tx, rx) = tokio::sync::oneshot::channel();
     let task = tokio::spawn(r.agent.clone().run_every(Duration::from_millis(500), rx));
     settle().await;
     let before = draws(&r);
-    r.agent_view.paused.set("a", Some("x".into()));
-    r.agent_view.paused.set("b", Some("x".into()));
-    settle().await; // far under the tick: only the pause change can have drawn
+    r.links.tx.send_modify(|v| *v += 1);
+    settle().await; // far under the tick: only the link change can have drawn
     assert!(draws(&r) > before);
-    assert!(last(&r).tooltip.contains("Paused"));
     let before = draws(&r);
     tokio::time::sleep(Duration::from_millis(700)).await;
     assert!(draws(&r) > before, "the tick draws again");
@@ -269,51 +263,6 @@ fn open_on_opens_the_clouds_page_and_refuses_anything_not_http() {
     r.agent.act(&Action::OpenUrl("file:///etc/passwd".into())).unwrap_err();
     r.agent.act(&Action::OpenUrl("javascript:alert(1)".into())).unwrap_err();
     assert_eq!(r.opener.urls.lock().unwrap().len(), 1);
-}
-
-#[test]
-fn pause_pauses_every_project_and_resume_undoes_it() {
-    let r = rig(false);
-    r.agent.click("pause.until");
-    assert!(r.agent_view.paused.reason("a").is_some() && r.agent_view.paused.reason("b").is_some());
-    assert!(
-        last(&r)
-            .menu
-            .flatten()
-            .iter()
-            .any(|i| i.id == "pause.resume" && !i.hidden)
-    );
-    r.agent.click("pause.resume");
-    assert!(r.agent_view.paused.reason("a").is_none() && r.agent_view.paused.reason("b").is_none());
-}
-
-#[test]
-fn a_pause_for_an_hour_resumes_by_itself_when_it_runs_out() {
-    let r = rig(false);
-    r.agent.click("pause.hour");
-    let reason = r.agent_view.paused.reason("a").unwrap();
-    assert!(reason.starts_with("paused from the tray until "), "{reason}");
-    assert!(
-        last(&r).menu.items[0].text.contains("back in"),
-        "{}",
-        last(&r).menu.items[0].text
-    );
-    // Still running its hour: a refresh leaves it paused.
-    r.agent.refresh();
-    assert!(r.agent_view.paused.reason("a").is_some());
-    // An hour on: the next refresh resumes both.
-    let past = crate::text::iso8601_ago(Duration::from_secs(5));
-    for p in ["a", "b"] {
-        r.agent_view
-            .paused
-            .set(p, Some(format!("paused from the tray until {past}")));
-    }
-    r.agent.refresh();
-    assert!(r.agent_view.paused.reason("a").is_none() && r.agent_view.paused.reason("b").is_none());
-    // A pause that was not timed is never ended by the clock.
-    r.agent.click("pause.until");
-    r.agent.refresh();
-    assert!(r.agent_view.paused.reason("a").is_some());
 }
 
 #[test]
@@ -400,24 +349,6 @@ fn the_notification_fires_once_per_wait() {
     assert_eq!(r.opener.notes.lock().unwrap().len(), 2);
     r.agent.click("request.backlog.do"); // Link again
     assert_eq!(r.backlog_links.load(Ordering::SeqCst), 1);
-}
-
-#[test]
-fn a_project_paused_by_the_store_counts_as_paused() {
-    let r = rig(false);
-    for p in ["a", "b"] {
-        r.agent_view
-            .store_paused
-            .set(p, crate::view::StorePause::Paused("Paused for everyone".into()));
-    }
-    r.agent.refresh();
-    assert!(
-        last(&r)
-            .menu
-            .flatten()
-            .iter()
-            .any(|i| i.id == "pause.resume" && !i.hidden)
-    );
 }
 
 #[derive(Default)]

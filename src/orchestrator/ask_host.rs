@@ -21,7 +21,6 @@ use crate::implementer::session::new_session_id;
 use crate::intents::Outcome;
 use crate::paths;
 use crate::tiers::SONNET;
-use crate::view::AgentView;
 
 const TEMPLATE: &str = include_str!("../../prompts/assistant.md");
 
@@ -32,18 +31,15 @@ pub struct ClaudeAsks {
     cursor_models: CursorModels,
     /// The machine's `budget.dailyUsd`; 0 is no cap.
     daily_usd: f64,
-    view: Arc<AgentView>,
 }
 
 impl ClaudeAsks {
-    #[allow(clippy::too_many_arguments)]
     pub fn new(
         data_dir: PathBuf,
         choice: EngineChoiceConfig,
         env: Env,
         cursor_models: CursorModels,
         daily_usd: f64,
-        view: Arc<AgentView>,
     ) -> Arc<Self> {
         Arc::new(Self {
             data_dir,
@@ -51,7 +47,6 @@ impl ClaudeAsks {
             env,
             cursor_models,
             daily_usd,
-            view,
         })
     }
 }
@@ -72,25 +67,21 @@ impl ClaudeAsks {
 
 impl AskHost for ClaudeAsks {
     fn blocked(&self, store: &AskStore) -> BoxFuture<'static, Result<bool>> {
-        let (client, repo, token, daily) = (store.client.clone(), store.repo, store.token.clone(), self.daily_usd);
+        let daily = self.daily_usd;
         let spent = self.spent_today(&store.project_id);
-        Box::pin(async move {
-            let facts = client.project_facts(repo, Some(&token)).await?;
-            Ok(facts.paused || (daily > 0.0 && spent >= daily))
-        })
+        Box::pin(async move { Ok(daily > 0.0 && spent >= daily) })
     }
 
     fn run(&self, job: AskJob) -> BoxFuture<'static, Outcome> {
-        let (data_dir, choice, env, cursor_models, daily_usd, view) = (
+        let (data_dir, choice, env, cursor_models, daily_usd) = (
             self.data_dir.clone(),
             self.choice.clone(),
             self.env.clone(),
             self.cursor_models.clone(),
             self.daily_usd,
-            self.view.clone(),
         );
         Box::pin(async move {
-            match ask(job, data_dir, choice, env, cursor_models, daily_usd, view).await {
+            match ask(job, data_dir, choice, env, cursor_models, daily_usd).await {
                 Ok(outcome) => outcome,
                 // A store that can't be read leaves the row to fail: nothing is answered without it.
                 Err(e) => Outcome::Failed(crate::text::clip(&format!("Couldn't read the project: {e:#}"), 280)),
@@ -101,7 +92,6 @@ impl AskHost for ClaudeAsks {
 
 /// One code question from its store reads to the row's outcome. A session that can't start or run is a plain
 /// reason the row fails with; an `Err` is the store not answering.
-#[allow(clippy::too_many_arguments)]
 async fn ask(
     job: AskJob,
     data_dir: PathBuf,
@@ -109,7 +99,6 @@ async fn ask(
     env: Env,
     cursor_models: CursorModels,
     daily_usd: f64,
-    view: Arc<AgentView>,
 ) -> Result<Outcome> {
     let AskJob {
         project,
@@ -167,7 +156,6 @@ async fn ask(
             })
             .collect(),
         status: "running".into(),
-        paused_reason: view.pause_reason(&project.id_or_derived()),
         spent_today_usd,
         daily_usd,
     };

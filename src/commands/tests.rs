@@ -58,8 +58,12 @@ fn restart_acks_and_calls_exit_with_75() {
     assert_eq!(*calls.lock().unwrap(), vec![75]);
 }
 
+/// There is no computer pause any more (docs/specs/agent/07-orchestrator-loop.md's `[Decided]` note): a `pause` or
+/// `resume` command is refused, whether or not it names a computer, since un-approving the item on retaskable.com
+/// is how that's done now. `resume { computer: true }` for an already-added project (not a stub) is refused the
+/// same way; only a stub's `resume` is handled, by cloning it (see `commands::clone_on_resume`'s own test).
 #[test]
-fn pause_and_resume_need_computer_true_else_the_site_answered_it() {
+fn pause_and_resume_are_refused_the_site_answers_or_there_is_no_pause() {
     let v = view();
     let noop = |_: i32| {};
     let answer = run(
@@ -71,7 +75,6 @@ fn pause_and_resume_need_computer_true_else_the_site_answered_it() {
         &data_dir(),
     );
     assert_eq!(answer["reason"], SITE_ANSWERS);
-    assert_eq!(v.paused.reason("one"), None);
 
     let answer = run(
         &cmd("pause", json!({ "computer": true })),
@@ -81,11 +84,7 @@ fn pause_and_resume_need_computer_true_else_the_site_answered_it() {
         &noop,
         &data_dir(),
     );
-    assert_eq!(answer, json!({ "type": "ack", "id": "c1" }));
-    assert_eq!(
-        v.paused.reason("one"),
-        Some("Paused from retaskable.com by jc".to_string())
-    );
+    assert_eq!(answer["reason"], NO_PAUSE);
 
     let answer = run(
         &cmd("resume", json!({ "computer": true })),
@@ -95,8 +94,17 @@ fn pause_and_resume_need_computer_true_else_the_site_answered_it() {
         &noop,
         &data_dir(),
     );
-    assert_eq!(answer, json!({ "type": "ack", "id": "c1" }));
-    assert_eq!(v.paused.reason("one"), None);
+    assert_eq!(answer["reason"], NO_PAUSE);
+
+    let answer = run(
+        &cmd("resume", json!({})),
+        "one",
+        &mut Seen::default(),
+        &v,
+        &noop,
+        &data_dir(),
+    );
+    assert_eq!(answer["reason"], SITE_ANSWERS);
 }
 
 #[test]
@@ -445,23 +453,3 @@ mod sweep2;
 mod trust;
 mod wire;
 use more::run_cmd;
-
-#[test]
-fn resume_computer_leaves_the_stores_pause_alone() {
-    let v = view();
-    let noop = |_: i32| {};
-    v.store_paused
-        .set("one", crate::view::StorePause::Paused("Paused for everyone".into()));
-    run(
-        &cmd("resume", json!({ "computer": true })),
-        "one",
-        &mut Seen::default(),
-        &v,
-        &noop,
-        &data_dir(),
-    );
-    assert_eq!(
-        v.store_paused.get("one"),
-        crate::view::StorePause::Paused("Paused for everyone".into())
-    );
-}

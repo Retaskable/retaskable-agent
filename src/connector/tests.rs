@@ -11,7 +11,7 @@ use super::bug_link::BugOutcome;
 use super::*;
 use crate::link::FileStore;
 use crate::telemetry::events::now_ms;
-use crate::view::{CHORE_LANE_NOTE, NO_WORK_YET};
+use crate::view::CHORE_LANE_NOTE;
 
 mod checks;
 mod commands;
@@ -208,7 +208,7 @@ async fn each_project_connects_with_its_token_says_hello_and_sends_a_snapshot() 
     assert_eq!(hello["tags"], json!(["windows"]));
     let snapshot = read(&mut first).await;
     assert_eq!(snapshot["type"], "snapshot");
-    assert_eq!(snapshot["state"]["orchestrator"]["status"], "paused");
+    assert_eq!(snapshot["state"]["orchestrator"]["status"], "starting");
     assert_eq!(snapshot["state"]["items"], json!([]));
 
     // The second project waits for the first, then shares its token: one refresh for both.
@@ -407,7 +407,9 @@ async fn setup_check_acks_with_the_checks() {
 }
 
 #[tokio::test]
-async fn pause_and_resume_need_computer_true_or_the_site_answered_it_itself() {
+async fn pause_and_resume_no_longer_exist_either_way() {
+    // There is no computer pause any more (07-orchestrator-loop.md's `[Decided]` 2027-01-01 note): every shape of
+    // `pause`/`resume` is nacked, whether or not `computer: true` is sent.
     let (c, mut a, _dir) = connected_project(noop_exit()).await;
 
     a.ws.send(Message::text(command("c1", "pause", json!({})).to_string()))
@@ -424,12 +426,10 @@ async fn pause_and_resume_need_computer_true_or_the_site_answered_it_itself() {
     ))
     .await
     .unwrap();
-    assert_eq!(read_not_alive(&mut a).await, json!({ "type": "ack", "id": "c2" }));
-    let snapshot = read_not_alive(&mut a).await;
-    assert_eq!(snapshot["type"], "snapshot");
     assert_eq!(
-        snapshot["state"]["orchestrator"]["pausedReason"],
-        "This computer is paused"
+        read_not_alive(&mut a).await,
+        json!({ "type": "nack", "id": "c2",
+        "reason": "This computer doesn't pause any more: un-approve the item (or draft) on retaskable.com instead." })
     );
 
     a.ws.send(Message::text(
@@ -437,9 +437,11 @@ async fn pause_and_resume_need_computer_true_or_the_site_answered_it_itself() {
     ))
     .await
     .unwrap();
-    assert_eq!(read_not_alive(&mut a).await, json!({ "type": "ack", "id": "c3" }));
-    let snapshot = read_not_alive(&mut a).await;
-    assert_eq!(snapshot["state"]["orchestrator"]["pausedReason"], NO_WORK_YET);
+    assert_eq!(
+        read_not_alive(&mut a).await,
+        json!({ "type": "nack", "id": "c3",
+        "reason": "This computer doesn't pause any more: un-approve the item (or draft) on retaskable.com instead." })
+    );
     c.stop(Duration::from_secs(1)).await;
 }
 

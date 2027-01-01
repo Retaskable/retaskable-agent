@@ -347,24 +347,37 @@ pub fn build(
             });
         }
     }
-    let mut all_paused = !view.projects.is_empty();
-    for p in &view.projects {
-        match view.paused.reason(&p.id) {
-            Some(reason) => alerts.push(Alert {
-                tone: "warn",
-                title: format!(
-                    "{} is paused",
-                    if p.github_repo.is_empty() {
-                        &p.id
+    // There is no pause any more (docs/specs/agent/07-orchestrator-loop.md's `[Decided]` note); the only hold left
+    // is the loop's own (`Machine::paused`: an expert-only computer, or one still set to the old `local` engine),
+    // reported back here through `live.projects[..].paused`.
+    for (project, p) in &live.projects {
+        if p.paused {
+            let title = view
+                .projects
+                .iter()
+                .find(|pr| pr.id == *project)
+                .map(|pr| {
+                    if pr.github_repo.is_empty() {
+                        &pr.id
                     } else {
-                        &p.github_repo
+                        &pr.github_repo
                     }
-                ),
-                detail: reason,
-            }),
-            None => all_paused = false,
+                })
+                .unwrap_or(project);
+            alerts.push(Alert {
+                tone: "warn",
+                title: format!("{title} is paused"),
+                detail: "Expert sessions only, or this computer still needs an engine picked for it.".into(),
+            });
         }
     }
+    // Every configured project, not just the ones with a live entry so far (a stub still being cloned, Part A's
+    // auto-started projects among them, has none yet and is not itself a hold on anything).
+    let all_paused = !view.projects.is_empty()
+        && view
+            .projects
+            .iter()
+            .all(|p| live.projects.get(&p.id).is_some_and(|lp| lp.paused));
 
     let releases: Vec<_> = view
         .projects

@@ -156,8 +156,6 @@ pub struct ClaudeFacts {
 pub struct ProjectRow {
     pub id: String,
     pub repo: String,
-    /// Why this computer's work on it is paused (`paused.json`), `None` when it is working.
-    pub paused: Option<String>,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -230,15 +228,10 @@ pub fn steps(f: &Facts) -> Vec<Step> {
         ci_step(f),
     ];
     let done_so_far = all.iter().all(|s| s.state == State::Done);
-    let projects = &f.projects.on_computer;
-    let all_paused = !projects.is_empty() && projects.iter().all(|p| p.paused.is_some());
-    all.push(match (done_so_far, all_paused) {
-        (true, false) => Step::new("done", "Done").done("Everything this computer needs is set up."),
-        // Set up, but a computer whose every project is paused works on nothing: say so plainly.
-        (true, true) => Step::new("done", "Done")
-            .done("This computer is set up, but every project is paused, so it is not working on anything yet. Press Start working on it beside a project in the Projects step.")
-            .data(json!({ "allPaused": true })),
-        (false, _) => Step::new("done", "Done").needs("Finish the steps above."),
+    all.push(if done_so_far {
+        Step::new("done", "Done").done("Everything this computer needs is set up.")
+    } else {
+        Step::new("done", "Done").needs("Finish the steps above.")
     });
     all
 }
@@ -382,7 +375,7 @@ fn projects_step(f: &Facts) -> Step {
     let step = Step::new("projects", "Projects");
     let p = &f.projects;
     let data = json!({
-        "onComputer": p.on_computer.iter().map(|r| json!({ "id": r.id, "repo": r.repo, "paused": r.paused }))
+        "onComputer": p.on_computer.iter().map(|r| json!({ "id": r.id, "repo": r.repo }))
             .collect::<Vec<_>>(),
         "adding": p.adding.as_ref().map(|(repo, step)| json!({ "repo": repo, "step": step })),
     });
@@ -394,36 +387,22 @@ fn projects_step(f: &Facts) -> Step {
     }
     if p.on_computer.is_empty() {
         return step
-            .needs("Tick a project below and press Link. It is cloned onto this computer and starts paused.")
+            .needs("Tick a project below and press Link. It is cloned onto this computer.")
             .data(data);
     }
     let names: Vec<&str> = p.on_computer.iter().map(|r| r.repo.as_str()).collect();
-    let paused = p.on_computer.iter().filter(|r| r.paused.is_some()).count();
-    let note = match paused {
-        0 => String::new(),
-        n if n == p.on_computer.len() => {
-            " Every one is paused: press Start working on it beside a project to begin.".to_string()
-        }
-        n => format!(" {n} paused: press Start working on it beside a project to begin."),
-    };
-    step.done(format!("On this computer: {}.{note}", names.join(", ")))
+    step.done(format!("On this computer: {}.", names.join(", ")))
         .summary(projects_summary(p))
         .data(data)
 }
 
-/// "5: a, b, c, … (working on: x, y)": how many, the first names, and which are not paused.
+/// "5: a, b, c, …": how many and the first names.
 fn projects_summary(p: &ProjectFacts) -> String {
     let name = |r: &ProjectRow| r.repo.rsplit('/').next().unwrap_or(&r.repo).to_string();
     let all: Vec<String> = p.on_computer.iter().map(name).collect();
-    let working: Vec<String> = p.on_computer.iter().filter(|r| r.paused.is_none()).map(name).collect();
     let shown = all.iter().take(3).cloned().collect::<Vec<_>>().join(", ");
     let more = if all.len() > 3 { ", …" } else { "" };
-    let state = if working.is_empty() {
-        "all paused".to_string()
-    } else {
-        format!("working on: {}", working.join(", "))
-    };
-    format!("{} \u{2014} {shown}{more} ({state})", all.len())
+    format!("{} \u{2014} {shown}{more}", all.len())
 }
 
 fn commands_step(f: &Facts) -> Step {

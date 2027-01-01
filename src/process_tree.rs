@@ -140,6 +140,20 @@ pub fn output_std(command: &mut std::process::Command) -> std::io::Result<std::p
     out
 }
 
+/// Whether anything is running in a process tree right now: the auto-clone batch restart
+/// (`eligible/clone.rs`, docs/specs/agent/07.4-stopping-and-restarting.md) checks this before
+/// restarting, so it never cuts a session the way `cut_all` does — it waits for the next pass
+/// instead. Prunes dead entries first, same as [`cut_all`]; under test, only this thread's trees
+/// count (see [`registry`]).
+pub fn any_running() -> bool {
+    let me = std::thread::current().id();
+    let mut reg = registry().lock().unwrap();
+    reg.retain(|(_, w)| w.strong_count() > 0);
+    reg.iter()
+        .filter(|(owner, _)| !cfg!(test) || *owner == me)
+        .any(|(_, w)| w.strong_count() > 0)
+}
+
 /// Resets the process-wide flag and registry `cut_all` uses, so a test that exercises it
 /// doesn't leave `stopping()` true, or stale entries behind, for whatever runs after it.
 #[cfg(test)]

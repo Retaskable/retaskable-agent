@@ -210,7 +210,9 @@ async fn each_look_says_why_this_computer_takes_nothing() {
     quiet_passes(&mut rig).await;
     let seen = ops_named(&asked, "intent_seen");
     assert!(!seen.is_empty(), "told the store");
-    assert_eq!(seen[0]["why"], "paused");
+    // Held (the old `local` engine with none picked since) is never a reported reason any more: the site's
+    // `INTENT_BLOCKS` dropped `paused`, so a held computer's `intent_seen` looks the same as a free one's.
+    assert_eq!(seen[0].get("why"), None, "{}", seen[0]);
     assert!(seen[0]["machine"].as_str().is_some_and(|m| !m.is_empty()));
     rig.pause("p0", false);
     rig.machine.engine_limits.hit(

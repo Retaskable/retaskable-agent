@@ -23,7 +23,7 @@ use crate::orchestrator::fresh_start::EngineLimits;
 use crate::orchestrator::round_robin::{Candidate, plan};
 use crate::process_tree;
 use crate::telemetry::{Event, event};
-use crate::view::{ItemCommands, PauseState, StorePause, StorePauseState};
+use crate::view::ItemCommands;
 
 /// How often the loop reads every project's backlog and writes its `tick` events: the TS agent's once a
 /// minute (`MINUTE_MS` in `agent/src/pool.ts`).
@@ -33,9 +33,6 @@ pub const EVERY: Duration = Duration::from_secs(60);
 pub struct Links {
     pub backlog_url: String,
     pub access: Arc<dyn AccessTokens>,
-    pub paused: PauseState,
-    /// The store's pause for each project, recorded from the pass's read (`obey-shared-pause`).
-    pub store_paused: StorePauseState,
     /// Item commands (Continue) queued by the connector's thread, drained on each pass.
     pub item_commands: ItemCommands,
     /// The cloud link's `work_available` wake-ups, one per project.
@@ -47,6 +44,10 @@ pub struct Links {
     pub tags: crate::tags::LiveTags,
     /// Whether this computer takes only expert sessions (agent-settings.md section 3.1): every project then holds its other work.
     pub expert_only: crate::expert_only::LiveExpertOnly,
+    /// Projects held at this start because they were set to the old `local` engine
+    /// (`start_paused::old_local_holds`): a genuine hold, not a pause, cleared only by a restart once an
+    /// engine is picked.
+    pub old_engine_hold: std::collections::HashSet<String>,
     /// Read for `RETASKABLE_CLAUDE`/`PATH` when a playtest grouping round resolves its Claude binary.
     pub env: Env,
     /// Which engine a playtest grouping round's `Role::Planner` session runs on.
@@ -241,24 +242,21 @@ impl Machine {
         self.claims(lp) || (lp.mode == OrchestratorMode::Runs && !self.run_starters.0.is_empty())
     }
 
-    /// Whether each project holds new work: this computer's pause is on, or the
-    /// store's is on or unknown (fails closed; work already running carries on), or this computer takes only expert
-    /// sessions (which a pause never held back, `experts.rs`).
+    /// Whether each project holds all its work this pass: this computer takes only expert sessions
+    /// (`experts.rs`), or the project was set to the old `local` engine and no engine has been picked since
+    /// (`old_engine_hold`, a genuine hold, kept until a restart, not a pause). There is no computer pause any
+    /// more (docs/specs/agent/07-orchestrator-loop.md's `[Decided]` note): a `held` item (the store's `hold`,
+    /// behind `unconfirm`) or a draft with `approved` cleared (`draft_unapprove`) simply isn't claimed, and a
+    /// live run on one is cut and kept for a later resume instead (`ProjectLoop::stop_held_pieces`, reusing the
+    /// same `apply_beat` safe-stop a beat's own `stop` verdict already gives a run).
     pub(super) fn paused(&self) -> impl std::future::Future<Output = Vec<bool>> + Send + 'static {
         let expert_only = self.links.expert_only.get();
-        let projects: Vec<_> = (self.projects.iter())
-            .map(|lp| {
-                let own = expert_only || self.links.paused.reason(&lp.id).is_some();
-                (own, self.links.store_paused.get(&lp.id))
-            })
+        let held: Vec<bool> = self
+            .projects
+            .iter()
+            .map(|lp| expert_only || self.links.old_engine_hold.contains(&lp.id))
             .collect();
-        async move {
-            let mut out = Vec::new();
-            for (own, store) in projects {
-                out.push(own || store != StorePause::NotPaused);
-            }
-            out
-        }
+        async move { held }
     }
 
     /// The poll between the minute's passes (`pollIntervalSec`): the live projects take in their ended steps,
@@ -499,7 +497,6 @@ impl Machine {
                     repo: lp.repo,
                     items: Err(Fail::Cant(format!("the backlog read failed: {e}"))),
                     settings: None,
-                    facts: None,
                     shown: None,
                 }
             });
@@ -511,15 +508,6 @@ impl Machine {
                 tracing::warn!("{}: couldn't save the repo id: {e:#}", lp.id);
             }
             lp.live.set_repo_id(&lp.id, done.repo);
-            // A failed read, of the items or the facts, is unknown.
-            let pause = match (&done.items, done.facts) {
-                (Ok(_), Some(Ok(facts))) if facts.paused => {
-                    StorePause::Paused(facts.paused_reason.unwrap_or_else(|| "Paused for everyone".to_string()))
-                }
-                (Ok(_), Some(Ok(_))) => StorePause::NotPaused,
-                _ => StorePause::Unknown,
-            };
-            self.links.store_paused.set(&lp.id, pause);
             if let (Ok(_), Some(Ok(shown))) = (&done.items, done.shown) {
                 lp.live.set_shown(&lp.id, shown);
             }
@@ -575,6 +563,9 @@ impl Machine {
                 self.projects[i].take_back_own(items, &shared!(self, false)).await;
                 // A person's answer kept on an item parked for it, from the site or the MCP: applied as an `answer` command is.
                 self.projects[i].take_site_answers(items, &self.links).await;
+                // `items` fresh before a held item's live run (if any) is cut: no pause any more, this takes its place.
+                self.projects[i].refresh_items(items);
+                self.projects[i].stop_held_pieces(&mut self.pool, Instant::now()).await;
             }
         }
         if self.starter.is_some() {

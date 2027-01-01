@@ -18,7 +18,7 @@ fn frame(items: Vec<Item>, icon: &str, tooltip: &str) -> Frame {
 
 fn base() -> Vec<Item> {
     let mut parent = item("link", "Link to", None);
-    parent.children = vec![item("link.child", "Production", Some(Action::Pause))];
+    parent.children = vec![item("link.child", "Production", Some(Action::OpenWindow))];
     let mut inline = item("req", "Approve", None);
     inline.inline = true;
     inline.children = vec![item("req.do", "Open the page", Some(Action::Settings))];
@@ -148,7 +148,7 @@ async fn a_click_yields_the_action_of_a_shown_item_only() {
     }
     fake.say("not json").await;
     fake.say(r#"{"type":"clicked","__id":3}"#).await;
-    assert_eq!(h.next().await, TrayEvent::Chose(Action::Pause));
+    assert_eq!(h.next().await, TrayEvent::Chose(Action::OpenWindow));
     // After a change, the item as last shown decides.
     let mut now = base();
     now[0].enabled = true;

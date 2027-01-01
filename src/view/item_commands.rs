@@ -244,9 +244,8 @@ pub struct ReadCommand {
     pub args: Value,
 }
 
-/// The queue of [`ItemCommand`]s, shared between the connector's thread and the orchestrator `Machine`
-/// (held and passed like [`PauseState`]), plus whether the orchestrator is in `claim` mode, the only mode
-/// that carries them out.
+/// The queue of [`ItemCommand`]s, shared between the connector's thread and the orchestrator `Machine`,
+/// plus whether the orchestrator is in `claim` mode, the only mode that carries them out.
 #[derive(Debug, Clone, Default)]
 pub struct ItemCommands {
     claim: Arc<std::sync::atomic::AtomicBool>,

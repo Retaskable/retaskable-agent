@@ -13,7 +13,7 @@ use crate::config::{CursorModels, EngineChoiceConfig, ProjectConfig};
 use crate::env::Env;
 use crate::orchestrator::guard::PortGuard;
 use crate::orchestrator::live::LiveHandle;
-use crate::view::{ItemCommands, PauseState, StorePauseState};
+use crate::view::ItemCommands;
 
 use super::machine::{EVERY, Links, Machine, SetupChecksHandle};
 
@@ -28,8 +28,6 @@ pub struct SpawnArgs<'a> {
     pub poll_every: Duration,
     pub backlog_url: &'a str,
     pub access: &'a Arc<dyn AccessTokens>,
-    pub paused: &'a PauseState,
-    pub store_paused: &'a StorePauseState,
     pub item_commands: &'a ItemCommands,
     pub work: &'a crate::work_signal::WorkSignals,
     pub live: &'a LiveHandle,
@@ -38,6 +36,9 @@ pub struct SpawnArgs<'a> {
     pub environment: String,
     pub tags: crate::tags::LiveTags,
     pub expert_only: crate::expert_only::LiveExpertOnly,
+    /// Projects held at this start because they were set to the old `local` engine
+    /// (`start_paused::old_local_holds`).
+    pub old_engine_hold: std::collections::HashSet<String>,
     /// Runs sessions for claimed work. None in production until the implementer session is built.
     pub starter: Option<Arc<dyn SessionStarter>>,
     /// Runs spec drafts in `claim` and `runs` mode. None claims no draft.
@@ -81,14 +82,13 @@ pub fn spawn_all(args: SpawnArgs) {
         Links {
             backlog_url: args.backlog_url.to_string(),
             access: args.access.clone(),
-            paused: args.paused.clone(),
-            store_paused: args.store_paused.clone(),
             item_commands: args.item_commands.clone(),
             work: args.work.clone(),
             machine: args.machine,
             environment: args.environment,
             tags: args.tags,
             expert_only: args.expert_only,
+            old_engine_hold: args.old_engine_hold,
             env: args.env.clone(),
             engine_choice: args.engine_choice,
             cursor_models: args.cursor_models,
@@ -211,7 +211,7 @@ const BACKGROUND_KICK_FLOOR: Duration = Duration::from_secs(12);
 /// [`KICK_FLOOR`] of the last pass; a background kick (a push the loop cares about) ends it too, but not within
 /// [`BACKGROUND_KICK_FLOOR`]; while it waits, the beat and the fast kick carry on, and either one's pass answers it.
 /// The first kick of either kind after a quiet spell runs at once. The pass is the same
-/// either way, so the store's `wait`, the pauses and the fail-closed gates apply as ever.
+/// either way, so the store's `wait` and the fail-closed gates apply as ever.
 async fn run(mut machine: Machine, poll_every: Duration) {
     let kick = machine.links.work.kick_handle();
     let background = machine.links.work.background_kick_handle();

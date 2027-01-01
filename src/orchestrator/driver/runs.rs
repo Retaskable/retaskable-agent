@@ -408,6 +408,54 @@ impl ProjectLoop {
             .filter_map(|r| r.lane.map(|lane| (r.piece.clone(), lane)))
             .collect();
         self.run_loop.runs.apply_beat(pool, &verdicts, now);
+        self.checkpoint_after_cut(to_checkpoint).await;
+    }
+
+    /// A piece whose item the store now shows `held` (`hold`, behind `unconfirm`) or whose draft's `approved`
+    /// was cleared (`draft_unapprove`) isn't claimable any more (docs/specs/agent/07-orchestrator-loop.md's
+    /// `[Decided]` 2027-01-01 note, replacing the removed computer pause). A live run on one is cut here at
+    /// once, the same safe stop a beat's own `stop` verdict gives any other run: `apply_beat` ends it as
+    /// `RunOutcome::Interrupted`, not a crash, and releases its lane back to the pool rather than dropping it,
+    /// so the branch and the lane's worktree stay on disk (and on `origin`, once pushed) for a later approval
+    /// to pick back up instead of starting over.
+    ///
+    /// Committing and pushing what a cut leaves uncommitted, so a resumed session truly doesn't redo work, is
+    /// the same checkpoint `stop_every_live_run_now`'s shutdown path takes (pieces.md section 2): a held `build`
+    /// or `fix` run's lane is checkpointed right after `apply_beat` cuts it.
+    pub(super) async fn stop_held_pieces(&mut self, pool: &mut LanePool, now: Instant) {
+        let held: Vec<(String, RunKind, String, Option<u32>)> = self
+            .run_loop
+            .runs
+            .live()
+            .iter()
+            .filter(|r| {
+                self.items
+                    .get(&r.piece)
+                    .is_some_and(|i| i.status == crate::backlog::ItemStatus::Held)
+            })
+            .map(|r| (r.token.clone(), r.kind, r.piece.clone(), r.lane))
+            .collect();
+        if held.is_empty() {
+            return;
+        }
+        let verdicts: HashMap<String, BeatVerdict> = held
+            .iter()
+            .map(|(token, ..)| (token.clone(), BeatVerdict::Stop))
+            .collect();
+        // Taken before the cut, since `apply_beat` ends these runs at once and they're then gone from `live()`.
+        let to_checkpoint: Vec<(String, u32)> = held
+            .into_iter()
+            .filter(|(_, kind, ..)| needs_lane(*kind))
+            .filter_map(|(_, _, piece, lane)| lane.map(|lane| (piece, lane)))
+            .collect();
+        self.run_loop.runs.apply_beat(pool, &verdicts, now);
+        self.checkpoint_after_cut(to_checkpoint).await;
+    }
+
+    /// Shared by [`Self::stop_every_live_run_now`] and [`Self::stop_held_pieces`]: checkpoints each `(piece,
+    /// lane)` a cut just stopped, best effort, when this project keeps its data on disk at all (`self.data_dir`:
+    /// `None` only in a test with no store-backed state).
+    async fn checkpoint_after_cut(&mut self, to_checkpoint: Vec<(String, u32)>) {
         if !to_checkpoint.is_empty()
             && let Some(data_dir) = self.data_dir.clone()
         {

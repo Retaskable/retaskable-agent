@@ -390,17 +390,13 @@ async fn serve(args: ServeArgs<'_>, env: &Env) -> Result<()> {
             move |project| work.wake(project),
         );
     }
-    // docs/specs/docker.md section 8: a new computer comes up paused, until someone resumes it.
-    let ids: Vec<String> = view.projects.iter().map(|p| p.id.clone()).collect();
-    retaskable_agent::start_paused::apply(dir, env, &ids, |project, why| {
-        view.paused.set(project, Some(why.to_string()));
-    });
+    // A project is added, and a computer comes up, working: nothing pauses it (docs/specs/agent-settings.md section 3.4).
     let old_local: Vec<(String, bool)> = cfg
         .projects
         .iter()
         .map(|p| (p.id_or_derived(), config::was_local(dir, env, p.engines.as_ref())))
         .collect();
-    retaskable_agent::start_paused::hold_old_local(&old_local, &view.paused);
+    let old_engine_hold = retaskable_agent::start_paused::old_local_holds(&old_local);
     let http = retaskable_agent::http_client::build(Duration::from_secs(30));
     let cloud_urls = link::cloud_urls(cfg, env, build);
     let updater_slot = runtime::UpdaterSlot::default();
@@ -511,8 +507,6 @@ async fn serve(args: ServeArgs<'_>, env: &Env) -> Result<()> {
         poll_every: std::time::Duration::from_secs(config::poll_interval_sec(cfg, env).into()),
         backlog_url: &backlog::url(env),
         access: &access,
-        paused: &view.paused,
-        store_paused: &view.store_paused,
         item_commands: &view.item_commands,
         work: &view.work,
         live: &live,
@@ -526,6 +520,7 @@ async fn serve(args: ServeArgs<'_>, env: &Env) -> Result<()> {
             .unwrap_or_default(),
         tags: tag_list.clone(),
         expert_only: expert_only.clone(),
+        old_engine_hold: old_engine_hold.clone(),
         env: env.clone(),
         engine_choice: config::engine_choice(cfg, env),
         cursor_models: config::cursor_models(cfg, env),
@@ -603,7 +598,6 @@ async fn serve(args: ServeArgs<'_>, env: &Env) -> Result<()> {
                 env.clone(),
                 config::cursor_models(cfg, env),
                 cfg.machine.budget.daily_usd,
-                view.clone(),
             ) as Arc<dyn orchestrator::driver::AskHost>
         }),
         experts: acts.then(|| {
@@ -633,8 +627,6 @@ async fn serve(args: ServeArgs<'_>, env: &Env) -> Result<()> {
         projects: &cfg.projects,
         backlog_url: &backlog::url(env),
         access: &access,
-        paused: &view.paused,
-        store_paused: &view.store_paused,
         item_commands: &view.item_commands,
         machine: link::machine_name(env),
         runners: &runners,
@@ -646,8 +638,6 @@ async fn serve(args: ServeArgs<'_>, env: &Env) -> Result<()> {
         projects: &cfg.projects,
         backlog_url: &backlog::url(env),
         access: &access,
-        paused: &view.paused,
-        store_paused: &view.store_paused,
         machine: link::machine_name(env),
         wakes: &view.work,
     });
