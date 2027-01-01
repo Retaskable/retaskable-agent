@@ -500,10 +500,7 @@ impl ExpertHost for ClaudeExperts {
     }
 
     fn ship(&self, job: ShipJob) -> BoxFuture<'static, Result<Opened, String>> {
-        let gh = self
-            .env
-            .get("RETASKABLE_GH")
-            .map_or_else(|| PathBuf::from("gh"), PathBuf::from);
+        let gh = self.env.gh();
         Box::pin(async move {
             let shipped = tokio::task::spawn_blocking(move || -> Result<Opened> {
                 let (repo, trees) = (PathBuf::from(&job.project.repo_path), worktrees(&job.project));
@@ -589,10 +586,7 @@ impl ExpertHost for ClaudeExperts {
         branch: &str,
         helpers: u32,
     ) -> BoxFuture<'static, WorkRead> {
-        let gh = self
-            .env
-            .get("RETASKABLE_GH")
-            .map_or_else(|| PathBuf::from("gh"), PathBuf::from);
+        let gh = self.env.gh();
         let (repo, base, branch) = (
             PathBuf::from(&project.repo_path),
             format!("origin/{}", project.base_branch),

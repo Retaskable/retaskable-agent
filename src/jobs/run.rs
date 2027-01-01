@@ -48,10 +48,6 @@ pub struct JobCtx<'a> {
     pub facts: &'a crate::kept_facts::KeptFacts,
 }
 
-fn gh_bin(env: &Env) -> std::path::PathBuf {
-    env.get("RETASKABLE_GH").map_or_else(|| "gh".into(), Into::into)
-}
-
 /// The job `spec` names, run now. Never fails: an error is a failed run, in words.
 pub async fn run_job(ctx: &JobCtx<'_>, host: &dyn JobHost, spec: &JobSpec) -> JobOutcome {
     let Some(kind) = JobKind::parse(&spec.kind) else {
@@ -109,7 +105,7 @@ pub async fn run_job(ctx: &JobCtx<'_>, host: &dyn JobHost, spec: &JobSpec) -> Jo
         JobKind::Triage => triage(ctx, host, spec).await,
         JobKind::ReleaseNotes => release(ctx, host, spec).await,
         JobKind::Main => {
-            let gh = gh_bin(ctx.env);
+            let gh = ctx.env.gh();
             let look = crate::main_look::Look {
                 id: ctx.project_id,
                 project: cfg,
@@ -120,10 +116,10 @@ pub async fn run_job(ctx: &JobCtx<'_>, host: &dyn JobHost, spec: &JobSpec) -> Jo
             crate::main_look::main_job(&look, spec).await
         }
         JobKind::PlaytestGroup => playtest_group(ctx, host, spec).await,
-        JobKind::ChangeActions => super::change_actions::change_actions_job(cfg, &gh_bin(ctx.env), spec).await,
+        JobKind::ChangeActions => super::change_actions::change_actions_job(cfg, &ctx.env.gh(), spec).await,
         JobKind::Issues | JobKind::IssuesFinish => {
             let keys: Arc<dyn crate::issues::keys::Keys> = Arc::new(crate::issues::keys::EnvKeys(ctx.env.clone()));
-            let gh = gh_bin(ctx.env);
+            let gh = ctx.env.gh();
             if kind == JobKind::Issues {
                 crate::issues::import::issues_job(cfg, &gh, &keys, spec).await
             } else {
@@ -282,7 +278,7 @@ async fn release(ctx: &JobCtx<'_>, host: &dyn JobHost, spec: &JobSpec) -> JobOut
         cursor: c.cursor.clone(),
         sandbox: c.sandbox,
     };
-    let gh = gh_bin(ctx.env);
+    let gh = ctx.env.gh();
     let gather = RepoGather {
         gh_bin: &gh,
         git_bin: crate::git_bin::program(),

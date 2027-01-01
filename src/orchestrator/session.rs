@@ -139,10 +139,7 @@ impl SessionStarter for ClaudeStarter {
             project_id: project_id.clone(),
             env: self.env.clone(),
             cursor_models: self.cursor_models.clone(),
-            gh: self
-                .env
-                .get("RETASKABLE_GH")
-                .map_or_else(|| PathBuf::from("gh"), PathBuf::from),
+            gh: self.env.gh(),
             max_turns: self.max_turns,
             lane,
             item,
@@ -216,10 +213,7 @@ impl SessionStarter for ClaudeStarter {
             .iter()
             .find(|p| p.id_or_derived() == old.project)
             .map(|p| PathBuf::from(&p.repo_path));
-        let gh = self
-            .env
-            .get("RETASKABLE_GH")
-            .map_or_else(|| PathBuf::from("gh"), PathBuf::from);
+        let gh = self.env.gh();
         Box::pin(async move {
             let repo = repo.ok_or_else(|| format!("no project {} is configured", old.project))?;
             tokio::task::spawn_blocking(move || {
@@ -238,10 +232,7 @@ impl SessionStarter for ClaudeStarter {
     }
 
     fn landed(&self, repo: &Path, pr: u64, branch: &str) -> BoxFuture<'static, Option<Option<String>>> {
-        let gh = self
-            .env
-            .get("RETASKABLE_GH")
-            .map_or_else(|| PathBuf::from("gh"), PathBuf::from);
+        let gh = self.env.gh();
         let (repo, branch) = (repo.to_path_buf(), branch.to_string());
         Box::pin(async move {
             let read = tokio::task::spawn_blocking(move || super::landed::merged_commit(&gh, &repo, pr, &branch));
@@ -252,10 +243,7 @@ impl SessionStarter for ClaudeStarter {
     /// The item flow after coding (`super::flow`): the step for the item's state, or `None` for one with no step built.
     fn advance(&self, request: StepRequest) -> Option<BoxFuture<'static, crate::orchestrator::steps::StepDone>> {
         let project = self.projects.iter().find(|p| p.id_or_derived() == request.project)?;
-        let gh = self
-            .env
-            .get("RETASKABLE_GH")
-            .map_or_else(|| PathBuf::from("gh"), PathBuf::from);
+        let gh = self.env.gh();
         super::flow::advance(
             super::flow::Ctx {
                 project: request.config.as_deref().cloned().unwrap_or_else(|| project.clone()),

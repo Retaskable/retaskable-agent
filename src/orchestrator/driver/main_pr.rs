@@ -45,34 +45,26 @@ pub struct GhMainPrHost {
     pub env: Env,
 }
 
-impl GhMainPrHost {
-    fn gh(&self) -> std::path::PathBuf {
-        self.env
-            .get("RETASKABLE_GH")
-            .map_or_else(|| "gh".into(), std::path::PathBuf::from)
-    }
-}
-
 impl MainPrHost for GhMainPrHost {
     fn read(&self, p: &ProjectConfig, main: &str, items: &[Item]) -> Result<TeamBranch> {
         let dir = std::path::Path::new(&p.repo_path);
         crate::lanes::fetch_latest(dir)?;
-        read(&self.gh(), dir, &p.github_repo, &p.base_branch, main, items)
+        read(&self.env.gh(), dir, &p.github_repo, &p.base_branch, main, items)
     }
 
     fn open_pr(&self, p: &ProjectConfig, main: &str) -> Result<Option<MainPr>> {
         let dir = std::path::Path::new(&p.repo_path);
-        open_main_pr(&self.gh(), dir, &p.github_repo, &p.base_branch, main)
+        open_main_pr(&self.env.gh(), dir, &p.github_repo, &p.base_branch, main)
     }
 
     fn draft(&self, p: &ProjectConfig, main: &str) -> Result<Draft> {
         let dir = std::path::Path::new(&p.repo_path);
-        draft_main_pr(&self.gh(), dir, &p.github_repo, &p.base_branch, main)
+        draft_main_pr(&self.env.gh(), dir, &p.github_repo, &p.base_branch, main)
     }
 
     fn create(&self, p: &ProjectConfig, main: &str, draft: &Draft) -> Result<String> {
         let dir = std::path::Path::new(&p.repo_path);
-        create(&self.gh(), dir, &p.github_repo, &p.base_branch, main, draft)
+        create(&self.env.gh(), dir, &p.github_repo, &p.base_branch, main, draft)
     }
 }
 
