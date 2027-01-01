@@ -367,6 +367,14 @@ fn every_session_gets_an_added_lane_of_its_own_past_the_lanes_and_beside_them() 
 }
 
 #[test]
+fn a_lane_the_start_kept_is_given_to_no_session() {
+    let mut pool = LanePool::new(rules(2));
+    pool.keep([3, 5]);
+    assert_eq!(pool.claim_added(item("p", "expert-x")), 4);
+    assert_eq!(pool.claim_added(item("p", "expert-y")), 6);
+}
+
+#[test]
 fn the_added_lane_is_not_counted_by_lane_scaling() {
     let mut pool = LanePool::new(PoolRules {
         lanes: 3,

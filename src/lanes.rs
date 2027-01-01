@@ -22,6 +22,7 @@ mod manifest_scan;
 mod on_branch;
 mod play_checkout;
 mod processes;
+mod save_work;
 pub use build_output::clear_build_output;
 use manifest_scan::{file_or_link_values, path_eq_values, strip_line_comments};
 pub use on_branch::{ensure_on_branch, prepare_on_branch, resume_on_branch};
@@ -44,12 +45,15 @@ static FETCHED_AT: LazyLock<Mutex<HashMap<PathBuf, Instant>>> = LazyLock::new(||
 pub struct Reconciled {
     pub created: Vec<u32>,
     pub removed: Vec<u32>,
+    /// Lanes past the count left in place: one may hold work that couldn't be saved, or its removal failed.
+    pub kept: Vec<u32>,
 }
 
 /// Reconciles `<worktrees_dir>/lane-<k>` for k = 1..=`lane_count` to exist as worktrees of
 /// `repo_path`, creating what's missing and removing anything numbered higher than that
 /// ("raising lanes adds worktrees on demand. Lowering it removes the highest-numbered lanes once
-/// they're free"). A lane folder left behind with no `.git` (a worktree remove that failed
+/// they're free"). Work that only such a lane has is put on a branch first ([`save_work`]); a lane where that fails is
+/// kept. A lane folder left behind with no `.git` (a worktree remove that failed
 /// part-way, e.g. a locked file on Windows) is deleted before a lane is made there again
 /// ("No half-removed lanes"). Safe to call repeatedly: an already-reconciled pool is left as it
 /// is.
@@ -76,8 +80,9 @@ pub fn ensure(repo_path: &Path, worktrees_dir: &Path, lane_count: u32) -> Result
         let path = lane_path(worktrees_dir, lane);
         if is_worktree(&path) {
             let _ = kill_processes_in(&path);
-            if let Err(e) = remove_worktree(repo_path, &path) {
-                tracing::warn!("removing lane {lane} at {}: {e:#}", path.display());
+            if let Err(e) = save_work::save_work(&path).and_then(|()| remove_worktree(repo_path, &path)) {
+                tracing::warn!("keeping lane {lane} at {}: {e:#}", path.display());
+                result.kept.push(lane);
                 continue;
             }
         } else {

@@ -369,13 +369,14 @@ fn ensure_lane_pool(project: &config::ProjectConfig, lane_count: u32) {
     let repo_path = Path::new(&project.repo_path);
     let worktrees_dir = Path::new(&project.worktrees_dir);
     match lanes::ensure(repo_path, worktrees_dir, lane_count) {
-        Ok(r) if !r.created.is_empty() || !r.removed.is_empty() => {
+        Ok(r) if !r.created.is_empty() || !r.removed.is_empty() || !r.kept.is_empty() => {
             tracing::info!(
-                "{}: lane pool at {} (created {:?}, removed {:?})",
+                "{}: lane pool at {} (created {:?}, removed {:?}, kept {:?})",
                 project.id_or_derived(),
                 worktrees_dir.display(),
                 r.created,
-                r.removed
+                r.removed,
+                r.kept
             );
         }
         Ok(_) => {}
