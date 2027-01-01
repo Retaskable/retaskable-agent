@@ -3,7 +3,7 @@ use std::path::Path;
 use std::sync::Arc;
 
 use retaskable_agent::env::Env;
-use retaskable_agent::{backlog, connector, link, view};
+use retaskable_agent::{backlog, connector, link, program_link, view};
 
 use crate::auto_link_backlog;
 
@@ -55,6 +55,19 @@ pub(crate) fn link_clouds(
             env.clone(),
             version.to_string(),
         ));
+    }
+    // programs.md "The code agent hands the Chat Agent its own link": once this computer already holds its own
+    // backlog link, it hands the Chat Agent (its own, separate credential identity) the same kind of link, rather
+    // than leaving a manual `retaskable-chat-agent link` as the only way on a computer with no window to auto-link it
+    // itself (one-install.md section 3). Fire-and-forget, same as the backlog auto-link above: a failed or expired
+    // code waits for the next start.
+    if matches!(keychain.get(&backlog_url), Ok(Some(_))) {
+        let (dir, env, version) = (dir.to_path_buf(), env.clone(), version.to_string());
+        tokio::spawn(async move {
+            if let Err(e) = program_link::auto_link(&program_link::CHAT, &dir, &env, &version).await {
+                tracing::warn!("Couldn't link the Chat Agent: {e:#}");
+            }
+        });
     }
     connectors
 }
