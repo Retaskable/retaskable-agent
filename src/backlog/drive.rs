@@ -40,13 +40,18 @@ pub struct DriveStart<'a> {
     pub viewer_age: Option<u8>,
 }
 
-/// Whose session a saved ticket is, and what it runs on.
+/// Whose session a saved ticket is, and what it runs on. `machine` names the computer; a move (Retaskable.com's
+/// direct-drive.md section 3.7) changes it. `engine` and `model` are the ticket's own, picked at its start or by a move.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct DirectDrive {
     pub started_by: String,
     #[serde(default)]
     pub machine: String,
+    #[serde(default)]
+    pub engine: Option<String>,
+    #[serde(default)]
+    pub model: Option<String>,
     #[serde(default)]
     place: Option<String>,
     /// A child in the owner's care drives it: their age in years, for its session after a restart.
@@ -147,6 +152,13 @@ impl Client {
     ) -> Result<DriveRun, BacklogError> {
         let args = json!({ "id": id, "agent": agent, "said": said });
         self.op(repo_id, token, "drive_take", args, "Direct Drive turn").await
+    }
+
+    /// `drive_let_go`: a ticket moved away has its work pushed, so the computer it went to may begin.
+    pub async fn drive_let_go(&self, repo_id: u64, token: Option<&str>, id: &str) -> Result<(), BacklogError> {
+        self.send(repo_id, token, "drive_let_go", json!({ "id": id }))
+            .await
+            .map(|_| ())
     }
 
     /// `run_done` for a Direct Drive turn, by the outcome's own word: `rested` and `stuck` are only these tickets'.
