@@ -12,7 +12,7 @@ use serde_json::{Map, Value};
 pub use flow::{BuiltTryout, FlowRecord, TryOut};
 pub use kept_repo_id::saved_repo_id;
 pub use machine::MachineStore;
-pub use project::{RunRecord, Store};
+pub use project::{PieceRunCheckpoint, RunRecord, Store};
 pub use smoke_state::{SmokeState, SmokeStatus};
 
 /// A state file's top-level object; other valid JSON reads as empty.

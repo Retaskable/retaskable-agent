@@ -117,6 +117,38 @@ pub fn piece_id(piece: &RunPiece) -> &str {
     piece.other.get("id").and_then(Value::as_str).unwrap_or(&piece.title)
 }
 
+/// Commits and pushes each `(piece, lane)`'s uncommitted work, then refreshes its checkpoint's note, so a restart
+/// resumes instead of starting the piece's run over from the base (pieces.md section 2, `[Decided]` 2027-01-01). A
+/// piece with no checkpoint yet (its session hadn't reached `piece_checkpoint::session_started` when the stop
+/// came) is left as it is: there's nothing saved yet to resume, so the worktree is simply left on disk, as a crash
+/// leaves it anyway. Best effort throughout: a lane that can't be pushed (no network, a real conflict) keeps its
+/// commit locally and is logged, for the next checkpoint or a person to sort out. A free function, not a method,
+/// so it borrows nothing of the (non-`Sync`) `ProjectLoop` across its `spawn_blocking` await.
+async fn checkpoint_lanes(
+    data_dir: PathBuf,
+    worktrees_dir: PathBuf,
+    base_ref: String,
+    project_id: String,
+    pieces: Vec<(String, u32)>,
+) {
+    let _ = tokio::task::spawn_blocking(move || {
+        let project_dir = crate::paths::project_dir(&data_dir, &project_id);
+        for (piece, lane) in pieces {
+            let Some(checkpoint) = crate::orchestrator::piece_checkpoint::read(&project_dir, &piece) else {
+                continue;
+            };
+            let dir = lane_path(&worktrees_dir, lane);
+            if let Err(e) = crate::orchestrator::piece_checkpoint::checkpoint_lane(&dir, &checkpoint.branch) {
+                tracing::warn!("{project_id}: checkpointing {piece}'s lane: {e:#}");
+                continue;
+            }
+            let note = crate::orchestrator::piece_checkpoint::progress_note(&dir, &base_ref);
+            crate::orchestrator::piece_checkpoint::stopped_with_note(&project_dir, &piece, note);
+        }
+    })
+    .await;
+}
+
 /// What a run that works without a lane needs of its project: where it is, and the store.
 #[derive(Debug, Clone)]
 pub struct RunContext {
@@ -345,6 +377,51 @@ impl ProjectLoop {
         }
     }
 
+    /// Once stopping, every live run and held lock is stopped at once, the same way a `run_beat`/`merge_beat`
+    /// `stop` verdict would: its process tree cut (`KILL_LIMIT` at most), its lane released, and `run_done
+    /// { interrupted }` queued (`docs/specs/pieces.md` section 3.1 "Stop and restart"). This needs no store
+    /// round trip, so it still runs through an outage; it is safe to call every pass while stopping, since a
+    /// run already ended or a lock already lost is just skipped. It turns the exit wait from minutes of hoping
+    /// runs finish on their own into the time a cut actually takes.
+    ///
+    /// A `build` or `fix` run's lane is checkpointed once its tree is cut (pieces.md section 2, `[Decided]`
+    /// 2027-01-01, "Agent restarts are normal but they should pick back up where they left"): a restart resumes
+    /// the piece's run from there instead of starting it over from the base.
+    async fn stop_every_live_run_now(&mut self, pool: &mut LanePool, now: Instant) {
+        let mut verdicts: HashMap<String, BeatVerdict> = HashMap::new();
+        for token in self.run_loop.runs.beat_tokens() {
+            verdicts.insert(token, BeatVerdict::Stop);
+        }
+        for token in self.run_loop.runs.merge_tokens() {
+            verdicts.insert(token, BeatVerdict::Stop);
+        }
+        if verdicts.is_empty() {
+            return;
+        }
+        // Taken before the cut, since `apply_beat` ends these runs at once and they're then gone from `live()`.
+        let to_checkpoint: Vec<(String, u32)> = self
+            .run_loop
+            .runs
+            .live()
+            .iter()
+            .filter(|r| needs_lane(r.kind) && verdicts.contains_key(&r.token))
+            .filter_map(|r| r.lane.map(|lane| (r.piece.clone(), lane)))
+            .collect();
+        self.run_loop.runs.apply_beat(pool, &verdicts, now);
+        if !to_checkpoint.is_empty()
+            && let Some(data_dir) = self.data_dir.clone()
+        {
+            checkpoint_lanes(
+                data_dir,
+                PathBuf::from(&self.project.worktrees_dir),
+                format!("origin/{}", self.project.base_branch),
+                self.id.clone(),
+                to_checkpoint,
+            )
+            .await;
+        }
+    }
+
     /// One pass of the run loop at `now`: `runs_drop` first (once; if it fails nothing is taken), then the
     /// ends that came back, the ceilings, the minute's beat, the ends to send, and asking for runs.
     pub async fn run_pass(&mut self, pool: &mut LanePool, starter: &dyn RunStarter, shared: &Shared<'_>, now: Instant) {
@@ -353,6 +430,9 @@ impl ProjectLoop {
         self.run_loop.wakes = shared.links.work.clone();
         self.carry_out_run_lane_commands(pool, starter, shared.links, shared.stopping);
         self.carry_out_visits(shared.links, shared.stopping).await;
+        if shared.stopping {
+            self.stop_every_live_run_now(pool, now).await;
+        }
         let Some((repo, token)) = self.run_access(shared, now).await else {
             return;
         };

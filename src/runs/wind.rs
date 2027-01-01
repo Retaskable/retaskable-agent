@@ -1,13 +1,17 @@
-//! Stop and restart with runs live (docs/specs/pieces.md section 3.1 "Stop and restart"): the run loops report how
-//! many runs they still hold, and the exit paths wait for that to reach zero, up to [`WAIT_LIMIT`], before cutting
-//! what is left. In memory only; nothing is saved to resume.
+//! Stop and restart with runs live (docs/specs/pieces.md section 3.1 "Stop and restart"): setting `begin` makes
+//! every run loop stop its live runs and locks at once (`ProjectLoop::stop_every_live_run_now`, the same path a
+//! `run_beat` `stop` verdict takes), and the run loops report how many they still hold; the exit paths wait for
+//! that to reach zero, up to [`WAIT_LIMIT`], before cutting what is left. `WAIT_LIMIT` is a safety net for a run
+//! the stop missed (a race at start or end), not the normal path: a live run should be gone within the time its
+//! own cut takes. In memory only; nothing is saved to resume.
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
-/// The most a restart or Quit waits for live runs to end and send their `run_done`.
-pub const WAIT_LIMIT: Duration = Duration::from_secs(15 * 60);
+/// The most a restart or Quit waits for live runs to end and send their `run_done`, once every run loop has
+/// already been told to stop them now. A safety net for a run the stop missed, not the expected wait.
+pub const WAIT_LIMIT: Duration = Duration::from_secs(60);
 /// How often the wait looks again.
 const POLL: Duration = Duration::from_millis(100);
 
@@ -144,7 +148,7 @@ mod tests {
     }
 
     #[test]
-    fn the_real_wait_uses_the_fifteen_minute_limit() {
-        assert_eq!(RunWait::real().limit, Duration::from_secs(15 * 60));
+    fn the_real_wait_uses_the_one_minute_safety_net() {
+        assert_eq!(RunWait::real().limit, Duration::from_secs(60));
     }
 }

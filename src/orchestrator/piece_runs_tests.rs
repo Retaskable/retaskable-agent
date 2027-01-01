@@ -304,6 +304,83 @@ async fn cutting_the_registered_tree_ends_the_run_interrupted() {
     assert_eq!(end.outcome, RunOutcome::Interrupted);
 }
 
+/// pieces.md section 2, `[Decided]` 2027-01-01: a restart picks a `build` or `fix` run back up instead of starting
+/// it over from the base. This drives the same steps `orchestrator::driver::runs::checkpoint_lanes` does (commit
+/// and push the lane's work, refresh the checkpoint's note) around the cut a stop would do, then starts the same
+/// piece's next run and checks it reuses the lane, resumes the checkpointed session, and never redoes the commit.
+#[tokio::test]
+async fn a_restart_resumes_the_same_lane_and_session_instead_of_starting_over() {
+    let r = rig(&[&format!("{COMMIT}; sleep 60"), "true"], &answer("pr_opened", ""));
+    let (req, mut s) = request(&r, RunKind::Build, piece());
+    r.starter.start(req).unwrap();
+    let (_, tree) = tokio::time::timeout(Duration::from_secs(60), s.trees.recv())
+        .await
+        .expect("the session's tree")
+        .unwrap();
+
+    // The checkpoint is written as soon as the session starts, before anything stops it.
+    let project_dir = paths::project_dir(&r.root.join("data"), "p");
+    let lane_dir = lanes::lane_path(&r.root.join("worktrees"), 1);
+    let cp = piece_checkpoint::read(&project_dir, "pc1").expect("a checkpoint for the running session");
+    assert_eq!((cp.lane, cp.branch.as_str()), (1, BRANCH));
+    assert!(cp.engine_resumes(), "{cp:?}");
+    let session_id = cp.session_id.clone();
+
+    // The tree is handed over as soon as the session's process is spawned, before its prompt has even reached it
+    // on stdin: wait for the fake session's commit to actually land in the lane before cutting it, or the cut can
+    // win the race and leave nothing for `checkpoint_lane` to find.
+    while !crate::git_bin::test_git_stdout(&lane_dir, &["log", "-1", "--format=%s"]).contains("small") {
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    // The computer stops: the run is cut, as a beat's `stop` or a restart's `stop_every_live_run_now` would, then
+    // its lane is checkpointed (`checkpoint_lanes`'s own steps, run here directly since this rig has no `ProjectLoop`).
+    tree.cut();
+    tree.kill_and_wait(crate::process_tree::KILL_LIMIT);
+    assert_eq!(end_of(&mut s.ends).await.outcome, RunOutcome::Interrupted);
+    piece_checkpoint::checkpoint_lane(&lane_dir, BRANCH).unwrap();
+    let note = piece_checkpoint::progress_note(&lane_dir, "origin/main");
+    piece_checkpoint::stopped_with_note(&project_dir, "pc1", note);
+
+    // The interrupted session's commit is not lost: it's on the pushed branch, for the next run's lane to reuse.
+    assert!(origin_has(&r, BRANCH));
+    let cp_after_stop = piece_checkpoint::read(&project_dir, "pc1").unwrap();
+    assert_eq!(
+        cp_after_stop.session_id, session_id,
+        "the session id survives the stop's note refresh"
+    );
+    assert!(
+        cp_after_stop.note.as_deref().is_some_and(|n| n.contains("small")),
+        "{cp_after_stop:?}"
+    );
+
+    // The same piece's next run resumes that session in the same lane instead of starting over from the base.
+    let (req2, mut s2) = request(&r, RunKind::Build, piece());
+    r.starter.start(req2).unwrap();
+    let end = end_of(&mut s2.ends).await;
+    assert_eq!(end.outcome, RunOutcome::PrOpened, "{:?}", end.result);
+    let args = std::fs::read_to_string(r.root.join("args_all")).unwrap();
+    assert!(args.contains(&format!("--resume {session_id}")), "{args}");
+    let prompt2 = std::fs::read_to_string(r.root.join("prompt2.txt")).unwrap();
+    assert!(prompt2.contains("A restart interrupted this run"), "{prompt2}");
+    assert!(
+        !prompt2.contains("Show the thing"),
+        "a resumed run's prompt is never the full brief again: {prompt2}"
+    );
+
+    // The second run's own step is a no-op (`true`): `small.rs` only ends up in the opened change because the
+    // second run's lane was reset onto the checkpoint's branch, not the base, so the first run's commit carried
+    // forward instead of the piece starting over.
+    let tree = crate::git_bin::command(&r.root.join("origin.git"))
+        .args(["ls-tree", "--name-only", BRANCH])
+        .output()
+        .unwrap();
+    let tree = String::from_utf8_lossy(&tree.stdout);
+    assert!(tree.contains("small.rs"), "{tree}");
+
+    // Nothing is left to resume once the run has ended on its own.
+    assert!(piece_checkpoint::read(&project_dir, "pc1").is_none());
+}
+
 fn check(name: &str, command: &str, blocking: bool) -> crate::config::CheckConfig {
     crate::config::CheckConfig {
         name: name.into(),

@@ -2,7 +2,8 @@
 //! fresh branch from `origin/<base>`, or the piece's pushed branch as pushed), run a fresh implementer session
 //! with the piece as its brief, put its change through the code gates, push and open or update the change, and
 //! report the end through `request.ends`. Modelled on [`super::session::ClaudeStarter`]: the same engine, model
-//! tier and gate rounds, but nothing is resumed across runs and a piece's own `engine` field wins.
+//! tier and gate rounds, but a piece's own `engine` field wins. A restart resumes the run in its lane where it left
+//! off (pieces.md section 2, `[Decided]` 2027-01-01; [`piece_checkpoint`]).
 //! A beat's `stop` and the ceiling cut the session's process tree ([`RunProcesses`]); the loop releases the
 //! lane whatever the outcome.
 use std::ops::Not;
@@ -14,6 +15,7 @@ use serde_json::{Value, json};
 
 use super::baseline_wait::BaselineStage;
 use super::driver::{RunEnd, RunProcesses, RunRequest, RunStarter, piece_id};
+use super::piece_checkpoint;
 use super::piece_review::{ReviewState, Reviewed, review as review_change};
 use super::piece_tier;
 use super::session::{Attempt, ChecksStage, GateRounds, Gated, Step, gate_rounds, piece_branch_name, watch_for};
@@ -33,11 +35,17 @@ use crate::implementer::{Session, Start, publish, run_implementer, session_spec,
 use crate::orchestrator::live::sessions::{SessionInfo, Sessions, model_name};
 use crate::runs::chore::{Chore, ChoreKind, Outside, chore_end, chore_lock_name, chore_of, model_for};
 use crate::runs::{Pushed, end_from_answer, needs_push, person_steps_end};
+use crate::store::PieceRunCheckpoint;
 use crate::{lanes, paths};
 
 const PIECE_TEMPLATE: &str = include_str!("../../prompts/implementer-piece.md");
 const CHORE_TEMPLATE: &str = include_str!("../../prompts/chore.md");
 const SYNC_TEMPLATE: &str = include_str!("../../prompts/sync-main.md");
+
+/// What a resumed session is told before its own follow-up work resumes (pieces.md section 2, `[Decided]`
+/// 2027-01-01).
+const RESTART_FOLLOW_UP: &str =
+    "A restart interrupted this run. Pick up exactly where you left off: don't start over from the base.";
 
 /// Runs `build` and `fix` runs of the projects it was built with.
 pub struct PieceStarter {
@@ -282,24 +290,48 @@ async fn run_locked(mut job: Job) -> (RunOutcome, Value) {
 /// The run's end: its lane is prepared on the piece's branch, a session runs, the gates check it and its change is
 /// published. A failure before any session ran is this computer's own (`interrupted`, the run goes back); after
 /// it, the run `failed`.
+///
+/// An `interrupted` end is itself a stop (a cut session's `Interrupted`, a lock lost mid-run, or a chore's lock
+/// already held by someone else): nothing here was this run's own doing, so whatever checkpoint a stop left for
+/// this piece is left alone for the next run to resume. Any other outcome means the run finished on its own
+/// (`[Decided]` 2027-01-01, "a failed run (not a stop) is still thrown away, not repaired"), so the checkpoint is
+/// now stale and is cleared here.
 async fn run(job: Job) -> (RunOutcome, Value) {
+    let end = run_inner(&job).await;
+    if end.0 != RunOutcome::Interrupted {
+        let project_dir = paths::project_dir(&job.data_dir, &job.project.id_or_derived());
+        let piece = piece_id(&job.piece).to_string();
+        let _ = tokio::task::spawn_blocking(move || piece_checkpoint::run_ended(&project_dir, &piece)).await;
+    }
+    end
+}
+
+async fn run_inner(job: &Job) -> (RunOutcome, Value) {
     // A piece with a pushed branch carries on from it, whatever the run's kind: a fresh branch of the same name
     // would be rejected as non-fast-forward when published.
     // The store may have no branch for the piece while a change is open on the one a build gives it: an earlier run
     // published it and ended before the store heard. That run carries on from the branch, and its `pr_opened` says it.
-    let adopted = open_branch(&job).await;
-    let (branch, start_point) = match (job.kind, job.piece.branch.as_deref().or(adopted.as_deref())) {
+    let adopted = open_branch(job).await;
+    // A restart carries on from its own checkpoint's branch the same way (pieces.md section 2, `[Decided]`
+    // 2027-01-01): a stop's checkpoint pushes the lane's work before the piece's change is ever opened, so the
+    // store still has no branch for it and `open_branch` finds no change either; without this, the next run's
+    // lane would be reset onto the base and the checkpoint's commit left stranded on a ref nothing starts from.
+    let checkpoint = checkpoint_for(job).await;
+    let checkpoint_branch = checkpoint.as_ref().map(|cp| cp.branch.as_str());
+    let pushed_branch = job.piece.branch.as_deref().or(adopted.as_deref()).or(checkpoint_branch);
+    let (branch, start_point) = match (job.kind, pushed_branch) {
         (_, Some(b)) => (b.to_string(), format!("origin/{b}")),
         (RunKind::Fix, None) => return failed("A fix run needs the piece's pushed branch, and the piece has none."),
         _ => (
-            match sync_of(&job).filter(|c| !c.sync_sha.is_empty()) {
+            match sync_of(job).filter(|c| !c.sync_sha.is_empty()) {
                 Some(c) => crate::main_sync::sync_branch_name(&c.sync_sha),
                 None => piece_branch_name(&job.piece),
             },
             format!("origin/{}", job.project.base_branch),
         ),
     };
-    let cwd = match prepare(&job, &branch, start_point, adopted.is_some()).await {
+    let pushed = adopted.is_some() || checkpoint_branch.is_some();
+    let cwd = match prepare(job, &branch, start_point, pushed).await {
         Ok(cwd) => cwd,
         Err(e) => {
             // `failed`, as the TypeScript agent ends a run whose lane threw: the store counts it against the
@@ -309,7 +341,7 @@ async fn run(job: Job) -> (RunOutcome, Value) {
             return failed(format!("Couldn't prepare the lane: {e:#}"));
         }
     };
-    let (outcome, result) = match build(&job, &cwd, &branch).await {
+    let (outcome, result) = match build(job, &cwd, &branch, checkpoint).await {
         Ok(end) => end,
         Err(e) if e.is::<Outside>() => (RunOutcome::Failed(format!("{e:#}")), json!({ "outside": true })),
         Err(e) => failed(format!("{e:#}")),
@@ -329,6 +361,18 @@ async fn run(job: Job) -> (RunOutcome, Value) {
         }
     }
     person_steps_end(outcome, result)
+}
+
+/// The checkpoint kept for this piece, if any (pieces.md section 2, `[Decided]` 2027-01-01). Read once per run, up
+/// front in `run_inner`, so both the branch a restart carries on from and whether `build` resumes its session see
+/// the same record.
+async fn checkpoint_for(job: &Job) -> Option<PieceRunCheckpoint> {
+    let project_dir = paths::project_dir(&job.data_dir, &job.project.id_or_derived());
+    let piece = piece_id(&job.piece).to_string();
+    tokio::task::spawn_blocking(move || piece_checkpoint::read(&project_dir, &piece))
+        .await
+        .ok()
+        .flatten()
 }
 
 /// The branch of the change that is open for a build with no branch on the store's piece (`gh pr list --head`), if
@@ -446,6 +490,24 @@ async fn session(
         SessionStart::Ephemeral => String::new(),
     };
     *ids.lock().unwrap() = id.clone();
+    // A restart resumes from here (pieces.md section 2, `[Decided]` 2027-01-01): keep the lane, branch, engine and
+    // session id a stop's checkpoint would otherwise have to guess. Best effort, and awaited so a test (or a stop
+    // landing moments later) sees it written.
+    if !id.is_empty()
+        && let Some(lane) = crate::lanes::lane_number(&job.lane)
+    {
+        let project_dir = paths::project_dir(&job.data_dir, &project.id_or_derived());
+        let (piece, checkpoint_branch, engine, session_id) = (
+            piece_id(&job.piece).to_string(),
+            branch.to_string(),
+            job.engine,
+            id.clone(),
+        );
+        let _ = tokio::task::spawn_blocking(move || {
+            piece_checkpoint::session_started(&project_dir, &piece, lane, &checkpoint_branch, engine, &session_id);
+        })
+        .await;
+    }
     let sink = TranscriptSink {
         path: paths::run_dir(&job.data_dir, &project.id_or_derived(), piece_id(&job.piece))
             .join(format!("{id}-{}.jsonl", crate::telemetry::now_ms())),
@@ -489,8 +551,15 @@ async fn session(
     })
 }
 
-/// A fresh session on the piece, the code gates' rounds, and the push: the run's end.
-async fn build(job: &Job, cwd: &Path, branch: &str) -> Result<(RunOutcome, Value)> {
+/// A fresh session on the piece, the code gates' rounds, and the push: the run's end. `checkpoint` is whatever
+/// `run_inner` already read for this piece, before `build` is ever called (it also drives the branch carried on
+/// from, in `run_inner`'s own branch/start_point choice).
+async fn build(
+    job: &Job,
+    cwd: &Path,
+    branch: &str,
+    checkpoint: Option<PieceRunCheckpoint>,
+) -> Result<(RunOutcome, Value)> {
     let base = &job.project.base_branch;
     let base_ref = format!("origin/{base}");
     let where_to_start = start_files::render(
@@ -504,18 +573,46 @@ async fn build(job: &Job, cwd: &Path, branch: &str) -> Result<(RunOutcome, Value
     );
     let sync = sync_of(job).is_some();
     let chore = chore_of(&job.piece).filter(|c| c.has_prompt() && (sync || c.kind != ChoreKind::SyncMain));
-    let start = match &chore {
-        Some(chore) => Start::Chore {
-            template: if sync { SYNC_TEMPLATE } else { CHORE_TEMPLATE },
-            kind: job.kind,
-            piece: &job.piece,
-            chore,
-        },
-        None => Start::Piece {
-            template: PIECE_TEMPLATE,
-            kind: job.kind,
-            piece: &job.piece,
-        },
+    // A restart picks this piece's run back up instead of starting it over from the base (pieces.md section 2,
+    // `[Decided]` 2027-01-01): a checkpoint left by an earlier stop, on this same engine and one it can resume,
+    // is resumed; otherwise this starts fresh as it always has, with a note of what the checkpoint found if there
+    // was one (a different engine, or one that can't resume across a restart, such as Codex or pi).
+    let resumable = checkpoint
+        .as_ref()
+        .is_some_and(|cp| cp.engine == job.engine && cp.engine_resumes());
+    let (start, where_to_start) = if resumable {
+        let session_id = checkpoint
+            .expect("resumable is only true for Some(checkpoint)")
+            .session_id;
+        (
+            Start::Resume {
+                session_id,
+                follow_up: RESTART_FOLLOW_UP,
+                decisions: &[],
+            },
+            String::new(),
+        )
+    } else {
+        let where_to_start = match checkpoint.and_then(|cp| cp.note) {
+            Some(note) => format!("{where_to_start}\n\n{note}"),
+            None => where_to_start,
+        };
+        (
+            match &chore {
+                Some(chore) => Start::Chore {
+                    template: if sync { SYNC_TEMPLATE } else { CHORE_TEMPLATE },
+                    kind: job.kind,
+                    piece: &job.piece,
+                    chore,
+                },
+                None => Start::Piece {
+                    template: PIECE_TEMPLATE,
+                    kind: job.kind,
+                    piece: &job.piece,
+                },
+            },
+            where_to_start,
+        )
     };
     let ids = Mutex::new(String::new());
     let head_before = head_of(cwd).await;
