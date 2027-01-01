@@ -423,7 +423,7 @@ async fn a_claim_project_is_left_to_the_claim_loop() {
 }
 
 #[tokio::test]
-async fn while_stopping_the_loop_takes_no_run_but_still_beats_and_keeps_nothing_in_state() {
+async fn while_stopping_the_loop_takes_no_run_and_ends_what_is_live_at_once() {
     let (mut rig, script) = setup(1).await;
     let starter = FakeRuns::new(&[RunKind::Build]);
     let t0 = Instant::now();
@@ -445,9 +445,56 @@ async fn while_stopping_the_loop_takes_no_run_but_still_beats_and_keeps_nothing_
         .await;
     let s = script.lock().unwrap();
     assert_eq!(s.args("run_take").len(), takes, "no run_take while stopping");
-    assert_eq!(s.args("run_beat"), vec![json!({ "tokens": ["a"] })]);
+    // Ended at once, the same way a beat's `stop` would, instead of left live for a beat to catch later.
+    assert!(s.args("run_beat").is_empty(), "nothing left live to beat");
+    assert_eq!(s.args("run_done")[0]["outcome"], "interrupted");
     drop(s);
+    assert_eq!(
+        rig.machine.pool.held_lanes().count(),
+        0,
+        "the lane is released at once, not left held"
+    );
     assert_no_item_keys(&rig);
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn stopping_cuts_a_live_runs_process_tree_without_waiting_for_a_beat_to_say_stop() {
+    // Reproduces the restart hang: before this, a live run was only ever cut once the store's `run_beat` answered
+    // `stop`, so a restart had to wait (docs/specs/pieces.md section 3.1's old 15-minute `WAIT_LIMIT`) for runs
+    // that might never be told to stop quickly enough. Now a stopping loop ends every live run itself, at once.
+    let (mut rig, script) = setup(1).await;
+    let starter = FakeRuns::new(&[RunKind::Build]);
+    let t0 = Instant::now();
+    script.lock().unwrap().takes = VecDeque::from([run("a", "build")]);
+    pass(&mut rig, &starter, t0).await;
+
+    let mut command = tokio::process::Command::new("sleep");
+    command.arg("60");
+    crate::process_tree::ProcessTree::prepare(&mut command);
+    let mut child = command.spawn().unwrap();
+    let tree = crate::process_tree::ProcessTree::join(&child).unwrap();
+    starter.started.lock().unwrap()[0].processes.add("a", tree.clone());
+
+    // The fake store never answers `stop` (`beat` stays its default): only `stopping` tells the loop to act.
+    let m = &mut rig.machine;
+    let shared = Shared {
+        links: &m.links,
+        own_failure: &mut None,
+        claude_signed_out_until: &mut None,
+        engine_limits: &mut Default::default(),
+        stopping: true,
+    };
+    m.projects[0]
+        .run_pass(&mut m.pool, &starter, &shared, t0 + Duration::from_secs(1))
+        .await;
+    assert!(tree.was_cut());
+    tokio::time::timeout(Duration::from_secs(10), child.wait())
+        .await
+        .expect("the process was killed")
+        .unwrap();
+    assert_eq!(script.lock().unwrap().args("run_done")[0]["outcome"], "interrupted");
+    assert_eq!(rig.machine.pool.held_lanes().count(), 0);
 }
 
 #[cfg(unix)]

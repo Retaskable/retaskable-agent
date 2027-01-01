@@ -22,7 +22,7 @@ mod manifest_scan;
 mod on_branch;
 mod play_checkout;
 mod processes;
-mod save_work;
+pub(crate) mod save_work;
 pub use build_output::clear_build_output;
 use manifest_scan::{file_or_link_values, path_eq_values, strip_line_comments};
 pub use on_branch::{ensure_on_branch, prepare_on_branch, resume_on_branch};

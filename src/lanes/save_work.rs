@@ -15,7 +15,7 @@ const LEFT: &str = "wip: saved by Retaskable before removing the lane";
 /// any lane. Commits on no branch go on the `retaskable/` branch the lane left, when they only add to it, else on a
 /// `retaskable/saved-<commit>` of their own. Ignored files (build output) aren't work. An `Err` is a lane that may still
 /// hold some.
-pub(super) fn save_work(dir: &Path) -> Result<()> {
+pub(crate) fn save_work(dir: &Path) -> Result<()> {
     let git = |args: &[&str]| git_output_in_worktree(dir, args).map(|out| out.trim().to_string());
     // Untracked files are listed even when the repo's own settings hide them.
     let uncommitted = || git(&["status", "--porcelain", "--untracked-files=normal"]);
