@@ -162,17 +162,16 @@ fn ready_in(dir: &Path, project: &ProjectConfig, since: Option<&str>) -> Result<
     let unrunnable = stage.unrunnable();
     if !unrunnable.is_empty() {
         let each: Vec<String> = (unrunnable.iter())
-            .map(|(c, program)| {
-                format!(
-                    "`{program}`, which the check `{}` needs, isn't on the agent's PATH",
+            .map(|c| match c.missing_program() {
+                Some(program) => format!(
+                    "`{program}`, which the check `{}` needs, isn't on the agent's PATH. Install it on this computer \
+                     or add it to that PATH, then restart the agent",
                     c.name
-                )
+                ),
+                None => c.computer_fault().unwrap_or_default(),
             })
             .collect();
-        bail!(
-            "{}. Install it on this computer or add it to that PATH, then restart the agent",
-            each.join("; ")
-        );
+        bail!("{}", each.join("; "));
     }
     ready.checks = crate::checks::checks_summary(&stage.checks);
     let failed = stage.blocking_failures();

@@ -70,10 +70,11 @@ New Roblox code goes under `src/roblox/`; the files named below only call it.
 
 ### 4.5 Checks (`src/checks.rs`)
 
-- Before `run_all` runs a Roblox checkout's checks, the definitions file is copied to `<checkout>/.roblox/globalTypes.d.luau`.
+- After the install, before `run_all` runs a Roblox checkout's checks, the definitions file is copied to `<checkout>/.roblox/globalTypes.d.luau` (`src/roblox/definitions.rs`).
 - **[Proposal]** It is fetched over HTTPS from `https://raw.githubusercontent.com/JohnnyMorganz/luau-lsp/<tag>/scripts/globalTypes.d.luau`, `<tag>` a release fixed in the code (`1.71.0` to start), and cached in the data folder as `roblox/globalTypes-<tag>.d.luau`. A cached file is not fetched again. A failed fetch writes nothing and holds the item: "Couldn't fetch the Roblox type definitions."
-- **[Proposal]** `.roblox/`, `sourcemap.json`, `build.rbxl`, `Packages/`, `ServerPackages/` and `DevPackages/` are added to the checkout's `info/exclude`, so a session never commits them.
-- The checks run in their listed order. In a Roblox checkout, a blocking check that fails stops the rest; a non-blocking one doesn't.
+- **[Proposal]** `.roblox/`, `sourcemap.json`, `build.rbxl`, `Packages/`, `ServerPackages/` and `DevPackages/` are added to the checkout's `info/exclude`, so a session never commits them. `run_all` adds them.
+- The checks run in their listed order. In a Roblox checkout, a blocking check that fails stops the rest; a non-blocking one doesn't. This holds when main fails that check too: the failure doesn't count against the change, and the later checks don't run.
+- A run held for this computer (a missing program, an untrusted tool, definitions that couldn't be fetched) isn't sent back to the implementer, isn't cached as the baseline and doesn't report main red. With no program to look for on `PATH`, the checks run again after a minute.
 
 ### 4.6 Setup check (`src/setup_check/`)
 

@@ -2,6 +2,8 @@
 //! `jamez667/roblox`: pure, over the file names at a repo's root.
 use std::path::Path;
 
+pub mod definitions;
+
 use crate::config::{CheckConfig, ProjectType};
 use crate::env::Env;
 use std::path::PathBuf;
