@@ -132,6 +132,7 @@ pub mod restart;
 pub mod review_context;
 pub mod review_run;
 pub mod reviewer;
+pub mod roblox;
 pub mod rollout;
 pub mod rollout_tools;
 pub mod runs;
