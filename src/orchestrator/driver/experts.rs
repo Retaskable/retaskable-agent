@@ -325,8 +325,9 @@ pub(super) struct Experts {
     /// command running now.
     pub(in crate::orchestrator::driver) owed: BTreeMap<String, ShipOwed>,
     opened: Option<String>,
-    /// The Direct Drive tickets a restart dropped were had again (`drive::restore`).
-    restored: bool,
+    /// When the project's Direct Drive tickets were last listed (`drive::restore`): at the first pass, for the tickets a
+    /// restart dropped, and every half minute after, for one moved here.
+    restored_at: Option<Instant>,
     /// When the open changes were last read (`drive::read_out`).
     out_at: Option<Instant>,
     beat_at: Option<Instant>,
@@ -339,6 +340,12 @@ pub(super) struct Experts {
 }
 
 impl Experts {
+    /// Whether the project's Direct Drive tickets are due to be listed (`drive::restore`): never yet, or
+    /// [`drive::REREAD`] ago.
+    fn reread_due(&self) -> bool {
+        (self.restored_at).is_none_or(|t| t.elapsed() >= drive::REREAD.min(self.beat_every))
+    }
+
     /// No sessions, and the changes the state file says the store is still owed (`ship_runs.rs`).
     pub(super) fn with_owed(owed: BTreeMap<String, ShipOwed>) -> Self {
         Self {
@@ -356,7 +363,7 @@ impl Default for Experts {
             shipped: Vec::new(),
             owed: BTreeMap::new(),
             opened: None,
-            restored: false,
+            restored_at: None,
             out_at: None,
             beat_at: None,
             idle: expert::IDLE,
@@ -556,7 +563,10 @@ impl ProjectLoop {
         shared: &Shared<'_>,
     ) {
         let out = &shared.links.item_commands;
-        if cmds.is_empty() && self.experts.restored && self.experts.sessions.is_empty() && self.experts.owed.is_empty()
+        if cmds.is_empty()
+            && !self.experts.reread_due()
+            && self.experts.sessions.is_empty()
+            && self.experts.owed.is_empty()
         {
             return;
         }

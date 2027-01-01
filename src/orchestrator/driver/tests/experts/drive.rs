@@ -298,6 +298,46 @@ async fn a_ticket_handed_over_pushes_its_work_and_goes() {
 }
 
 #[tokio::test]
+async fn a_ticket_moved_away_pushes_its_work_and_goes_leaving_its_queue_rows() {
+    let mut x = drive().await;
+    sent(&mut x).await;
+    x.say("m1", TICKET, "and the tests", false);
+    x.until("its turn", |x| x.jobs().len() >= 2).await;
+    x.until("its run's end", |x| ends(x).len() >= 2).await;
+    // The store's row names another computer.
+    *x.st.saved.lock().unwrap() = vec![
+        json!({ "id": TICKET, "title": "Fix it", "status": "building", "rank": 1, "pieces": [{ "n": 1 }], "directDrive": { "startedBy": "ada", "machine": "laptop", "engine": "claude" } }),
+    ];
+    x.until("the session's end", |x| x.expert(TICKET).is_none()).await;
+    assert_eq!((x.host.parks.lock().unwrap().len(), x.lane_of(TICKET)), (1, None));
+    assert!(
+        x.st.args("expert_queue_clear").is_empty(),
+        "the queue rows are the other computer's now"
+    );
+}
+
+#[tokio::test]
+async fn a_ticket_moved_here_is_taken_in_on_the_engine_the_store_names_without_a_message() {
+    let mut x = drive().await;
+    x.quiet().await;
+    assert!(x.expert(TICKET).is_none());
+    let machine = x.rig.machine.links.machine.clone();
+    *x.st.saved.lock().unwrap() = vec![
+        json!({ "id": TICKET, "title": "Fix it", "status": "building", "rank": 1, "pieces": [{ "n": 1, "prUrl": "u", "headSha": "c0ffee" }], "directDrive": { "startedBy": "ada", "machine": machine, "engine": "pi", "model": "big" } }),
+    ];
+    x.until("it is had again", |x| x.expert(TICKET).is_some()).await;
+    x.say("m1", TICKET, "go on", false);
+    x.until("its run's end", |x| !ends(x).is_empty()).await;
+    let job = &x.jobs()[0];
+    assert_eq!(
+        (job.engine, job.model.as_deref(), job.from_branch),
+        (crate::engines::EngineId::Pi, Some("big"), true)
+    );
+    assert!(job.message.contains("go on"));
+    assert_eq!(x.host.since.lock().unwrap()[0].as_deref(), Some("c0ffee"));
+}
+
+#[tokio::test]
 async fn stop_ends_the_run_and_a_message_sets_it_going_again() {
     let mut x = drive().await;
     x.host.hold.store(true, Ordering::SeqCst);

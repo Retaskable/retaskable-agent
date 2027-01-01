@@ -26,6 +26,8 @@ const REOPEN: [Duration; 4] = [
 ];
 /// How often the open changes are read, for a step that is due.
 const READ_EVERY: Duration = Duration::from_secs(10);
+/// How often the project's tickets are listed again, for one moved to this computer (section 6b).
+pub(super) const REREAD: Duration = Duration::from_secs(30);
 /// The most of a piece's timeline note, and of what a stuck or asking session says, the store takes.
 const NOTE_MAX: usize = 500;
 const WHAT_MAX: usize = 4000;
@@ -209,12 +211,13 @@ pub(super) fn forget(cx: &Cx<'_>, id: &str) {
     }
 }
 
-/// The session's part in the ticket is over, by what the store refused a turn with: it is finished, or its person handed it
-/// to every computer.
+/// The session's part in the ticket is over, by what the store refused a turn with or says of the ticket: it is finished,
+/// its person handed it to every computer, or moved it to another of theirs (section 6b).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Over {
     Finished,
-    HandedOver,
+    Released,
+    Moved,
 }
 
 fn over(e: &BacklogError) -> Option<Over> {
@@ -222,9 +225,24 @@ fn over(e: &BacklogError) -> Option<Over> {
     if e.code() == Some("not_found") || said.contains("is finished") {
         Some(Over::Finished)
     } else if said.contains("isn't a Direct Drive ticket") {
-        Some(Over::HandedOver)
+        Some(Over::Released)
+    } else if said.contains("is driven on") {
+        Some(Over::Moved)
     } else {
         None
+    }
+}
+
+/// Whether a ticket the store listed is over for this computer. A row naming no computer (an older store's) can't say it
+/// moved.
+fn over_of(f: &crate::backlog::drive::SavedDrive, machine: &str) -> Option<Over> {
+    if f.item.status != crate::backlog::ItemStatus::Building {
+        return Some(Over::Finished);
+    }
+    match &f.direct_drive {
+        None => Some(Over::Released),
+        Some(d) if !d.machine.is_empty() && d.machine != machine => Some(Over::Moved),
+        Some(_) => None,
     }
 }
 
@@ -332,9 +350,10 @@ fn in_source_root(s: &mut Session) {
     s.branch = String::new();
 }
 
-/// Has the tickets again that a restart dropped, once, at the project's first pass: theirs may be a fix that is due.
+/// Has the tickets again that a restart dropped, at the project's first pass (theirs may be a fix that is due), and
+/// every [`REREAD`] after takes in one moved to this computer and learns of one moved away (section 6b).
 pub(super) async fn restore(cx: &Cx<'_>, ex: &mut Experts) {
-    if ex.restored || !cx.drives {
+    if !cx.drives || !ex.reread_due() {
         return;
     }
     let saved = match cx.client.drive_saved(cx.repo, Some(cx.token), None).await {
@@ -344,8 +363,18 @@ pub(super) async fn restore(cx: &Cx<'_>, ex: &mut Experts) {
             return;
         }
     };
-    ex.restored = true;
+    ex.restored_at = Some(Instant::now());
     for found in saved {
+        if let Some(s) = ex.sessions.get_mut(&found.item.id) {
+            // One had here, between turns: the store may say its part is over.
+            if let Some(d) = s.drive.as_mut().filter(|d| d.token.is_none() && d.over.is_none()) {
+                d.over = over_of(&found, &cx.agent.machine);
+            }
+            continue;
+        }
+        if ex.owed.contains_key(&found.item.id) {
+            continue;
+        }
         let head = found.sent_head();
         let open = found.item.status == crate::backlog::ItemStatus::Building;
         if let Some(d) = found.direct_drive.filter(|d| open && d.machine == cx.agent.machine) {
@@ -375,7 +404,10 @@ pub(super) fn take_in(
         });
     let mut s = Session::new(saved.started_by.clone(), &id, &title, String::new(), item, kept.request);
     s.viewer_age = saved.viewer_age.or(kept.viewer_age);
-    if let Some((engine, model)) = cx.host.started_on(cx.project, &id) {
+    // The ticket's own engine and model first (picked at its start or by a move); what a transcript here says otherwise.
+    let own = (saved.engine.as_deref().and_then(crate::config::parse_engine))
+        .map(|e| (crate::engines::choose::program_of(e), saved.model.clone()));
+    if let Some((engine, model)) = own.or_else(|| cx.host.started_on(cx.project, &id)) {
         s.engine = engine;
         s.model = model;
     }
@@ -502,8 +534,8 @@ async fn go_on(cx: &Cx<'_>, id: &str, s: &mut Session, pool: &mut LanePool) {
         .await
     {
         Ok(run) => run,
-        // Nothing is due, which is nearly always the answer.
-        Err(e) if e.is_conflict() || e.code() == Some("not_found") => {
+        // Nothing is due, which is nearly always the answer; or the ticket is over for this computer.
+        Err(e) if e.is_conflict() || matches!(e.code(), Some("not_found" | "forbidden")) => {
             d.over = over(&e);
             return;
         }
@@ -789,8 +821,9 @@ pub(super) async fn poll(cx: &Cx<'_>, ex: &mut Experts, pool: &mut LanePool) {
     for (id, over) in ended {
         let Some(mut s) = ex.sessions.remove(&id) else { continue };
         tracing::info!("{}: Direct Drive {id}: over ({over:?})", cx.id);
-        // Handed over: what isn't pushed yet goes with it. The push failing keeps the session, and it is tried again.
-        if over == Over::HandedOver
+        // Handed over or moved: what isn't pushed yet goes with it. The push failing keeps the session, and it is tried
+        // again.
+        if matches!(over, Over::Released | Over::Moved)
             && let Err(e) = park(cx, pool, &id, &mut s).await
         {
             tracing::warn!("{}: Direct Drive {id}: {e}", cx.id);
@@ -801,7 +834,12 @@ pub(super) async fn poll(cx: &Cx<'_>, ex: &mut Experts, pool: &mut LanePool) {
         if let Some(lane) = s.lane {
             pool.release(lane, &cx.holder(&id));
         }
-        cx.queue.clear(&id).await;
+        if over == Over::Moved {
+            // Its queued messages are the other computer's now: only this one's hold on them goes.
+            cx.queue.let_go(&id);
+        } else {
+            cx.queue.clear(&id).await;
+        }
         forget(cx, &id);
     }
     for (id, s) in &mut ex.sessions {
@@ -957,12 +995,8 @@ pub(super) async fn read_out(cx: &Cx<'_>, ex: &mut Experts) {
         };
         let found = saved.iter().find(|f| f.item.id == id);
         d.out = found.and_then(crate::backlog::drive::SavedDrive::due);
-        d.over = match found {
-            Some(f) if f.item.status != crate::backlog::ItemStatus::Building => Some(Over::Finished),
-            Some(f) if f.direct_drive.is_none() => Some(Over::HandedOver),
-            // One the store didn't name is left alone: only its word ends a session.
-            _ => None,
-        };
+        // One the store didn't name is left alone: only its word ends a session.
+        d.over = found.and_then(|f| over_of(f, &cx.agent.machine));
     }
 }
 
