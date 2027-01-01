@@ -104,6 +104,7 @@ pub fn session_spec(s: &Session<'_>, start: Start<'_>) -> Result<SessionSpec> {
             None
         },
         sandbox: false,
+        env: Vec::new(),
     })
 }
 

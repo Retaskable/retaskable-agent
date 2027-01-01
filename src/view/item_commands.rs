@@ -189,6 +189,8 @@ pub enum ExpertAction {
         model: Option<String>,
         /// "No session" (`place: "source-root"`): it runs in the project's source root, not in a lane.
         source_root: bool,
+        /// A child in the owner's care drives it: their age in years, from the hub (direct-drive.md section 8).
+        viewer_age: Option<u8>,
     },
     Start {
         request: String,

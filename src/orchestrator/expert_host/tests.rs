@@ -229,6 +229,7 @@ async fn run_stub_turn(out: &str) -> TurnEnd {
         engine: EngineId::Claude,
         model: None,
         mode: crate::expert::Mode::Expert,
+        viewer_age: None,
     })
     .await
 }
@@ -274,6 +275,7 @@ async fn each_resumed_turn_adds_its_meta_line_to_the_sessions_run_file() {
                 engine: EngineId::Claude,
                 model: None,
                 mode: crate::expert::Mode::Expert,
+                viewer_age: None,
             })
             .await;
         assert!(matches!(end, TurnEnd::Done { .. }), "{end:?}");
@@ -329,6 +331,7 @@ async fn a_turn_with_an_open_input_takes_a_message_as_it_works() {
             engine: EngineId::Claude,
             model: None,
             mode: crate::expert::Mode::Expert,
+            viewer_age: None,
         })
         .await;
     let TurnEnd::Done { reply, .. } = end else {
@@ -371,6 +374,7 @@ async fn a_turn_on_another_engine_runs_it_fresh_on_the_picked_model_with_the_exp
         engine: EngineId::Pi,
         model: Some("v100/qwen4".into()),
         mode: crate::expert::Mode::Expert,
+        viewer_age: None,
     })
     .await;
     let calls = std::fs::read_to_string(root.path().join("calls.txt")).unwrap();
@@ -519,6 +523,7 @@ async fn stop_ends_an_engine_whose_command_line_doesnt_name_the_lane() {
         engine: EngineId::SmartCoder,
         model: None,
         mode: crate::expert::Mode::Drive,
+        viewer_age: None,
     }));
     let mut pid = String::new();
     for _ in 0..500 {
@@ -599,6 +604,7 @@ async fn a_turn_in_the_source_root_leaves_its_git_and_the_persons_processes_alon
         engine: EngineId::SmartCoder,
         model: None,
         mode: crate::expert::Mode::SourceRoot,
+        viewer_age: None,
     }));
     let mut line = String::new();
     for _ in 0..500 {

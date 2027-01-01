@@ -106,6 +106,9 @@ pub struct ExpertJob {
     pub model: Option<String>,
     /// What the turn is told and answers: an expert's, a Direct Drive ticket's, or its review of its change.
     pub mode: expert::Mode,
+    /// A child in the owner's care drives the session: their age, on its first prompt and in its environment
+    /// (direct-drive.md section 8).
+    pub viewer_age: Option<u8>,
 }
 
 /// A session's change to open (`ship.rs`): its work, saved and pushed as the item's own branch, and its change.
@@ -245,6 +248,8 @@ struct Session {
     source_root: bool,
     /// Set on a Direct Drive ticket's session: its run, in place of a lease (`drive.rs`).
     drive: Option<drive::Drive>,
+    /// A child in the owner's care drives it (direct-drive.md section 8): their age, told to every turn.
+    viewer_age: Option<u8>,
 }
 
 impl Session {
@@ -292,6 +297,7 @@ impl Session {
             limit_until: None,
             source_root: false,
             drive: None,
+            viewer_age: None,
         }
     }
 
@@ -667,9 +673,10 @@ async fn command(cx: &Cx<'_>, ex: &mut Experts, pool: &mut LanePool, cmd: &Exper
             engine,
             model,
             source_root,
+            viewer_age,
         } => {
             let on = crate::engines::start_rules::expert_pick((*engine, model.clone()), cx.checked);
-            drive::start(cx, ex, pool, &cmd.by, request, on, *source_root).await
+            drive::start(cx, ex, pool, &cmd.by, request, on, *source_root, *viewer_age).await
         }
         ExpertAction::Say {
             item,
@@ -1106,6 +1113,7 @@ fn begin_turn(cx: &Cx<'_>, id: &str, s: &mut Session, message: String, pictures:
             Some(d) => d.mode(),
             None => expert::Mode::Expert,
         },
+        viewer_age: s.viewer_age,
     };
     s.prepared = true;
     s.detail = Detail::Working;

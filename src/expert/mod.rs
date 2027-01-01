@@ -10,6 +10,7 @@ pub mod engines;
 pub mod helpers;
 pub mod history;
 pub mod specs;
+pub mod viewer;
 pub mod work;
 use std::time::Duration;
 
@@ -150,8 +151,15 @@ pub fn branch(id: &str, title: &str) -> String {
     format!("retaskable/{id}-{}", slug(title))
 }
 
-/// What a fresh session is told before the person's first message.
-pub fn first_prompt(mode: Mode, branch: &str, base_branch: &str, message: &str) -> Result<String> {
+/// What a fresh session is told before the person's first message. A child's (`viewer_age`, direct-drive.md section 8)
+/// hears who it's for ahead of the rest.
+pub fn first_prompt(
+    mode: Mode,
+    branch: &str,
+    base_branch: &str,
+    message: &str,
+    viewer_age: Option<u8>,
+) -> Result<String> {
     let answers = (
         "answers",
         "always with 2–4 suggested answers, the one you recommend first and the safe, sensible choice".to_string(),
@@ -165,6 +173,10 @@ pub fn first_prompt(mode: Mode, branch: &str, base_branch: &str, message: &str) 
         Mode::Expert => render_prompt(TEMPLATE, &on)?,
         Mode::Drive | Mode::Review => render_prompt(DRIVE_TEMPLATE, &on)?,
         Mode::SourceRoot => render_prompt(SOURCE_ROOT_TEMPLATE, &[answers])?,
+    };
+    let head = match viewer_age {
+        Some(age) => format!("{}\n\n{head}", viewer::child_head(age)?),
+        None => head,
     };
     Ok(format!("{head}\n\n{message}"))
 }

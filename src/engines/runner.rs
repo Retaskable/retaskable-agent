@@ -373,6 +373,13 @@ pub async fn run_session_steered(
     run_session_with(engine, bin, spec, known_session_id, sink, watch, tree_tx, Some(steer)).await
 }
 
+/// What the session's process runs with: the engine's own variables, then the spec's.
+fn session_envs(engine: &dyn Engine, spec: &SessionSpec) -> Vec<(String, String)> {
+    let mut envs = engine.env(spec);
+    envs.extend(spec.env.iter().cloned());
+    envs
+}
+
 /// `spec` with no dollar cap, when `on_subscription` and it has one.
 fn uncapped_on(spec: &SessionSpec, on_subscription: bool) -> Option<SessionSpec> {
     (on_subscription && spec.budget_usd > 0.0).then(|| SessionSpec {
@@ -423,7 +430,7 @@ async fn run_session_with(
         SpawnSpec {
             bin,
             args: &args,
-            envs: &engine.env(spec),
+            envs: &session_envs(engine, spec),
             cwd: &spec.cwd,
             prompt: &engine.prompt(spec),
             known_session_id,

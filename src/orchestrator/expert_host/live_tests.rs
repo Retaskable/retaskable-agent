@@ -37,6 +37,7 @@ fn job(project: &ProjectConfig, engine: EngineId, message: String, prepare: bool
         engine,
         model: None,
         mode: crate::expert::Mode::Expert,
+        viewer_age: None,
     }
 }
 
