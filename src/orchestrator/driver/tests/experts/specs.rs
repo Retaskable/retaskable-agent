@@ -2,12 +2,6 @@
 //! the person to approve, after the turn's summary, and one the store refuses says why in the history.
 use super::*;
 
-fn notes(x: &Ex) -> Vec<String> {
-    (x.st.args("report").iter())
-        .filter_map(|n| n["note"].as_str().map(String::from))
-        .collect()
-}
-
 #[tokio::test]
 async fn the_specs_a_turn_asks_for_are_filed_as_drafts_by_the_person_after_its_summary() {
     let mut x = ex().await;

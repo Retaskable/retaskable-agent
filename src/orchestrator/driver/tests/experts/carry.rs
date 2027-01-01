@@ -31,13 +31,6 @@ fn start_from(x: &Ex, id: &str, request: &str, session: &str) {
     );
 }
 
-/// The notes the item's history got, in order.
-fn notes(x: &Ex) -> Vec<String> {
-    (x.st.args("report").iter())
-        .filter_map(|n| n["note"].as_str().map(String::from))
-        .collect()
-}
-
 #[tokio::test]
 async fn a_continued_session_takes_the_claude_code_sessions_title_branch_and_handover() {
     let mut x = ex().await;

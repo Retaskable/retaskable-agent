@@ -15,12 +15,6 @@ fn helper(x: &Ex, id: &str, by: &str, task: &str, lane: bool) {
     );
 }
 
-fn notes(x: &Ex) -> Vec<String> {
-    (x.st.args("report").iter())
-        .filter_map(|n| n["note"].as_str().map(String::from))
-        .collect()
-}
-
 async fn idle(x: &mut Ex) {
     x.start("s1", "fix it");
     x.answer("s1").await;

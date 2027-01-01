@@ -16,21 +16,9 @@ async fn asked() -> Ex {
     x
 }
 
-/// Runs passes until `ok`, or says what never came.
-async fn until_runs(x: &mut Ex, what: &str, ok: impl Fn(&mut Ex) -> bool) {
-    for _ in 0..300 {
-        x.rig.runs_pass().await;
-        x.drain();
-        if ok(x) {
-            return;
-        }
-        tokio::time::sleep(Duration::from_millis(10)).await;
-    }
-    panic!("never: {what}");
-}
-
 async fn answered(x: &mut Ex, id: &str) -> Value {
-    until_runs(x, "the command is answered", |x| x.heard.iter().any(|a| a["id"] == id)).await;
+    x.until_runs("the command is answered", |x| x.heard.iter().any(|a| a["id"] == id))
+        .await;
     x.heard.iter().find(|a| a["id"] == id).cloned().unwrap()
 }
 
@@ -110,7 +98,7 @@ async fn a_lost_reply_is_sent_again_with_the_same_call() {
     x.st.ship_reply_lost.store(true, Ordering::SeqCst);
     // The store took it and the reply was lost: the person is told it went, the session lets go and the call stays owed.
     assert_eq!(answered(&mut x, "e1").await["type"], "ack");
-    until_runs(&mut x, "the call is sent again and taken", |x| {
+    x.until_runs("the call is sent again and taken", |x| {
         ship_args(x).len() == 2 && x.rig.lp(0).experts.owed.is_empty()
     })
     .await;
@@ -134,7 +122,7 @@ async fn a_restart_between_the_change_and_the_op_sends_it_from_the_state_file() 
     let lp = &mut x.rig.machine.projects[0];
     lp.experts = Experts::with_owed(lp.store.ship_owed());
     *x.st.ship_op_refused.lock().unwrap() = None;
-    until_runs(&mut x, "the call goes after the restart", |x| {
+    x.until_runs("the call goes after the restart", |x| {
         x.rig.lp(0).experts.owed.is_empty()
     })
     .await;

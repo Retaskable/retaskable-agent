@@ -3,12 +3,6 @@ use super::*;
 use crate::engines::EngineId;
 use std::time::Instant;
 
-fn notes(x: &Ex) -> Vec<String> {
-    (x.st.args("report").iter())
-        .filter_map(|n| n["note"].as_str().map(String::from))
-        .collect()
-}
-
 fn limit_notes(x: &Ex) -> Vec<String> {
     notes(x)
         .into_iter()
