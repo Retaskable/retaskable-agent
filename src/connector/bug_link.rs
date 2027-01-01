@@ -80,7 +80,7 @@ impl BugLink {
 
     /// Sends `msg` up the project's connection as it is (a website chat answer's `chat_report`, 06.6). False when it
     /// isn't connected.
-    pub fn send(&self, msg: Value) -> bool {
+    pub fn send_raw(&self, msg: Value) -> bool {
         self.state().out.as_ref().is_some_and(|out| out.send(msg).is_ok())
     }
 
