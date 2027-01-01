@@ -53,10 +53,9 @@ New Roblox code goes under `src/roblox/`; the files named below only call it.
 - **[Proposal]** The names, the blocking column (lint and format don't block, as in 09.1) and the timeouts.
 - The port keeps the 10 tests' rules. The ported `SUGGESTED_CHECKS` become the commands above, and the test of their order follows.
 
-### 4.2 Computer needs (`src/tags.rs`)
+### 4.2 Computer needs
 
-- `project_needs(repo)` answers no needs for a Roblox project, ahead of any game rule, so a Linux computer takes its work. Adding a Roblox project writes no `needs` (`src/add_project/`).
-- The agent works out no needs for any project today, and this adds none for other projects. Needs someone saved in the project's settings are left as they are.
+- The agent works out no needs for any project, and adding a project writes no `needs` (`src/add_project/`), so a Roblox project gets no `gpu` or `display` need and a Linux computer takes its work. Nothing is added for this. Needs someone saved in the project's settings are left as they are.
 
 ### 4.3 PATH (`src/env_path.rs`)
 
@@ -95,7 +94,7 @@ New Roblox code goes under `src/roblox/`; the files named below only call it.
 
 ## 5. Slices
 
-1. Scan and needs (4.1, 4.2), and 09.1.
+1. Scan (4.1), and 09.1.
 2. PATH, install and setup check (4.3, 4.4, 4.6).
 3. Checks (4.5).
 4. Local Play (4.7).
