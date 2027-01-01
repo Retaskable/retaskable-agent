@@ -1,6 +1,6 @@
 # A state file that stops growing — Spec
 
-Status: v0.3 (2026-11-02: section 3.1 added, every new line there a **[Proposal]**), backlog id local-state-trim. From an audit of Retaskable on 2026-10-11 (the agent's `.retaskable/projects/<id>/state.json` is 8 MB for Retaskable and grows forever). Section 2's **[Decided]** line is what the human asked for; the **[Proposal]** lines fill the gaps and are the human's call. Trimmed for the agent: the item and draft records that made the file grow (timelines, merged drafts' files) are the shared backlog store's now, so only what is the computer's own is left here. Changes where each project's state lives in [projects.md](https://github.com/Retaskable/Retaskable.com/blob/main/docs/specs/projects.md) section 4 and the cleanup in [last-local-state.md](https://github.com/Retaskable/Retaskable.com/blob/main/docs/specs/last-local-state.md) section 3.2.
+Status: v0.4 (2027-01-01: sections 3 to 5 brought up to date with the Rust code, and section 3.2 added), backlog id local-state-trim. From an audit of Retaskable on 2026-10-11 (the agent's `.retaskable/projects/<id>/state.json` is 8 MB for Retaskable and grows forever). Section 2's **[Decided]** line is what the human asked for; the **[Proposal]** lines fill the gaps and are the human's call. Trimmed for the agent: the item and draft records that made the file grow (timelines, merged drafts' files) are the shared backlog store's now, so only what is the computer's own is left here. Changes where each project's state lives in [projects.md](https://github.com/Retaskable/Retaskable.com/blob/main/docs/specs/projects.md) section 4 and the cleanup in [last-local-state.md](https://github.com/Retaskable/Retaskable.com/blob/main/docs/specs/last-local-state.md) section 3.2.
 
 Theme: Orchestration
 
@@ -20,54 +20,88 @@ The agent keeps each project's own state in `.retaskable/projects/<id>/state.jso
 
 ## 3. Behavior
 
-- **Compact JSON**:
-  - `writeJsonAtomic(file, data, compact)` writes `JSON.stringify(data)` when `compact`, indented otherwise;
-  - `Store.save` and `MachineStore.save` pass `compact`, so `state.json` and `machine.json` are compact; nothing reads them by line;
-  - every other file it writes (`config.json` and the rest) stays indented.
-- **The one-off trim on load** (`Store`'s constructor):
-  - after reading the file, a pure `trimState(data, now)` drops any item and draft records an older agent kept, answering whether it changed anything;
-  - when it did, the store saves at once and logs "state.json trimmed from <a> MB to <b> MB (<file>)" to the agent's log;
-  - it is safe to run on every load: a trimmed file comes back unchanged.
+As built in the Rust agent, except where a line says **[Proposal]**.
+
+- **Compact JSON**: `write_json_atomic(file, data, compact)` (`src/fs_util.rs`) writes a temp file beside the target (`<name>.tmp`) and renames it over, so a crash leaves the old file or the new one. `Store::save` (`src/store/project.rs`) and `MachineStore::save` (`src/store/machine.rs`) pass `compact`; `config.json` and the files people read stay indented.
+- **The one-off trim on load** (`Store::load`):
+  - it drops these top-level keys wherever it finds them: `items`, `drafts`, `unskipped`, `unanswered`, `playtestsSeen`, `releaseOwed`, `smoke`, `vet`. Each cached what the store holds, or is no longer read;
+  - when it dropped any, it saves at once and logs "state.json trimmed from <a> MB to <b> MB (<file>)";
+  - a file with nothing to drop is not rewritten, and no file is made where there was none.
+- **Who writes it.** The project's orchestrator loop is the only writer. Other readers (the usage view, `saved_repo_id`) load it and never save, except that the load's own trim can save.
+- **A save that fails** logs a warning and the work goes on with what is in memory; the next change saves again.
+- **A key it doesn't know** round-trips untouched, so a newer or older agent's keys survive a save.
 - **Spec words**: [projects.md](https://github.com/Retaskable/Retaskable.com/blob/main/docs/specs/projects.md) section 4 says the file is compact.
 
-## 3.1 What the file holds, key by key
+## 3.1 What `state.json` holds, key by key
 
-Every line here is a **[Proposal]** unless it says "as built". It fills a gap: the sections above say what to drop, never what is left or how big it may get, and the run-loop work ([pieces.md](pieces.md) section 3.1: "`state.json` keeps only the computer's own settings and caches: no runs, no tokens, no items") changes what is left.
+**What the person sees:** nothing new. Work carries on after a restart, and what the computer had finished while the store was away is sent when it is back.
 
-**As built, a project's `state.json` holds these keys (among others the loop keeps)** (`src/store/project.rs`); a key it doesn't know round-trips untouched, so a newer or older agent's keys survive a save. The one-off trim also drops `unskipped`, `unanswered`, `playtestsSeen` and `releaseOwed`: they cached what the store holds, and the loop now keeps a skip or playtest answer it still owes the store, and the `playtests` value it last saw, in memory only (a restart forgets them; the store still lists the item or try-out for a person to answer again):
+No items, drafts, titles or specs are kept here. "Held" below means an item this computer holds a lease on, runs as a chore, or has parked. A store "refusal" is an answer that trying again can't change.
 
-| Key | What it is | Bound |
+| Key | What it is | Bound (what removes an entry) |
 | --- | --- | --- |
-| `repoId` | The project's GitHub repo id with the `owner/name` it was found for (`{ repo, id }`), so a restart need not ask GitHub; used only while the name still matches | One value; replaced when the repo name changes |
-| `usage` | The latest 5-hour usage reading ([agent/07.1-model-tiers.md](agent/07.1-model-tiers.md)) | One value; replaced, never appended |
-| `smoke` | The post-merge smoke's latest result (`sha`, `status`, `at`, `url`, `tail`) | One record; replaced on each smoke |
-| `leases` | Lease token per item this computer holds | One entry per held item, so at most the number of lanes |
-| `unreleased` | Give-backs the store hasn't taken yet: token and note | One entry per item; removed once the store takes it |
-| `unparked` | Leases let go while an item waits, not yet taken | One entry per item; removed once the store takes it |
-| `runs` | Each leased item's state, lane, session id, branch and slice (`RunRecord`) | One entry per leased item |
-| `programHolds` | Items held in checking for a program missing on this computer, with the program names (`src/program_hold.rs`); a restart looks them up on `PATH` at once instead of running the checks again | One entry per leased item; removed when the programs are found or the lease ends; the key is dropped when empty |
+| `repoId` | The GitHub repo id with the `owner/name` it was found for, used only while the name matches | One value, replaced |
+| `usage` | The latest 5-hour usage reading, sent up ([agent/07.1-model-tiers.md](agent/07.1-model-tiers.md)) | One value, replaced |
+| `weekUsage` | The last reading that carried the weekly window | One value, replaced |
+| `leases` | Lease token per held item | An entry goes when the lease ends |
+| `runs` | Per held item, the `RunRecord`: state, lane, session id and engine, branch, slice, the needs-a-person reason, retry counters, and `flow` (the change's address, rounds counted, approval, follow-up message, questions asked) | Only held items: every `save_leases` drops the rest |
+| `chores` | What a restart needs to take back each chore item (no lease) | Removed once the chore is finished |
+| `parked` | Items waiting on the host or a person: what for, and the state parked in | Removed when claimed back, or when the store no longer has it waiting |
+| `unparked` | Leases let go for a wait, not yet taken by the store | Until the store takes it or answers `stale_lease`; no age limit |
+| `unreleased`, `unreleased_since` | Give-backs not yet taken (token and note), and when each was first listed | 24 hours (`STUCK_RELEASE_SECS`), with one `error` event; the store has ended the lease by then |
+| `complete_outbox` | Completions not yet taken, each with its deferred try-out | Until taken or refused; no age limit |
+| `revise_owed` | Revisions of merged plans not yet taken | Until taken or refused; no age limit |
+| `expert_ship_owed` | Expert changes opened but not yet taken as pieces ([expert-ship-as-a-piece.md](expert-ship-as-a-piece.md)) | Until taken or refused; no age limit |
+| `tryouts_built` | `{ key, sessionId, lane }` of each try-out sent, so a reported problem finds its builder | The newest 200 (`BUILT_KEPT`) |
+| `run_ends_owed` | Ends of finished runs and merge turns the store hasn't taken, sent again before `runs_drop` | Until answered; one 24 hours old is not restored at a start |
+| `pool_tasks` | Each running task's item and tier, so a restart still reports it ([pools.md](pools.md)). Job tasks are not kept | Removed when the task ends |
+| `task_ends_owed` | `task_end`s not yet taken | Until answered or refused; 24 hours |
+| `programHolds` | Items held in checking for programs this computer lacks (`src/program_hold.rs`) | Removed when found or the item leaves checking; the key is dropped when empty |
+| `ownFailures` | Each item's own failures in a row, kept past its lease | Removed when a session for the item starts and answers here. **[Proposal]** see below |
 
-**When the run-loop lands** ([pieces.md](pieces.md) sections 3.1 and 4), the last four keys have no owner: the Rust agent never claims an item, holds no lease and resumes no session. Then:
-- `leases`, `unreleased`, `unparked` and `runs` join the legacy keys (`items`, `drafts`) that the one-off trim drops on load, in the same pass, with the same "state.json trimmed" log line when it changes anything.
-- Nothing is sent to the store for what is dropped. A give-back that was still waiting is not retried: the old lease runs out in the store, and `runs_drop` on start ends any run this agent had.
-- What stays is `usage` and `smoke`, and whatever caches later items add.
+**Proposals for the gaps.** None of these is in the code.
 
-**A key must name its bound.** A spec that adds a key to `state.json` or `machine.json` says in the same place how big it can get and what removes old entries (a count, a window of days, or "one value, replaced"). A list that only ever appends is not allowed there; `machine.json`'s `codexTokens`, which keeps only the last week, is the model.
+- **[Proposal] `ownFailures` can only grow** for an item that is handed back and never runs here again. Keep at most 200 entries, and drop one not changed for 30 days (the value then needs a time beside the count).
+- **[Proposal] "No age limit" stays for `complete_outbox`, `revise_owed`, `expert_ship_owed` and `unparked`:** they are finished work or a person's change, and dropping one loses it. Instead, one still owed after 24 hours logs one `error` event naming the key and item.
+- **[Proposal] A new key must name its bound** in the spec that adds it: how big it can get and what removes old entries (a count, an age, or "one value, replaced"). A list that only appends is not allowed. `machine.json`'s `codexTokens`, which keeps the last week, is the model.
 
-**A file that is too big or broken, and what happens:**
-- After the trim, a file over 1 MB logs a warning with each key's size, largest first, so a runaway key is found by reading the log. It changes nothing else: no second trim, no cap on the file.
-- A file that isn't valid JSON stops that project from starting, with the file named in the error. It is not replaced by an empty one, so a person can look at it; this agent works for a shared backlog and fails closed ([README.md](README.md)).
-- A file whose top level isn't an object loads as empty (as built), and is written back as `{}` only when something is next saved.
+**`machine.json`** is the computer's own, shared by its projects: tag overrides, network access, `settingsOpened`, `cursorLimitAt`, and a week of `codexTokens`, `cursorTokens` and per-project `spend`. An older agent's `autoConcurrency` is dropped on load. `tags` and `network` may be written by setup or the settings page meanwhile: a save keeps the file's newer value for them when this process hasn't changed them.
+
+## 3.2 The other files in the project's folder
+
+Results owed to the store mostly have a file each (`OwedFile`, `src/owed_file.rs`), saved before the first send, so no two writers share one. A missing or unreadable one counts as empty.
+
+| File | Holds | Bound |
+| --- | --- | --- |
+| `held_drafts.json` | Lease per plan waiting for a person | Removed when the draft ends or its hold is let go |
+| `draft_questions.json` | A plan's questions and the answers given | Entries over 7 days old are dropped when another plan asks |
+| `plan_items.pending.json` | Items a plan adds, until the store has them | Unmerged ones 30 days; merged ones until added or refused |
+| `plan_checking.json` | Items a plan asks a person to check first, with why | Removed when the Items headers are sent. **[Proposal]** also drop after 30 days, as `plan_items` does |
+| `draft_report.pending.json` | Final draft reports not yet taken | 24 hours, or until taken or refused |
+| `deploy_finish.pending.json` | Deploy request results not yet taken ([agent/deploy-requests.md](agent/deploy-requests.md)) | 24 hours |
+| `intent_finish.<kinds>.json` | Site requests' finishes not yet taken | 24 hours |
+| `budget/<plan>.<kind>.json` | Budget results not yet taken | 24 hours |
+| `logs.pending.json` | Log rows not yet taken, sent in order | Removed as answered; the file goes when empty. **[Proposal]** keep at most the newest 1,000 rows, logging how many were dropped |
+
+**[Proposal]** An unreadable owed file loses what it held without a word. Log one warning naming it, and set it aside as `<name>.broken` (one, replaced) before writing a new one.
+
+**A `state.json` that is too big or broken:**
+- **[Proposal]** After the trim, a file over 1 MB logs a warning with each key's size, largest first, so a runaway key is found by reading the log. It changes nothing else: no second trim, no cap.
+- A file that isn't valid JSON fails the load with the file named. It is not replaced by an empty one, so a person can look at it, and that project's loop does not start ([README.md](README.md): fail closed).
+- A file whose top level isn't an object loads as empty, and is written as an object at the next save.
 
 ## 4. Tests
 
-- `agent/src/store.test.ts`: loading a file with old item and draft records leaves none of them; the saved file has no newline before its first key, and loading it again leaves it as it is.
-
-- **[Proposal]** `src/store/project.rs`: a file with `leases`, `unreleased`, `unparked` and `runs` loses all four once the run-loop lands and keeps `usage` and `smoke`; an unknown key survives a load and save; a file over 1 MB logs its largest keys; an invalid file errors naming the path and is left as it was.
+- In the code (`src/store/project.rs`, `src/store/machine.rs`, `src/fs_util.rs`, `src/owed_file.rs`): the trim and the round trips, compact writing, and the owed files' save and reload.
+- **[Proposal]**, each with its line above: the 200-entry and 30-day limits of `ownFailures`; the one-time 24-hour `error` event; the 1,000-row log queue; the `.broken` copy; the over-1 MB warning.
 
 ## 5. Acceptance
 
-- Starting the new agent on Retaskable's own project logs the trim, and `state.json` drops from about 8 MB to under 1.5 MB.
+- Starting the agent on a file that has any dropped key logs the trim; on Retaskable's own project an 8 MB file drops to under 1.5 MB.
 - A week later the file hasn't grown beyond the computer's own state.
-- `npm test` passes.
-- **[Proposal]** After the run-loop lands, a `state.json` from today's agent has only `usage` and `smoke` after its first start, and stays under 100 KB over a week.
+- A restart while the store is unreachable keeps every owed entry in the tables that is inside its bound, and sends it when the store answers.
+- `cargo test` passes.
+
+System Design impact: none; this is a write-up, and no code changes.
+
+Quality rules touched: none.
