@@ -436,6 +436,18 @@ async fn serve(args: ServeArgs<'_>, env: &Env) -> Result<()> {
     if let Ok(own) = link::cloud_url(cfg, env, build) {
         view.item_commands.organisations.set_primary(&own);
     }
+    // Every store call carries a short-lived access token, swapped for the refresh token (link.ts `DeviceTokens`).
+    // Built and set as the STORE slot's primary here, before `link_clouds` runs: programs.md "One approval mints
+    // every program's sibling link" reuses this same live token through `view.item_commands.store.get()` to mint
+    // the Chat Agent's and CI runner's own sibling links, and must never race it with a second, independent
+    // refresher of the same rotating refresh token.
+    let store_tokens = Arc::new(link::DeviceTokens::new(
+        backlog::url(env),
+        link::BACKLOG_TARGET,
+        keychain.clone(),
+        retaskable_agent::http_client::build(Duration::from_secs(30)),
+    ));
+    view.item_commands.store.set_primary(store_tokens.clone());
     let connectors = link_clouds(&cloud_urls, &keychain, &http, &view, &exit, dir, version, env, &links);
     // Every one of the owner's projects is a stub here until it is cloned (eligible.rs).
     retaskable_agent::eligible::spawn(
@@ -477,14 +489,6 @@ async fn serve(args: ServeArgs<'_>, env: &Env) -> Result<()> {
         })
         .collect();
     let bug_version = connector::bug_link::bug_version(build, version, &std::env::current_dir().unwrap_or_default());
-    // Every store call carries a short-lived access token, swapped for the refresh token (link.ts `DeviceTokens`).
-    let store_tokens = Arc::new(link::DeviceTokens::new(
-        backlog::url(env),
-        link::BACKLOG_TARGET,
-        keychain.clone(),
-        retaskable_agent::http_client::build(Duration::from_secs(30)),
-    ));
-    view.item_commands.store.set_primary(store_tokens.clone());
     let access: Arc<dyn backlog::access::AccessTokens> = store_tokens.clone();
     let mode = orchestrator::driver::OrchestratorMode::read_and_log(env, is_release);
     let mode = orchestrator::driver::effective_mode(mode, &guard).await;

@@ -61,11 +61,29 @@ pub(crate) fn link_clouds(
     // than leaving a manual `retaskable-chat-agent link` as the only way on a computer with no window to auto-link it
     // itself (one-install.md section 3). Fire-and-forget, same as the backlog auto-link above: a failed or expired
     // code waits for the next start.
+    //
+    // programs.md "One approval mints every program's sibling link": `own` carries this computer's own, already-live
+    // access tokens (the connector's for retaskable.com, `main.rs`'s `store_tokens` for the store, set as each
+    // slot's primary before this runs) so both `auto_link` and the CI runner's own mint below can ask for a sibling
+    // with no person in the loop, ahead of (for the Chat Agent) or instead of (for the CI runner) a device flow.
+    let own = program_link::RootLinks {
+        cloud: view.item_commands.cloud.get(),
+        store: view.item_commands.store.get(),
+    };
     if matches!(keychain.get(&backlog_url), Ok(Some(_))) {
-        let (dir, env, version) = (dir.to_path_buf(), env.clone(), version.to_string());
+        let (chat_dir, chat_env, chat_version, chat_own) =
+            (dir.to_path_buf(), env.clone(), version.to_string(), own.clone());
         tokio::spawn(async move {
-            if let Err(e) = program_link::auto_link(&program_link::CHAT, &dir, &env, &version).await {
+            if let Err(e) =
+                program_link::auto_link(&program_link::CHAT, &chat_dir, &chat_env, &chat_version, &chat_own).await
+            {
                 tracing::warn!("Couldn't link the Chat Agent: {e:#}");
+            }
+        });
+        let (ci_dir, ci_env) = (dir.to_path_buf(), env.clone());
+        tokio::spawn(async move {
+            if let Err(e) = program_link::mint_silently(&program_link::CI, &ci_dir, &ci_env, &own).await {
+                tracing::warn!("Couldn't mint the CI runner's link: {e:#}");
             }
         });
     }
