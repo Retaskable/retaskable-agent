@@ -216,6 +216,10 @@ impl DraftHost for ClaudeDrafts {
         land::pr_state(&self.env.gh(), Path::new(&project.repo_path), pr)
     }
 
+    fn branch_gone(&self, project: &ProjectConfig, branch: &str) -> Result<bool> {
+        land::branch_gone(crate::git_bin::program(), Path::new(&project.repo_path), branch)
+    }
+
     fn rebase(&self, project: &ProjectConfig, id: &str, branch: &str) -> Result<bool> {
         let dir = self.prepare(project, id, branch)?;
         land::rebase(crate::git_bin::program(), &dir, branch, &project.base_branch)

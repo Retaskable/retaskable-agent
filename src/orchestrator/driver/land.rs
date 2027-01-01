@@ -19,6 +19,7 @@ use super::drafts::{DraftHost, DraftJob, claim_agent, rebase_request};
 use super::start_gate::StartGate;
 use super::{ProjectLoop, Shared};
 use crate::backlog::Client;
+use crate::backlog::Draft;
 use crate::backlog::drafts::{DraftReport, TakenDraft};
 use crate::backlog::revise::Owed;
 use crate::config::ProjectConfig;
@@ -445,19 +446,38 @@ async fn merged(ctx: &Ctx, id: String, taken: &TakenDraft) -> Landed {
     }
 }
 
+/// Why a plan waiting for approval ended on the code host rather than by a press here (`settle_landed`,
+/// `settle_branch_gone`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Settled {
+    /// Its pull request merged: ends as this agent's own merge does.
+    Merged,
+    /// Its pull request closed without merging.
+    PrClosed,
+    /// No pull request was ever recorded for it, and its branch is gone too.
+    BranchGone,
+}
+
 /// A plan a person merged or closed on the code host while it waited for approval (the TS agent's `draftsLanded`):
-/// merged, it ends as one this agent merged does (`merged`), and closed, as a Discard does (`discarded`, the pull request
-/// already being closed). Taking the draft is the lock: it was found held by no computer, and the store hands it to the
-/// first to take it.
-async fn landed(ctx: Ctx, id: String, state: PrState, taken: TakenDraft) -> Option<Landed> {
-    if state == PrState::Merged {
+/// merged, it ends as one this agent merged does (`merged`), and closed (or abandoned with no pull request ever
+/// opened), as a Discard does (`discarded`, the pull request already being closed), with a line on its timeline
+/// saying why, since nobody pressed it here. Taking the draft is the lock: it was found held by no computer, and the
+/// store hands it to the first to take it.
+async fn landed(ctx: Ctx, id: String, how: Settled, taken: TakenDraft) -> Option<Landed> {
+    if how == Settled::Merged {
         return Some(merged(&ctx, id, &taken).await);
     }
     let (host, project, draft_id) = (ctx.host.clone(), ctx.project.clone(), id.clone());
     let _ = tokio::task::spawn_blocking(move || host.remove(&project, &draft_id)).await;
+    let summary = match how {
+        Settled::PrClosed => "Pull request closed on the code host.",
+        Settled::BranchGone => "Branch deleted on the code host, with no pull request.",
+        Settled::Merged => unreachable!("merged is handled above"),
+    };
     let report = DraftReport {
         status: Some("discarded".into()),
         detail: Some("discarded".into()),
+        summary: Some(summary.into()),
         ..Default::default()
     };
     ctx.items.remove(&id);
@@ -544,7 +564,13 @@ impl ProjectLoop {
             let waiting = row.status.as_deref() == Some("needs_person")
                 && row.detail.as_deref() == Some("awaiting_approval")
                 && row.held_by.is_none();
-            let Some(pr) = row.pr_url.as_deref().and_then(pr_number).filter(|_| waiting) else {
+            if !waiting {
+                continue;
+            }
+            let Some(pr) = row.pr_url.as_deref().and_then(pr_number) else {
+                // No pull request was ever recorded for this plan: the only thing left to notice is its branch gone
+                // too, abandoned by hand rather than through a press here.
+                self.settle_branch_gone(host, shared, repo, &token, row, wait).await;
                 continue;
             };
             // A person's Approve on the site is kept on the draft, not sent to a computer: it is queued here as the press
@@ -596,7 +622,12 @@ impl ProjectLoop {
                     continue;
                 }
             };
-            let word = if state == PrState::Merged { "merged" } else { "closed" };
+            let how = if state == PrState::Merged {
+                Settled::Merged
+            } else {
+                Settled::PrClosed
+            };
+            let word = if how == Settled::Merged { "merged" } else { "closed" };
             tracing::info!(
                 "{}: draft {}'s pull request was {word} while it waited for approval",
                 self.id,
@@ -605,8 +636,59 @@ impl ProjectLoop {
             let ctx = self.land_ctx(repo, &token, &taken.token, host, wait, None);
             self.landing
                 .tasks
-                .push(kicking(shared, landed(ctx, row.id, state, taken)));
+                .push(kicking(shared, landed(ctx, row.id, how, taken)));
         }
+    }
+
+    /// A plan waiting for approval whose drafter never got as far as a pull request (`Draft::pr_url` empty): the
+    /// only thing left to notice is its branch gone too (`DraftHost::branch_gone`, `git ls-remote`), abandoned by
+    /// hand rather than through a press here. One with no branch recorded either, or whose branch is still there, is
+    /// left as it is; a host that can't tell leaves it for the next look, same as a pull request `gh` can't read.
+    async fn settle_branch_gone(
+        &mut self,
+        host: &Arc<dyn DraftHost>,
+        shared: &Shared<'_>,
+        repo: u64,
+        token: &str,
+        row: Draft,
+        wait: Duration,
+    ) {
+        let Some(branch) = row.branch.clone() else { return };
+        let (h, project, b) = (host.clone(), self.project.clone(), branch);
+        let gone = match tokio::task::spawn_blocking(move || h.branch_gone(&project, &b)).await {
+            Ok(Ok(gone)) => gone,
+            Ok(Err(e)) => {
+                tracing::warn!(
+                    "{}: checking whether draft {}'s branch is gone failed, trying again later: {e:#}",
+                    self.id,
+                    row.id
+                );
+                return;
+            }
+            Err(_) => return,
+        };
+        if !gone {
+            return;
+        }
+        let agent = claim_agent(shared.links, &self.project);
+        let taken = match self.client.draft_take(repo, Some(token), &row.id, &agent).await {
+            Ok(taken) => taken,
+            // Someone else took it (or it moved on): they end it.
+            Err(e) => {
+                tracing::warn!("{}: couldn't take draft {} whose branch was gone: {e}", self.id, row.id);
+                self.store_failure("draft_take", &row.id, &e).await;
+                return;
+            }
+        };
+        tracing::info!(
+            "{}: draft {}'s branch was deleted with no pull request while it waited for approval",
+            self.id,
+            row.id
+        );
+        let ctx = self.land_ctx(repo, token, &taken.token, host, wait, None);
+        self.landing
+            .tasks
+            .push(kicking(shared, landed(ctx, row.id, Settled::BranchGone, taken)));
     }
 
     /// Asks for a look at the waiting plans when a fetch moved `origin/<default>`: a plan a person merged by hand is on main by

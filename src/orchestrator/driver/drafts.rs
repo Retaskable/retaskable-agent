@@ -89,6 +89,12 @@ pub trait DraftHost: Send + Sync {
     fn pr_state(&self, _project: &ProjectConfig, _pr: u64) -> Result<crate::drafts::land::PrState> {
         anyhow::bail!("this host can't read a pull request's state")
     }
+    /// Whether `branch` is gone from the code host (`git ls-remote`), for a plan waiting for approval with no pull
+    /// request ever recorded (`driver::land::settle_branch_gone`). A host that can't tell says so, so nothing is
+    /// discarded on a guess.
+    fn branch_gone(&self, _project: &ProjectConfig, _branch: &str) -> Result<bool> {
+        anyhow::bail!("this host can't tell whether a branch is gone")
+    }
     /// Fetches the project's remote, so the merge is seen.
     fn fetch(&self, project: &ProjectConfig) -> Result<()>;
     /// The commit `origin/<default>` is at in the clone (no network), to see a fetch move it; none: only the timed look happens.
