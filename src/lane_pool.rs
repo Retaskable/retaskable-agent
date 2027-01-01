@@ -79,6 +79,8 @@ pub struct LanePool {
     /// How much of the 5-hour window is used, in percent; `None` until it's known (then every lane takes work).
     used_pct: Option<f64>,
     held: BTreeMap<u32, Holder>,
+    /// Lanes past `lanes` that the start left in place, as they may hold work ([`crate::lanes::ensure`]).
+    kept: BTreeSet<u32>,
     /// The lane each piece's last run took here, by project and piece: in memory only, never sent or saved.
     run_lanes: BTreeMap<(String, String), u32>,
     /// The piece whose run last took each lane here, by lane: the one a Play of the lane's build is for. In memory only.
@@ -139,11 +141,16 @@ impl LanePool {
         self.rules.scaling.is_some() && k > self.limit() && !self.rules.other_engine_lanes.contains(&k)
     }
 
+    /// Never gives a session one of these lanes.
+    pub fn keep(&mut self, lanes: impl IntoIterator<Item = u32>) {
+        self.kept.extend(lanes);
+    }
+
     /// The added lane the next expert session takes (docs/specs/expert-chat.md "the added lane"): the lowest free one
     /// past the computer's own `lanes`. There is no cap on them, so there always is one.
     pub fn added_lane(&self) -> u32 {
         (self.rules.lanes + 1..)
-            .find(|k| !self.held.contains_key(k))
+            .find(|k| !self.held.contains_key(k) && !self.kept.contains(k))
             .expect("a lane past those held")
     }
 
