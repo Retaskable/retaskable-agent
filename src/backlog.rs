@@ -290,6 +290,10 @@ pub struct Draft {
     /// The computer holding the draft (a lease on it); `None` for one no computer holds.
     #[serde(default)]
     pub held_by: Option<Value>,
+    /// A person's Approve on the site (`draft_approve`, `{ by, at }`), kept on the draft until a computer takes it
+    /// (`draft_take` clears it); `None` for one nobody approved.
+    #[serde(default)]
+    pub approved: Option<Value>,
     /// What it started from: `{ trial: true }` for /start's trial change, a note, the chat that asked.
     #[serde(default)]
     pub intake: Option<Value>,

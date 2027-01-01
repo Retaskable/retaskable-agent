@@ -506,7 +506,8 @@ impl ProjectLoop {
 
     /// Every [`Landing::look_every`], looks at the pull request of each plan waiting for approval that no computer holds:
     /// one a person merged on the code host is taken (`draft_take`, the lock) and ends as a merged one does, so the
-    /// item it revises goes back to the queue; one closed there is `discarded`. A store that can't be asked leaves it for
+    /// item it revises goes back to the queue; one closed there is `discarded`; one a person approved on the site is queued
+    /// as an Approve press, its pull request not read. A store that can't be asked leaves it for
     /// the next pass (nothing is taken meanwhile, the outage rule), and a pull request that can't be read is looked at
     /// again later. Paused or not, in both modes.
     async fn settle_landed(&mut self, host: &Arc<dyn DraftHost>, shared: &Shared<'_>, wait: Duration) {
@@ -544,6 +545,16 @@ impl ProjectLoop {
             let Some(pr) = row.pr_url.as_deref().and_then(pr_number).filter(|_| waiting) else {
                 continue;
             };
+            // A person's Approve on the site is kept on the draft, not sent to a computer: it is queued here as the press
+            // was, and `land_drafts` takes it this pass (`draft_take` clears the yes, so it is queued once).
+            if row.approved.is_some() {
+                tracing::info!("{}: draft {} was approved on the site", self.id, row.id);
+                shared.links.item_commands.push_draft(DraftCommand::Approve {
+                    project: self.id.clone(),
+                    draft: row.id,
+                });
+                continue;
+            }
             let (h, project) = (host.clone(), self.project.clone());
             let state = match tokio::task::spawn_blocking(move || h.pr_state(&project, pr)).await {
                 Ok(Ok(PrState::Open)) | Err(_) => continue,
