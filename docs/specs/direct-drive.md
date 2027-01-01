@@ -53,13 +53,22 @@ A project whose settings leave merging to a person keeps that: the ticket waits 
 
 ## 5. Restarts and the usage limit
 
-What a ticket was asked and what its running turn is about are kept in the project's data folder (`drives/<id>.json`). After a restart the agent has its open tickets again by asking the store which are its own, on the branch as pushed or left in the repo, and a turn that was cut off goes on. One the person stopped stays stopped. One that asked something still asks it, with the answers to pick from, after a restart and after its lane is freed. A turn the usage limit cut goes on once the limit lifts.
+What a ticket was asked and what its running turn is about are kept in the project's data folder (`drives/<id>.json`). After a restart the agent has its open tickets again by asking the store which are its own (and asks again every half minute, for one moved here: section 6b), on the branch as pushed or left in the repo, and a turn that was cut off goes on. A ticket runs on the engine and model the store keeps on it (picked at its start, or by a move); when the store names none, on what its transcripts here say it started on. One the person stopped stays stopped. One that asked something still asks it, with the answers to pick from, after a restart and after its lane is freed. A turn the usage limit cut goes on once the limit lifts.
 
 ## 6. The end
 
 - When the store says the ticket is finished (it merged, or was skipped), the session lets go of its lane. Nothing on the host is touched.
 - Handed over (`drive_hand_over`), it pushes its branch first.
 - Dropped, the ticket is skipped, and the branch is deleted on the host, which closes its change. Not while the change is being opened.
+- Moved to another of the person's computers: section 6b.
+
+## 6b. Moved to another computer
+
+Retaskable.com's `drive_move` (its direct-drive.md section 3.7) names another of the person's computers on the ticket: `directDrive.machine` changes, its `agentId` goes until that computer's next `drive_take`, the ticket's own `engine` and `model` say what it runs on there, a turn under way is ended `interrupted` by the store, and the messages this computer had taken from the queue are queued again. The site tells no agent; each learns from the store.
+
+- **The computer it left** learns on a turn the store refuses as "driven on <computer>", or on a read of the ticket naming another computer (the open changes' read every ten seconds, or the listing below). Nothing is done while a turn runs: the store has ended it, and the beat cuts it here first. Then the session parks as a rest does (section 6, handed over): the branch is pushed, not forced, and the push failing keeps the session so it is tried again; the store is told (`drive_let_go`), since it holds the other computer's first turn until then (2 minutes at most); the lane is freed; the session is forgotten and its kept file deleted. Its queue rows are the other computer's now, so `expert_queue_clear` is never sent: only this computer's hold on them goes. In the source root nothing is pushed and nothing is deleted. The transcript stays on disk.
+- **The computer it went to** lists the project's tickets every half minute (the restart's read of section 5, no longer once) and takes in each open one that names it and isn't here yet, as after a restart: on the branch as last pushed, with the open change's commit, and a fresh engine session, told it is a new session (`pick_up::first_message`). The person's next message to it takes it in at once (`pick_up`). What the person first asked is the ticket's title here, since the kept file is the other computer's; the messages queued again come with it.
+- A row naming no computer (an older store's) moves nothing.
 
 ## 6a. In the source root ("No session")
 

@@ -7,7 +7,7 @@
 //! (`plan_items.rs`, on every merge path) and the store is told it's `merged`. When the pattern only
 //! opens the pull request, Approve merges nothing (the draft waits for **Merge into main**), and any merge error
 //! puts the draft back to waiting for approval with the reason in its report.
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -71,6 +71,8 @@ pub(super) struct Landing {
     main_seen: Option<String>,
     main_read: Option<Instant>,
     pub(super) main_read_every: Duration,
+    /// Approved plans left in the store until the store's numbers are known, each logged once.
+    approved_waiting: BTreeSet<String>,
 }
 
 impl Landing {
@@ -546,7 +548,19 @@ impl ProjectLoop {
                 continue;
             };
             // A person's Approve on the site is kept on the draft, not sent to a computer: it is queued here as the press
-            // was, and `land_drafts` takes it this pass (`draft_take` clears the yes, so it is queued once).
+            // was, and `land_drafts` takes it this pass (`draft_take` clears the yes, so it is queued once). Until the store's
+            // numbers are known `land` would drop it after the take, losing the yes: it is left in the store and looked at again.
+            if row.approved.is_some() && self.project.tuning.store.is_none() {
+                if self.landing.approved_waiting.insert(row.id.clone()) {
+                    tracing::info!(
+                        "{}: draft {} was approved on the site; waiting for the store's numbers",
+                        self.id,
+                        row.id
+                    );
+                }
+                self.landing.look_soon = true;
+                continue;
+            }
             if row.approved.is_some() {
                 tracing::info!("{}: draft {} was approved on the site", self.id, row.id);
                 shared.links.item_commands.push_draft(DraftCommand::Approve {

@@ -273,6 +273,16 @@ impl<S: QueueOps> ExpertQueue<S> {
         self.flush().await;
     }
 
+    /// Lets go of the session's rows without touching the store's: another computer drives the ticket now (direct-drive.md
+    /// section 6b), and the store queued again what this one held.
+    pub fn let_go(&self, item: &str) {
+        let mut s = self.state();
+        release(&mut s, item, None);
+        s.notes.remove(item);
+        s.unsent.remove(item);
+        s.owed.remove(item);
+    }
+
     /// The Claude Code session this one continues, when it does.
     pub fn continued_from(&self, item: &str) -> Option<ExpertFrom> {
         self.state().notes.get(item).cloned()
