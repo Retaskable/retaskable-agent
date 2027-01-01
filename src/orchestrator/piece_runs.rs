@@ -138,10 +138,7 @@ impl PieceStarter {
             data_dir: self.data_dir.clone(),
             project,
             bin: placement.bin,
-            gh: self
-                .env
-                .get("RETASKABLE_GH")
-                .map_or_else(|| PathBuf::from("gh"), PathBuf::from),
+            gh: self.env.gh(),
             max_turns: self.max_turns,
             lane,
             token: request.token.clone(),

@@ -43,14 +43,6 @@ impl ClaudeDrafts {
     }
 }
 
-impl ClaudeDrafts {
-    fn gh(&self) -> PathBuf {
-        self.env
-            .get("RETASKABLE_GH")
-            .map_or_else(|| PathBuf::from("gh"), PathBuf::from)
-    }
-}
-
 impl DraftHost for ClaudeDrafts {
     fn prepare(&self, project: &ProjectConfig, id: &str, branch: &str) -> Result<PathBuf> {
         draft_worktree::create(
@@ -184,7 +176,7 @@ impl DraftHost for ClaudeDrafts {
     ) -> Result<publish::Published> {
         publish::publish(
             crate::git_bin::program(),
-            &self.gh(),
+            &self.env.gh(),
             dir,
             branch,
             &project.base_branch,
@@ -205,7 +197,7 @@ impl DraftHost for ClaudeDrafts {
         } else {
             land::workflow(project).method_flag
         };
-        let (gh, dir) = (self.gh(), Path::new(&project.repo_path));
+        let (gh, dir) = (self.env.gh(), Path::new(&project.repo_path));
         // `squash` is only ever a person's Merge into main (`driver/land.rs`): it goes in as the head stood a moment
         // ago, so a push since then is refused. The TS agent's `mergeForPerson` passes none (`merge.ts:318`).
         let head = if squash {
@@ -217,11 +209,11 @@ impl DraftHost for ClaudeDrafts {
     }
 
     fn close(&self, project: &ProjectConfig, pr: u64) -> Result<()> {
-        land::close_pr(&self.gh(), Path::new(&project.repo_path), pr)
+        land::close_pr(&self.env.gh(), Path::new(&project.repo_path), pr)
     }
 
     fn pr_state(&self, project: &ProjectConfig, pr: u64) -> Result<land::PrState> {
-        land::pr_state(&self.gh(), Path::new(&project.repo_path), pr)
+        land::pr_state(&self.env.gh(), Path::new(&project.repo_path), pr)
     }
 
     fn rebase(&self, project: &ProjectConfig, id: &str, branch: &str) -> Result<bool> {
