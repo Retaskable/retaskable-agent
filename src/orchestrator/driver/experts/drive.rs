@@ -837,6 +837,10 @@ pub(super) async fn poll(cx: &Cx<'_>, ex: &mut Experts, pool: &mut LanePool) {
         if over == Over::Moved {
             // Its queued messages are the other computer's now: only this one's hold on them goes.
             cx.queue.let_go(&id);
+            // Untold, the other computer begins after two minutes.
+            if let Err(e) = cx.client.drive_let_go(cx.repo, Some(cx.token), &id).await {
+                tracing::warn!("{}: Direct Drive {id}: couldn't say its work is pushed: {e}", cx.id);
+            }
         } else {
             cx.queue.clear(&id).await;
         }

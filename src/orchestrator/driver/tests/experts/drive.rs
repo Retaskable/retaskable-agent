@@ -314,6 +314,7 @@ async fn a_ticket_moved_away_pushes_its_work_and_goes_leaving_its_queue_rows() {
         x.st.args("expert_queue_clear").is_empty(),
         "the queue rows are the other computer's now"
     );
+    assert_eq!(x.st.args("drive_let_go"), [json!({ "id": TICKET })]);
 }
 
 #[tokio::test]
