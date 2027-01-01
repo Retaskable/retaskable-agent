@@ -200,7 +200,7 @@ async fn a_row_held_before_a_restart_counts_toward_the_cap_too() {
 }
 
 #[test]
-fn a_computer_says_why_it_takes_nothing_paused_first_then_signed_out_then_out_of_time() {
+fn a_computer_says_why_it_takes_nothing_signed_out_first_then_out_of_time_never_held() {
     let out = Some(OutOfTime { until_ms: Some(9) });
     let at = |paused, signed_out, out_of_time| {
         Gates {
@@ -211,7 +211,8 @@ fn a_computer_says_why_it_takes_nothing_paused_first_then_signed_out_then_out_of
         }
         .block()
     };
-    assert_eq!(at(true, true, out).why, Some("paused"));
+    // Held (`paused`) is never reported: the site's INTENT_BLOCKS dropped it.
+    assert_eq!(at(true, true, out).why, Some("signed_out"));
     assert_eq!(at(false, true, out).why, Some("signed_out"));
     assert_eq!(
         at(false, false, out),
@@ -220,7 +221,15 @@ fn a_computer_says_why_it_takes_nothing_paused_first_then_signed_out_then_out_of
             until_ms: Some(9)
         }
     );
+    assert_eq!(
+        at(true, false, out),
+        Block {
+            why: Some("out_of_time"),
+            until_ms: Some(9)
+        }
+    );
     assert_eq!(at(false, false, None), Block::default());
+    assert_eq!(at(true, false, None), Block::default());
 }
 
 #[tokio::test(start_paused = true)]
@@ -234,7 +243,8 @@ async fn a_pass_that_reports_tells_the_store_why_after_listing_and_one_that_does
         ..Default::default()
     };
     p.pass_gated(&store_of(&fake), &paused, || 0).await;
-    assert_eq!(fake.log(), ["list ask", "seen paused null"]);
+    // Held still takes no work that starts work, but `intent_seen` says nothing for it any more: the same as free.
+    assert_eq!(fake.log(), ["list ask", "seen - null"]);
     let limit = Gates {
         out_of_time: Some(OutOfTime { until_ms: Some(5000) }),
         report: true,

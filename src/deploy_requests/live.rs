@@ -12,7 +12,6 @@ use crate::backlog::Client;
 use crate::backlog::access::{self, AccessTokens};
 use crate::backlog::deploy::{DeployKind, DeployRequest, Finish};
 use crate::config::ProjectConfig;
-use crate::view::{PauseState, StorePause, StorePauseState};
 
 /// The kinds this computer can run: the hosting read, the go-live item, promote and the TestFlight build. A kind joins
 /// it when its runner is ported, with its arm in [`Live::run`]; `can` then holds it to what it needs (a TestFlight build
@@ -23,12 +22,6 @@ pub const PORTED: &[DeployKind] = &[
     DeployKind::Promote,
     DeployKind::TestflightBuild,
 ];
-
-/// Kinds a paused project neither builds nor pushes (`testflight_build` and `promote`): the rest are reads and the
-/// go-live item.
-pub fn waits_while_paused(kind: DeployKind) -> bool {
-    matches!(kind, DeployKind::TestflightBuild | DeployKind::Promote)
-}
 
 /// The real thing, for one project.
 pub struct Live {
@@ -42,8 +35,6 @@ pub struct Live {
     pub access: Arc<dyn AccessTokens>,
     pub client: Client,
     pub repo_id: Mutex<Option<u64>>,
-    pub paused: PauseState,
-    pub store_paused: StorePauseState,
 }
 
 impl Live {
@@ -86,11 +77,6 @@ impl Live {
             log.flush(&self.client, repo, &token, now).await;
         }
     }
-
-    pub(super) fn paused(&self) -> bool {
-        let id = self.project.id_or_derived();
-        self.paused.reason(&id).is_some() || matches!(self.store_paused.get(&id), StorePause::Paused(_))
-    }
 }
 
 impl Deps for Live {
@@ -115,7 +101,6 @@ impl Deps for Live {
             return false;
         }
         PORTED.contains(&r.kind)
-            && !(waits_while_paused(r.kind) && self.paused())
             && !self.project.github_repo.is_empty()
             && !self.project.repo_path.is_empty()
             && self.linked()
@@ -188,8 +173,6 @@ pub struct SpawnArgs<'a> {
     pub projects: &'a [ProjectConfig],
     pub backlog_url: &'a str,
     pub access: &'a Arc<dyn AccessTokens>,
-    pub paused: &'a PauseState,
-    pub store_paused: &'a StorePauseState,
     pub machine: String,
     /// The store socket's wake-ups: a push naming `deploy_requests` lists the requests at once.
     pub wakes: &'a crate::work_signal::WorkSignals,
@@ -215,8 +198,6 @@ pub fn spawn_all(args: SpawnArgs) {
             access: args.access.clone(),
             client: Client::with_access(args.backlog_url, args.access.clone()),
             repo_id: Mutex::new(crate::store::saved_repo_id(&project_dir, &project.github_repo)),
-            paused: args.paused.clone(),
-            store_paused: args.store_paused.clone(),
         };
         let wake = args
             .wakes

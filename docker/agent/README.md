@@ -72,9 +72,9 @@ From a checkout of this repo, at its root, add `--build` (or run `docker compose
    `RETASKABLE_TRUST_DOCKER_HOST=1`, so the page listens on `0.0.0.0` inside it and counts Docker's gateway (the host)
    as this computer ([agent-settings.md](../../docs/specs/agent-settings.md) section 4.4). Never publish the port on another address.
 
-6. Resume it from the site, or from this computer's page, when it is ready to take work. A restart afterwards does
-   not pause it again; a project linked later starts paused too (`RETASKABLE_START_PAUSED`, agent-settings.md
-   section 3.4).
+6. Every project this computer is eligible for starts working the moment it is linked or restarted; there is no
+   pause any more ([agent-settings.md](../../docs/specs/agent-settings.md) section 3.4). Un-approve an item on
+   retaskable.com to hold work on it instead.
 
 ## Stop it
 
@@ -93,7 +93,7 @@ then `docker compose up -d` for the published image, or, from source, pull this 
 
 | Volume | Mounted at | Holds |
 |---|---|---|
-| `data` | `/data` | the data folder: `config.json` (with the saved secrets, encrypted), `secrets.key`, `start-paused.json`, link credentials, events |
+| `data` | `/data` | the data folder: `config.json` (with the saved secrets, encrypted), `secrets.key`, link credentials, events |
 | `work` | `/work` | every project's checkout and lane worktrees |
 | `claude` | `/home/node/.claude` | Claude Code's settings and sign-in |
 | `gh` | `/home/node/.config/gh` | `gh`'s settings |

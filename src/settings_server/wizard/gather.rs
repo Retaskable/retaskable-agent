@@ -113,10 +113,7 @@ impl SettingsServer {
             on_computer: add
                 .projects()
                 .into_iter()
-                .map(|(id, repo)| {
-                    let paused = self.agent_view().and_then(|v| v.paused.reason(&id));
-                    ProjectRow { id, repo, paused }
-                })
+                .map(|(id, repo)| ProjectRow { id, repo })
                 .collect(),
             ..ProjectFacts::default()
         };

@@ -195,7 +195,7 @@ fn the_busy_snapshot_names_each_block_the_hub_keeps() {
 #[test]
 fn a_patch_and_the_messages_of_the_other_jobs_pass_what_the_hub_checks() {
     check(
-        &json!({ "type": "patch", "patch": { "orchestrator": { "status": "paused" },
+        &json!({ "type": "patch", "patch": { "orchestrator": { "status": "starting" },
         "removed": { "items": ["i1"], "sessions": [], "drafts": [] } } }),
     )
     .unwrap();

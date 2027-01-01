@@ -1,7 +1,7 @@
 //! `facts_get`: the project's facts, one row per kind (spec 03.16). The store answers a map of
 //! `{ kind: { kind, data, updatedAt, by, machine? } }`, leaving out a kind with no row. Beside it, what the
-//! puller and the ideas path read and send: the project's pause (`pause_get`), the company's audiences and
-//! `draft_queue`. Every failure is a `BacklogError`, never an empty answer.
+//! puller and the ideas path read and send: the company's audiences and `draft_queue`. Every failure is a
+//! `BacklogError`, never an empty answer.
 
 use std::collections::BTreeMap;
 
@@ -55,29 +55,6 @@ pub struct QueuedDraft {
     pub chore: Option<String>,
 }
 
-/// What `pause_get {}` says: the project's own pause, for every computer on it. Spend is this computer's own
-/// (the machine store), not the store's.
-#[derive(Debug, Clone, Default, PartialEq)]
-pub struct ProjectFacts {
-    pub paused: bool,
-    /// Who paused it and why ("Paused by @james for everyone: before the demo").
-    pub paused_reason: Option<String>,
-}
-
-/// The store's `ProjectPause` (`{ by, at, reason }`), `null` when not paused.
-#[derive(Deserialize)]
-struct PauseGet {
-    #[serde(default)]
-    paused: Option<PauseBy>,
-}
-
-#[derive(Deserialize)]
-struct PauseBy {
-    by: String,
-    #[serde(default)]
-    reason: Option<String>,
-}
-
 /// What `draft_queue` answers: `{ draft: { id }, joined? }` (a request on a card that already has a change waiting
 /// joins it). A bare `{ id }` is read too.
 #[derive(Deserialize)]
@@ -123,21 +100,6 @@ impl Client {
         self.op::<Value>(repo_id, token, "fact_set", args, "fact")
             .await
             .map(|_| ())
-    }
-
-    /// `pause_get {}`: whether the project is paused for everyone, which gates new work and asks.
-    pub async fn project_facts(&self, repo_id: u64, token: Option<&str>) -> Result<ProjectFacts, BacklogError> {
-        let got: PauseGet = self.op(repo_id, token, "pause_get", json!({}), "pause").await?;
-        Ok(match got.paused {
-            None => ProjectFacts::default(),
-            Some(p) => ProjectFacts {
-                paused: true,
-                paused_reason: Some(match p.reason.filter(|r| !crate::text::is_blank(r)) {
-                    Some(reason) => format!("Paused by @{} for everyone: {reason}", p.by),
-                    None => format!("Paused by @{} for everyone", p.by),
-                }),
-            },
-        })
     }
 
     /// `facts_get { kinds: ["audiences"] }`: the company's audiences (the starters when it has no row yet).

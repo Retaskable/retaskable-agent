@@ -24,44 +24,6 @@ fn view(projects: Vec<ProjectView>) -> AgentView {
 }
 
 #[test]
-fn pause_state_sets_replaces_and_clears_a_projects_reason() {
-    let p = PauseState::default();
-    assert_eq!(p.reason("a"), None);
-    p.set("a", Some("lunch".into()));
-    assert_eq!(p.reason("a").as_deref(), Some("lunch"));
-    assert_eq!(p.reason("b"), None);
-    p.set("a", Some("meeting".into()));
-    assert_eq!(p.reason("a").as_deref(), Some("meeting"));
-    p.set("a", None);
-    assert_eq!(p.reason("a"), None);
-}
-
-#[test]
-fn pause_state_notifies_subscribers_only_of_real_changes() {
-    let p = PauseState::default();
-    let mut rx = p.subscribe();
-    p.set("a", Some("x".into()));
-    assert!(rx.has_changed().unwrap());
-    rx.borrow_and_update();
-    p.set("a", Some("x".into()));
-    assert!(!rx.has_changed().unwrap(), "same reason is no change");
-    p.set("b", None);
-    assert!(!rx.has_changed().unwrap(), "resuming an unpaused project is no change");
-    p.set("a", None);
-    assert!(rx.has_changed().unwrap());
-}
-
-#[test]
-fn pause_states_compare_by_content() {
-    let (a, b) = (PauseState::default(), PauseState::default());
-    assert_eq!(a, b);
-    a.set("p", Some("r".into()));
-    assert_ne!(a, b);
-    b.set("p", Some("r".into()));
-    assert_eq!(a, b);
-}
-
-#[test]
 fn keys_are_the_project_ids_or_the_agents_own_before_setup() {
     assert_eq!(view(vec![]).keys(), vec![String::new()]);
     assert_eq!(view(vec![project("a", "o/a"), project("b", "o/b")]).keys(), ["a", "b"]);
@@ -130,13 +92,11 @@ fn snapshot_before_setup_says_setup() {
 }
 
 #[test]
-fn snapshot_reports_the_pause_reason_or_the_default_one() {
+fn snapshot_reports_starting_with_the_default_reason_before_the_loop_runs() {
     let v = view(vec![project("a", "o/a")]);
     let orch = |v: &AgentView| v.snapshot("a", Path::new("."))["state"]["orchestrator"].clone();
-    assert_eq!(orch(&v)["status"], "paused");
-    assert_eq!(orch(&v)["pausedReason"], NO_WORK_YET);
-    v.paused.set("a", Some("Paused from the site".into()));
-    assert_eq!(orch(&v)["pausedReason"], "This computer is paused");
+    assert_eq!(orch(&v)["status"], "starting");
+    assert_eq!(orch(&v)["reason"], NO_WORK_YET);
 }
 
 fn reporting_view() -> AgentView {
@@ -250,8 +210,8 @@ fn main_playing_is_true_while_play_main_runs() {
 fn snapshot_reporting_gives_the_orchestrator_status_from_the_loop() {
     let v = reporting_view();
     let orch = |v: &AgentView| v.snapshot("a", Path::new("."))["state"]["orchestrator"].clone();
-    assert_eq!(orch(&v)["pausedReason"], NO_WORK_YET, "no loop running");
-    assert_eq!(orch(&v)["status"], "paused");
+    assert_eq!(orch(&v)["reason"], NO_WORK_YET, "no loop running");
+    assert_eq!(orch(&v)["status"], "starting");
     v.live.register("a");
     v.live.set_concurrency(3);
     assert_eq!(
@@ -267,13 +227,6 @@ fn snapshot_reporting_gives_the_orchestrator_status_from_the_loop() {
         (&o["status"], o["resetsAt"].is_string()),
         (&json!("waiting_for_limit"), true)
     );
-    v.paused.set("a", Some("Paused from the site".into()));
-    let o = orch(&v);
-    assert_eq!(
-        (&o["status"], &o["pausedReason"]),
-        (&json!("paused"), &json!("This computer is paused"))
-    );
-    v.paused.set("a", None);
     v.live.set_limit("a", None);
     assert_eq!(
         v.snapshot("", Path::new("."))["state"]["orchestrator"]["status"],
@@ -439,49 +392,6 @@ fn snapshot_carries_commands_waiting_only_while_one_waits() {
     assert_eq!(waiting(), None, "approved");
 }
 
-fn pause_block(live: bool, store: StorePause, computer: bool) -> Value {
-    let v = reporting_view();
-    if live {
-        v.live.register("a");
-    }
-    v.store_paused.set("a", store);
-    v.paused
-        .set("a", computer.then(|| "Paused from retaskable.com by sam".to_string()));
-    v.snapshot("a", Path::new("."))["state"]["orchestrator"].clone()
-}
-
-#[test]
-fn shared_pause_reports_which_pause_is_on_in_both_blocks() {
-    let words = || StorePause::Paused("Paused by @james for everyone".into());
-    for live in [true, false] {
-        let reason = |b: Value| b["pausedReason"].clone();
-        assert_eq!(
-            reason(pause_block(live, words(), false)),
-            "Paused by @james for everyone"
-        );
-        assert_eq!(
-            reason(pause_block(live, StorePause::NotPaused, true)),
-            "This computer is paused"
-        );
-        assert_eq!(
-            reason(pause_block(live, words(), true)),
-            "Paused by @james for everyone"
-        );
-        assert_eq!(
-            reason(pause_block(live, StorePause::Unknown, true)),
-            "This computer is paused"
-        );
-        let neither = pause_block(live, StorePause::NotPaused, false);
-        let unknown = pause_block(live, StorePause::Unknown, false);
-        assert_eq!(neither, unknown, "an unknown store pause alone isn't paused");
-        if live {
-            assert_eq!(neither["status"], "running");
-        } else {
-            assert_eq!(reason(neither), NO_WORK_YET);
-        }
-    }
-}
-
 fn item_play(project: &str, lane: u32) -> ItemCommand {
     ItemCommand::Play {
         project: project.into(),
@@ -562,50 +472,6 @@ fn answer_goes_up_the_projects_connection_and_is_dropped_once_it_is_gone() {
     q.set_out("one", None);
     q.answer("one", json!({"n": 3}));
     assert!(rx.try_recv().is_err());
-}
-
-#[test]
-fn store_pause_state_is_unknown_until_set_and_unknown_clears_it() {
-    let s = StorePauseState::default();
-    assert_eq!(s.get("a"), StorePause::Unknown);
-    s.set("a", StorePause::Paused("freeze".into()));
-    assert_eq!(s.get("a"), StorePause::Paused("freeze".into()));
-    assert_eq!(s.get("b"), StorePause::Unknown, "other projects are untouched");
-    s.set("a", StorePause::NotPaused);
-    assert_eq!(s.get("a"), StorePause::NotPaused);
-    s.set("a", StorePause::Unknown);
-    assert_eq!(s.get("a"), StorePause::Unknown);
-}
-
-#[test]
-fn store_pause_state_notifies_subscribers_only_of_real_changes() {
-    let s = StorePauseState::default();
-    let mut rx = s.subscribe();
-    s.set("a", StorePause::Unknown);
-    assert!(
-        !rx.has_changed().unwrap(),
-        "unknown for an unrecorded project is no change"
-    );
-    s.set("a", StorePause::Paused("x".into()));
-    assert!(rx.has_changed().unwrap());
-    rx.borrow_and_update();
-    s.set("a", StorePause::Paused("x".into()));
-    assert!(!rx.has_changed().unwrap(), "the same pause is no change");
-    s.set("a", StorePause::Paused("y".into()));
-    assert!(rx.has_changed().unwrap(), "a new reason is a change");
-    rx.borrow_and_update();
-    s.set("a", StorePause::Unknown);
-    assert!(rx.has_changed().unwrap(), "forgetting a recorded pause is a change");
-}
-
-#[test]
-fn store_pause_states_compare_by_content() {
-    let (a, b) = (StorePauseState::default(), StorePauseState::default());
-    assert_eq!(a, b);
-    a.set("p", StorePause::NotPaused);
-    assert_ne!(a, b);
-    b.set("p", StorePause::NotPaused);
-    assert_eq!(a, b);
 }
 
 #[test]

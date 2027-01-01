@@ -28,8 +28,6 @@ pub fn agent_view(
         lanes: config::lanes(cfg, env),
         chore_lane: cfg.machine.chore_lane,
         lane_sizes: lane_pool::LaneSizes::default(),
-        paused: view::PauseState::persisted(&dir.join("paused.json")),
-        store_paused: Default::default(),
         item_commands,
         work: Default::default(),
         restart: Default::default(),

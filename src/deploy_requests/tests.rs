@@ -361,8 +361,6 @@ pub(super) fn live(base: &str, token: Option<&str>) -> Live {
         )),
         client: crate::backlog::Client::new(base),
         repo_id: tokio::sync::Mutex::new(Some(5)),
-        paused: Default::default(),
-        store_paused: Default::default(),
     }
 }
 
@@ -421,10 +419,6 @@ async fn hosting_kind_needs_only_the_project_and_a_link(kind: DeployKind) {
     let mut bare = live("http://127.0.0.1:1", Some("tok"));
     bare.project.repo_path.clear();
     assert!(!bare.can(&hosting).await);
-    // A paused project still reads.
-    let paused = live("http://127.0.0.1:1", Some("tok"));
-    paused.paused.set("proj", Some("limit".into()));
-    assert!(paused.can(&hosting).await);
 }
 
 #[tokio::test]
@@ -452,20 +446,6 @@ async fn a_hosting_request_answers_the_scan_and_the_pick_and_writes_nothing() {
         })
     );
     assert!(seen.lock().unwrap().is_empty(), "a read sends the store nothing");
-}
-
-#[test]
-fn a_paused_project_builds_and_promotes_nothing_but_still_reads() {
-    use crate::view::StorePause;
-    let l = live("http://127.0.0.1:1", Some("tok"));
-    assert!(!l.paused());
-    l.paused.set("proj", Some("limit".into()));
-    assert!(l.paused());
-    l.paused.set("proj", None);
-    l.store_paused.set("proj", StorePause::Paused("holiday".into()));
-    assert!(l.paused());
-    let held: Vec<_> = DeployKind::ALL.into_iter().filter(|k| waits_while_paused(*k)).collect();
-    assert_eq!(held, [DeployKind::TestflightBuild, DeployKind::Promote]);
 }
 
 fn prepare_request(provider: Option<&str>) -> DeployRequest {

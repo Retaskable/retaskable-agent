@@ -88,7 +88,6 @@ fn header_tooltip_rules_and_hidden_items() {
     assert!(busy[1].contains("1 waiting for you"));
     assert!(lines.iter().any(|l| l.starts_with("───")));
     assert!(lines.iter().any(|l| l.contains("› Settings…")));
-    assert!(lines.iter().any(|l| l.contains("Pause work ▸")));
     // Hidden: release-only items, Waiting for you, the log, Quit when idle.
     for gone in [
         "Open the log",
@@ -103,10 +102,11 @@ fn header_tooltip_rules_and_hidden_items() {
 
 #[test]
 fn greyed_is_dimmed() {
+    // "Working on" is a plain heading (always disabled, never highlighted): dimmed whenever it shows at all.
     let mut j = input();
-    j.has_project = false;
+    j.work = vec![crate::tray::state::WorkRow::new("a thing", "building")];
     let raw = screen(&tray_menu(&j), &cursor("settings"), 80, 40);
-    assert!(raw.iter().any(|l| l.starts_with("\x1b[2m") && l.contains("Pause work")));
+    assert!(raw.iter().any(|l| l.starts_with("\x1b[2m") && l.contains("Working on")));
 }
 
 #[test]
@@ -133,17 +133,23 @@ fn inline_list_is_a_submenu_and_backlog_is_highlighted() {
 
 #[test]
 fn submenu_opens_and_goes_back() {
-    let m = menu();
-    let (c, out) = press(&m, &cursor("pause"), Key::Enter);
+    let mut i = input();
+    i.backlog = Some(BacklogWait {
+        host: "s.example".into(),
+        link_page: None,
+        unlinked: true,
+    });
+    let m = tray_menu(&i);
+    let (c, out) = press(&m, &cursor("request.backlog"), Key::Enter);
     assert_eq!(out, None);
-    assert_eq!(c.path, vec!["pause"]);
-    assert_eq!(c.on.as_deref(), Some("pause.until"));
+    assert_eq!(c.path, vec!["request.backlog"]);
+    assert_eq!(c.on.as_deref(), Some("request.backlog.do"));
     let lines = plain(&screen(&m, &c, 80, 40));
-    assert!(lines.iter().any(|l| l == "‹ Pause work"));
+    assert!(lines.iter().any(|l| l == "‹ Unlinked on s.example: link again?"));
     assert!(!lines.iter().any(|l| l.contains("Settings")));
-    assert!(lines.iter().any(|l| l.contains("› Until I resume")));
+    assert!(lines.iter().any(|l| l.contains("› Link again")));
     let (c, _) = press(&m, &c, Key::Esc);
-    assert_eq!(c, cursor("pause"));
+    assert_eq!(c, cursor("request.backlog"));
 }
 
 #[test]
@@ -171,25 +177,41 @@ fn keys_move_choose_and_back() {
     // → and l only open a submenu.
     assert_eq!(press(&m, &cursor("settings"), Key::Right).1, None);
     assert_eq!(press(&m, &cursor("settings"), Key::Char('l')).0, cursor("settings"));
-    assert_eq!(press(&m, &cursor("pause"), Key::Right).0.path, vec!["pause"]);
-    assert_eq!(press(&m, &cursor("pause"), Key::Char('l')).0.path, vec!["pause"]);
+    let mut bi = input();
+    bi.backlog = Some(BacklogWait {
+        host: "s.example".into(),
+        link_page: None,
+        unlinked: true,
+    });
+    let b = tray_menu(&bi);
+    assert_eq!(
+        press(&b, &cursor("request.backlog"), Key::Right).0.path,
+        vec!["request.backlog"]
+    );
+    assert_eq!(
+        press(&b, &cursor("request.backlog"), Key::Char('l')).0.path,
+        vec!["request.backlog"]
+    );
     for k in [Key::Left, Key::Esc, Key::Char('h'), Key::Backspace] {
-        let (open, _) = press(&m, &cursor("pause"), Key::Enter);
-        assert_eq!(press(&m, &open, k).0, cursor("pause"));
+        let (open, _) = press(&b, &cursor("request.backlog"), Key::Enter);
+        assert_eq!(press(&b, &open, k).0, cursor("request.backlog"));
         assert_eq!(
             press(&m, &cursor("settings"), k).0,
             cursor("settings"),
             "nothing to go back to"
         );
     }
-    // A greyed-out item is skipped and never run.
+    // A greyed-out item is skipped and never run: "Open on retaskable.com (link first)" needs a linked cloud.
     let mut i = input();
-    i.has_project = false;
+    i.clouds = vec![
+        cloud("Production", LinkState::NotLinked),
+        cloud("Staging", LinkState::NotLinked),
+    ];
     let g = tray_menu(&i);
-    assert_ne!(press(&g, &cursor("open"), Key::Down).0.on.as_deref(), Some("pause"));
+    assert_ne!(fit(&g, &cursor("open")).0.on.as_deref(), Some("open"));
     assert_ne!(
-        press(&g, &cursor("pause"), Key::Enter).1,
-        Some(Outcome::Run("pause".into()))
+        press(&g, &cursor("open"), Key::Enter).1,
+        Some(Outcome::Run("open".into()))
     );
 }
 
@@ -233,7 +255,7 @@ fn log_lines_fill_the_rest() {
     assert_eq!(out.last().unwrap(), "line 50");
     assert!(out.iter().any(|l| l == "line 49"));
     // No room under the menu: no log.
-    let short = plain(&render_screen(&m, &cursor("quit"), 80, 8, "", None, &log));
+    let short = plain(&render_screen(&m, &cursor("quit"), 80, 7, "", None, &log));
     assert!(!short.iter().any(|l| l.starts_with("line")));
 }
 

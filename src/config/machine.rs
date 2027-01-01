@@ -579,7 +579,7 @@ pub fn engine_choice(cfg: &ConfigFile, env: &Env) -> EngineChoiceConfig {
 
 /// Whether work on a project was set to run on `local`, the engine Retaskable had until 2026-12-24 (agent/07.2): the
 /// name reads as no choice now, which would be Claude, so the caller holds the project instead
-/// (`start_paused::hold_old_local`). The first source to name an engine decides, in [`engine_choice`]'s order, then the
+/// (`start_paused::old_local_holds`). The first source to name an engine decides, in [`engine_choice`]'s order, then the
 /// project's own older `engines`.
 pub fn was_local(dir: &Path, env: &Env, project_engines: Option<&Value>) -> bool {
     /// The first of `names` that is an engine, or was one: whether it is `local`.

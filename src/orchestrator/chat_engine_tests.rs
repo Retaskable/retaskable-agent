@@ -14,7 +14,6 @@ use crate::orchestrator::ask_host::ClaudeAsks;
 use crate::orchestrator::driver::{AskHost, AskJob, AskStore};
 use crate::orchestrator::job_host::ClaudeJobs;
 use crate::orchestrator::live::sessions::Sessions;
-use crate::view::AgentView;
 
 /// A Cursor-style answer carrying `json` as the model's text.
 fn cursor_says(json: &str) -> String {
@@ -75,8 +74,7 @@ async fn ask(root: &std::path::Path, choice: EngineChoiceConfig, env: Env) -> St
 async fn ask_listed(root: &std::path::Path, choice: EngineChoiceConfig, env: Env, sessions: Sessions) -> String {
     let base = empty_store().await;
     let repo = crate::test_support::repo_with_origin(root);
-    let view = Arc::new(AgentView::blank());
-    let host = ClaudeAsks::new(root.join("data"), choice, env, models(), 0.0, view);
+    let host = ClaudeAsks::new(root.join("data"), choice, env, models(), 0.0);
     let job = AskJob {
         engine: None,
         project: project_in(root, &repo),

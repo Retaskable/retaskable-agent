@@ -1,12 +1,14 @@
 //! **Add project** on the code agent's tab (agent-settings.md section 4.7): the person's GitHub owners and repos to
 //! pick from, the projects already added, and one add at a time. An add is a settings change (it writes `config.json`
-//! and starts the project paused), not a command, so the POST has the same checks as a saved setting: the session, its
+//! and starts the project working), not a command, so the POST has the same checks as a saved setting: the session, its
 //! CSRF token, the Origin and Host (the envelope) and, like the Link buttons, this computer only. A GET needs only the
 //! session. Nothing here names or carries a token: `add_project` scrubs every message it sends.
 //!
-//! **Pause / Resume** (section 4.7) is the same kind of change: `POST /api/projects/{id}/paused` `{ paused }` sets this
-//! computer's pause on a project, through the same `commands::pause_computer` / `resume_computer` the site's `pause` and
-//! `resume` with `computer: true` run, so the saved file, the reason and the snapshot the hub gets are one code path.
+//! **There is no pause any more** (docs/specs/agent/07-orchestrator-loop.md's `[Decided]` note): un-approving an item
+//! on retaskable.com is how work on it is held now. What stays here is **Start** (section 4.9): `POST
+//! /api/projects/{id}/start` clones a project that is only a stub so far (on this computer's list but not yet
+//! checked out), the same way the site's `resume { computer: true }` on a stub does (`commands::clone_on_resume`). A
+//! project already added has nothing to start: it is just working.
 use std::net::SocketAddr;
 use std::sync::Arc;
 
@@ -19,9 +21,7 @@ use serde_json::{Value, json};
 
 use super::SettingsServer;
 use crate::add_project::{AddProject, Refusal};
-use crate::commands::{pause_computer, resume_computer};
 use crate::page_host::{bad_request, csrf_ok, internal_error, json_error, unauthorized};
-use crate::view::StorePause;
 
 fn adder(settings: &SettingsServer) -> Result<Arc<AddProject>, Box<Response>> {
     settings
@@ -54,22 +54,7 @@ pub(super) async fn get_projects(
     let projects: Vec<Value> = add
         .projects()
         .into_iter()
-        .map(|(id, repo)| {
-            let mut row = json!({ "id": id, "githubRepo": repo, "paused": null, "storePaused": null });
-            if let Some(view) = settings.agent_view() {
-                // This computer's pause reason, and (read-only) whether the store paused it for every computer.
-                row["paused"] = json!(view.paused.reason(&id));
-                match view.store_paused.get(&id) {
-                    StorePause::Paused(why) => {
-                        row["storePaused"] = json!(true);
-                        row["storePausedReason"] = json!(why);
-                    }
-                    StorePause::NotPaused => row["storePaused"] = json!(false),
-                    StorePause::Unknown => {}
-                }
-            }
-            row
-        })
+        .map(|(id, repo)| json!({ "id": id, "githubRepo": repo }))
         .collect();
     let eligible = settings.agent_view().map(|v| eligible_json(&v.stubs));
     Json(json!({
@@ -79,8 +64,8 @@ pub(super) async fn get_projects(
         "cloneFolder": add.clone_folder("").to_string_lossy(),
         // Only this computer adds one; another computer signed in by password sees the list.
         "canAdd": settings.is_this_computer(peer.ip(), &headers),
-        // Pause and Resume are this computer's too, and need the agent's own view to act on.
-        "canPause": settings.agent_view().is_some() && settings.is_this_computer(peer.ip(), &headers),
+        // Start (cloning a stub) is this computer's too, and needs the agent's own view to act on.
+        "canStart": settings.agent_view().is_some() && settings.is_this_computer(peer.ip(), &headers),
     }))
     .into_response()
 }
@@ -222,21 +207,14 @@ pub(super) async fn post_project(
     }
 }
 
-#[derive(Deserialize)]
-struct PausedBody {
-    paused: bool,
-}
-
-/// `POST /api/projects/{id}/paused` `{ paused }`: pauses or resumes this computer's work on a project, applied live.
-/// It is a setting (this computer's pause, kept in `paused.json`), named as one: the site's `pause` and `resume` with
-/// `computer: true` run the very same functions, with this page as the one who asked. A project paused for every
-/// computer on retaskable.com stays so; that is the store's, shown read-only.
-pub(super) async fn post_paused(
+/// `POST /api/projects/{id}/start`: clones a project that is only a stub so far (agent-settings.md section 4.9), the
+/// same way the site's `resume { computer: true }` on a stub does (`commands::clone_on_resume`). A project already
+/// added has nothing to start here: it is just working, and there is no pause to lift any more.
+pub(super) async fn post_start(
     State(settings): State<Arc<SettingsServer>>,
     ConnectInfo(peer): ConnectInfo<SocketAddr>,
     headers: HeaderMap,
     Path(id): Path<String>,
-    body: axum::body::Bytes,
 ) -> Response {
     let Some(session) = settings.authenticate(&headers) else {
         return unauthorized("Sign in first.");
@@ -247,7 +225,7 @@ pub(super) async fn post_paused(
     if !settings.is_this_computer(peer.ip(), &headers) {
         return json_error(
             StatusCode::FORBIDDEN,
-            "Pausing or resuming a project is done only on this computer.",
+            "Starting a project is done only on this computer.",
         );
     }
     let add = match adder(&settings) {
@@ -255,42 +233,30 @@ pub(super) async fn post_paused(
         Err(r) => return *r,
     };
     let Some(view) = settings.agent_view() else {
-        return internal_error("This agent can't pause a project from the page.");
+        return internal_error("This agent can't start a project from the page.");
     };
-    let Ok(PausedBody { paused }) = serde_json::from_slice(&body) else {
-        return bad_request("No JSON body with paused true or false.");
-    };
-    if crate::add_project::promote::is_stub(view, &id) {
-        // Not cloned yet: resuming is what clones it (agent-settings.md section 4.9); there is nothing to pause.
-        if paused {
-            return json_error(StatusCode::CONFLICT, "It isn't cloned yet: there is nothing to pause.");
+    if !crate::add_project::promote::is_stub(view, &id) {
+        if add.projects().iter().any(|(known, _)| *known == id) {
+            return json_error(
+                StatusCode::CONFLICT,
+                "It's already added and working: there is nothing to start.",
+            );
         }
-        return match crate::add_project::promote::start(view, &id) {
-            Ok(started) => {
-                let view = view.clone();
-                tokio::spawn(async move {
-                    // Waited out as the command does, then the agent restarts to take the project.
-                    if crate::add_project::promote::finish(&view, &id, started, true)
-                        .await
-                        .is_ok()
-                    {
-                        crate::add_project::promote::restart(&view, &id);
-                    }
-                });
-                (StatusCode::ACCEPTED, Json(json!({ "cloning": true }))).into_response()
-            }
-            Err(why) => json_error(StatusCode::CONFLICT, &why),
-        };
-    }
-    if !add.projects().iter().any(|(known, _)| *known == id) {
         return json_error(StatusCode::NOT_FOUND, "No such project on this computer.");
     }
-    if paused {
-        pause_computer(view, &id, "the settings page");
-    } else {
-        resume_computer(view, &id);
+    match crate::add_project::promote::start(view, &id) {
+        Ok(started) => {
+            let view = view.clone();
+            tokio::spawn(async move {
+                // Waited out as the command does, then the agent restarts to take the project.
+                if crate::add_project::promote::finish(&view, &id, started).await.is_ok() {
+                    crate::add_project::promote::restart(&view, &id);
+                }
+            });
+            (StatusCode::ACCEPTED, Json(json!({ "cloning": true }))).into_response()
+        }
+        Err(why) => json_error(StatusCode::CONFLICT, &why),
     }
-    Json(json!({ "paused": view.paused.reason(&id) })).into_response()
 }
 
 /// `GET /api/testflight`: whether this Mac can build for TestFlight and what is missing (docs/specs/testflight-setup-card.md).

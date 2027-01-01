@@ -27,10 +27,6 @@ pub enum Action {
     OpenApp(String),
     /// The install's own window (one-install.md section 4a).
     OpenWindow,
-    Pause,
-    /// Pause, then resume by itself an hour on.
-    PauseHour,
-    Resume,
     Settings,
     QuitNow,
     QuitWhenIdle,
@@ -127,7 +123,6 @@ pub fn tray_menu(input: &TrayInput) -> Menu {
     let linked: Vec<&CloudInput> = input.clouds.iter().filter(|c| is_linked(c)).collect();
     let one = (linked.len() == 1).then(|| linked[0]);
     let busy = input.sessions > 0;
-    let all_paused = input.has_project && input.all_paused;
     let mut items = vec![
         Item::new("status", header_line(input)).disabled(),
         Item::new("requests", "Waiting for you (1)")
@@ -218,22 +213,6 @@ pub fn tray_menu(input: &TrayInput) -> Menu {
             .with(rows),
     );
 
-    // Pause is a submenu that is always there: its choices while work runs, Resume while it's paused.
-    items.push(
-        Item::new("pause", if all_paused { "Paused" } else { "Pause work" })
-            .enabled_if(input.has_project)
-            .with(vec![
-                Item::new("pause.until", "Until I resume")
-                    .hidden_if(all_paused)
-                    .does(Action::Pause),
-                Item::new("pause.hour", "For 1 hour")
-                    .hidden_if(all_paused)
-                    .does(Action::PauseHour),
-                Item::new("pause.resume", "Resume work")
-                    .hidden_if(!all_paused)
-                    .does(Action::Resume),
-            ]),
-    );
     items.push(sep("sep.actions"));
     items.push(Item::new("settings", "Settings…").does(Action::Settings));
 

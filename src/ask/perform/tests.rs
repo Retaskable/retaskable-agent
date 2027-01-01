@@ -34,8 +34,6 @@ fn view(project: &str, repo: PathBuf, command: &str) -> AgentView {
         lanes: 2,
         chore_lane: None,
         lane_sizes: Default::default(),
-        paused: Default::default(),
-        store_paused: Default::default(),
         item_commands: Default::default(),
         work: Default::default(),
         restart: Default::default(),
@@ -119,7 +117,7 @@ async fn retry_and_skip_outside_claim_mode_are_refused_with_the_commands_text() 
 }
 
 #[tokio::test]
-async fn items_lanes_and_pause_run_like_the_commands() {
+async fn items_and_lanes_run_like_the_commands() {
     let v = view("one", PathBuf::new(), "game");
     v.item_commands.set_claim(true);
     let (results, _) = performed(
@@ -129,7 +127,6 @@ async fn items_lanes_and_pause_run_like_the_commands() {
             Action::Play { lane: 2 },
             Action::Stop { lane: 1 },
             Action::Play { lane: 3 },
-            Action::Pause,
         ],
         &v,
         &[],
@@ -137,18 +134,15 @@ async fn items_lanes_and_pause_run_like_the_commands() {
     )
     .await;
     let oks: Vec<_> = results.iter().map(|r| r["ok"].clone()).collect();
-    assert_eq!(oks, [true, true, true, true, false, true, false]);
+    // `performed` always appends one dropped ("bad one") result after the five action results.
+    assert_eq!(oks, [true, true, true, true, false, false]);
     assert_eq!(results[4]["reason"], "This computer has no lane 3.");
-    assert_eq!(v.paused.reason("one"), Some("Paused from the chat".to_string()));
     assert_eq!(v.item_commands.take("one").len(), 2);
     let lanes = v.item_commands.take_lane("one");
     assert!(matches!(
         lanes[..],
         [ItemCommand::Play { lane: 2, .. }, ItemCommand::Stop { lane: 1, .. }]
     ));
-    let (results, _) = performed(vec![Action::Resume], &v, &[], "").await;
-    assert_eq!(results[0]["ok"], true);
-    assert_eq!(v.paused.reason("one"), None);
 }
 
 #[tokio::test]

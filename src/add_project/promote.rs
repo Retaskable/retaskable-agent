@@ -1,13 +1,11 @@
-//! Clone on first work (agent-settings.md section 4.9, auto-projects.md section 4.3 in Retaskable.com): a stub (a project of
-//! the owner's this computer can reach but has no checkout of) is cloned the first time it is **resumed** here or gets an
-//! **expert start**. It is the Add project flow ([`AddProject`]) with the stub's repo and organisation: the same clone folder,
-//! the same scan and the same entry in config.json, held paused. Then the agent restarts to take the project, as every add
-//! does (it is built from the project list once, at start).
+//! Cloning a stub (agent-settings.md section 4.9): a stub (a project of the owner's this computer can reach but has no
+//! checkout of) is cloned either by itself, in a batch (`src/eligible/clone.rs`), or at once on a **resume** or an
+//! **expert start** here. It is the Add project flow ([`AddProject`]) with the stub's repo and organisation: the same
+//! clone folder, the same scan and the same entry in config.json, added working (nothing pauses it). Then the agent
+//! restarts to take the project, as every add does (it is built from the project list once, at start).
 //!
-//! A resume ends with the project resumed: it is written unpaused before the restart ([`crate::start_paused::resumed`]).
-//! An expert start clones and the project stays paused (experts ignore pause); the command can't live through the restart,
-//! so it is answered at once, kept on disk, and started by the agent itself once it is back with the project
-//! ([`start_waiting`]).
+//! An expert start's command can't live through the restart, so it is answered at once, kept on disk, and started by
+//! the agent itself once it is back with the project ([`start_waiting`]).
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
@@ -33,11 +31,6 @@ impl AddProject {
                 _ => tokio::time::sleep(EVERY).await,
             }
         }
-    }
-
-    /// The project just added is to start unpaused (a resume asked for it).
-    pub fn mark_resumed(&self, id: &str) -> anyhow::Result<()> {
-        crate::start_paused::resumed(&self.dir, id)
     }
 }
 
@@ -73,28 +66,15 @@ pub fn start(view: &AgentView, id: &str) -> Result<(Arc<AddProject>, String), St
 }
 
 /// Clones the stub `id` and waits: the new project's id, or why not. See [`finish`].
-pub async fn clone_stub(view: &AgentView, id: &str, resume: bool) -> Result<String, String> {
+pub async fn clone_stub(view: &AgentView, id: &str) -> Result<String, String> {
     let started = start(view, id)?;
-    finish(view, id, started, resume).await
+    finish(view, id, started).await
 }
 
-/// Waits for the clone [`start`] began: the new project's id (written unpaused when `resume`), or why not, which is also kept
-/// on the stub as "Can't clone: <why>". The caller answers, then calls [`restart`].
-pub async fn finish(
-    view: &AgentView,
-    id: &str,
-    (adder, repo): (Arc<AddProject>, String),
-    resume: bool,
-) -> Result<String, String> {
-    let done = adder.wait(&repo).await.and_then(|new_id| {
-        if resume {
-            adder
-                .mark_resumed(&new_id)
-                .map_err(|e| format!("Cloned, but couldn't resume it: {e:#}"))?;
-            view.paused.set(&new_id, None);
-        }
-        Ok(new_id)
-    });
+/// Waits for the clone [`start`] began: the new project's id, with no pause of any kind on it, or why not, which is
+/// also kept on the stub as "Can't clone: <why>". The caller answers, then calls [`restart`].
+pub async fn finish(view: &AgentView, id: &str, (adder, repo): (Arc<AddProject>, String)) -> Result<String, String> {
+    let done = adder.wait(&repo).await;
     if let Err(why) = &done {
         view.stubs.set_clone_failed(id, Some(why.clone()));
     }
@@ -110,8 +90,8 @@ pub fn restart(view: &AgentView, id: &str) {
 }
 
 /// An expert start or a Direct Drive start on a stub: starts the clone in the background and answers at once (the clone takes minutes). The command
-/// is kept in the data folder and started once the agent is back with the project ([`start_waiting`]); the project stays
-/// paused. The `String` is the words to answer with, whether the clone started or why it couldn't.
+/// is kept in the data folder and started once the agent is back with the project ([`start_waiting`]); the project is
+/// added working, same as any other add. The `String` is the words to answer with, whether the clone started or why it couldn't.
 pub fn expert_start(view: &AgentView, id: &str, cmd: &crate::commands::Command) -> String {
     let started = match start(view, id) {
         Ok(started) => started,
@@ -126,7 +106,7 @@ pub fn expert_start(view: &AgentView, id: &str, cmd: &crate::commands::Command) 
     );
     let (view, id) = (view.clone(), id.to_string());
     tokio::spawn(async move {
-        if finish(&view, &id, started, false).await.is_ok() {
+        if finish(&view, &id, started).await.is_ok() {
             restart(&view, &id);
         } else {
             let _ = std::fs::remove_file(waiting_file(started_dir(&view).as_deref(), &id));

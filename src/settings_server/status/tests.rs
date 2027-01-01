@@ -133,26 +133,43 @@ fn before_the_checks_finish_found_is_not_known() {
 #[test]
 fn signed_out_claude_and_paused_projects_are_alerts() {
     let src = source(&["a", "b"]);
-    src.view.paused.set("a", Some("Paused from the website".into()));
-    let c = checks(Some(false));
-    let s = build(
-        &settled(EngineChoiceConfig::default(), 1),
-        &src,
-        Some(&c),
-        &LiveState::default(),
+    let held_a = live(
+        OrchestratorMode::Dry,
+        &[(
+            "a",
+            ProjectLive {
+                paused: true,
+                ..Default::default()
+            },
+        )],
     );
+    let c = checks(Some(false));
+    let s = build(&settled(EngineChoiceConfig::default(), 1), &src, Some(&c), &held_a);
     let titles: Vec<&str> = s.alerts.iter().map(|a| a.title.as_str()).collect();
     assert_eq!(titles, ["Claude Code is signed out", "o/a is paused"]);
     assert_eq!(s.alerts[0].tone, "bad");
     assert_eq!(row(&s, "claude").state_text, "Signed out");
     assert_eq!(s.header.state, "running");
-    src.view.paused.set("b", Some("later".into()));
-    let s = build(
-        &settled(EngineChoiceConfig::default(), 1),
-        &src,
-        None,
-        &LiveState::default(),
+    let held_both = live(
+        OrchestratorMode::Dry,
+        &[
+            (
+                "a",
+                ProjectLive {
+                    paused: true,
+                    ..Default::default()
+                },
+            ),
+            (
+                "b",
+                ProjectLive {
+                    paused: true,
+                    ..Default::default()
+                },
+            ),
+        ],
     );
+    let s = build(&settled(EngineChoiceConfig::default(), 1), &src, None, &held_both);
     assert_eq!((s.header.state, s.header.state_text), ("paused", "Paused"));
 }
 
@@ -282,7 +299,6 @@ fn held_lanes_alone_do_not_make_a_lane_busy() {
 #[test]
 fn a_paused_project_is_paused_in_the_alerts_and_the_orchestrator_block() {
     let src = source(&["a"]);
-    src.view.paused.set("a", Some("Paused from the website".into()));
     let paused = ProjectLive {
         paused: true,
         decision: Some("paused: would do nothing".into()),

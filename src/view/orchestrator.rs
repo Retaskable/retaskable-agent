@@ -1,7 +1,7 @@
 //! The snapshot's `orchestrator` block (cloud.md section 5.2): what the project's loop is doing.
 use serde_json::{Value, json};
 
-use super::{AgentView, NO_WORK_YET, StorePause};
+use super::{AgentView, NO_WORK_YET};
 use crate::telemetry::debounce::OpenAnomaly;
 use crate::telemetry::events::{MAX_TEXT, iso_utc_millis, scrub};
 
@@ -32,30 +32,17 @@ fn cut_details(details: &Value) -> Value {
 }
 
 impl AgentView {
-    /// Why `project` is paused, if it is. The store's own words win, then "This computer is paused"; an unknown
-    /// store pause alone isn't a pause.
-    pub fn pause_reason(&self, project: &str) -> Option<String> {
-        match self.store_paused.get(project) {
-            StorePause::Paused(words) => Some(words),
-            _ => self
-                .paused
-                .reason(project)
-                .map(|_| "This computer is paused".to_string()),
-        }
-    }
-
-    /// The `orchestrator` block for `project` ("" before Setup). For a project
-    /// whose loop isn't running, the project reads as paused with [`NO_WORK_YET`] unless a person's pause set a reason.
+    /// The `orchestrator` block for `project` ("" before Setup). For a project whose loop isn't running yet,
+    /// the project reads as `starting` with [`NO_WORK_YET`]. There is no pause any more (Pause and Resume, and
+    /// the shared backlog's own pause, are gone; see docs/specs/agent/07-orchestrator-loop.md's `[Decided]`
+    /// note): an item the store doesn't show as approved simply isn't claimed.
     pub(super) fn orchestrator_block(&self, project: &str) -> Value {
         let mut block = if project.is_empty() {
             json!({ "status": "setup", "machine": self.machine })
         } else {
             match self.loop_state(project) {
                 Some(live) => self.live_block(project, &live),
-                None => {
-                    let reason = self.pause_reason(project).unwrap_or_else(|| NO_WORK_YET.to_string());
-                    json!({ "status": "paused", "machine": self.machine, "pausedReason": reason })
-                }
+                None => json!({ "status": "starting", "machine": self.machine, "reason": NO_WORK_YET }),
             }
         };
         if !project.is_empty() {
@@ -122,10 +109,7 @@ impl AgentView {
 
     fn live_block(&self, project: &str, state: &crate::orchestrator::live::LiveState) -> Value {
         let mut block = json!({ "machine": self.machine, "concurrency": state.concurrency });
-        if let Some(reason) = self.pause_reason(project) {
-            block["status"] = json!("paused");
-            block["pausedReason"] = json!(reason);
-        } else if let Some(at) = &state.projects[project].limit_resets_at {
+        if let Some(at) = &state.projects[project].limit_resets_at {
             block["status"] = json!("waiting_for_limit");
             block["resetsAt"] = json!(at);
         } else {

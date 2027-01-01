@@ -8,7 +8,7 @@
   var RT = window.RT, h = RT.h, api = RT.api;
   var B = RT.backlog;
   function need(repo) { return B.need(repo, paint); }
-  var backlogWords = B.words, startsWords = B.starts, parts = B.parts;
+  var backlogWords = B.words, parts = B.parts;
   var view = null;       // the last GET /api/wizard
   var viewing = null;    // the step id on show
   var busy = "";         // what a button is waiting on, so it can't be pressed twice
@@ -16,7 +16,6 @@
   var wantLink = false;  // the person pressed Link: carry on to the next approval by itself
   var repos = { owners: null, owner: "", list: [], picked: {}, error: "" };
   var mine = { data: null, loading: false, picked: {} };  // the Projects step's retaskable.com list
-  var keepPaused = {};   // repos whose old items the person chose to leave paused, for this visit
   var timer = null;
   var onChange = function () {};
   var QUEUE = "rtWizardQueue";
@@ -316,23 +315,11 @@
     var box = h("div", "wz-body"), on = s.data.onComputer || [];
     if (on.length) {
       box.append(h("ul", "wz-list", on.map(function (p) {
-        var c = need(p.repo), old = p.paused && c && c.total && !keepPaused[p.repo.toLowerCase()];
-        var resume = function () {
-          run("projects:resume", function () {
-            return post("/api/projects/" + encodeURIComponent(p.id) + "/paused", { paused: false })
-              .then(function () { setNote("projects", p.repo + " is working now."); });
-          });
-        };
-        var go = p.paused ? button(old ? "Start working on them" : "Start working on it", "primary small", resume, !view.canAct || busy === "projects:resume") : null;
-        var keep = old ? button("Keep it paused", "small", function () { keepPaused[p.repo.toLowerCase()] = true; paint(); }) : null;
-        var said = backlogWords(c), starts = p.paused ? startsWords(c) : "";
+        var c = need(p.repo), said = backlogWords(c);
         return h("li", "", h("span", "wz-title", p.repo), h("span", "chip ok", h("span", "dot"), "On this computer"),
-          p.paused ? h("span", "chip warn", h("span", "dot"), "Paused") : h("span", "chip ok", h("span", "dot"), "Working"), go, keep,
-          said ? h("span", "hint wz-old", said) : null, starts && c && c.total ? h("span", "hint wz-starts", starts) : null);
+          h("span", "chip ok", h("span", "dot"), "Working"),
+          said ? h("span", "hint wz-old", said) : null);
       })));
-      if (on.some(function (p) { return p.paused; })) {
-        box.append(h("p", "hint", "A project you link starts paused: nothing is worked on until you press Start working on it."));
-      }
     }
     // The step's own words (above) already say which repo is being linked and where it is; this is only what follows.
     if (s.data.adding) {
@@ -344,7 +331,7 @@
     loadCloud();
     var viaGithub = !!mine.data && mine.data.source === "github";
     if (mine.data && !viaGithub) {
-      box.append(h("p", "hint", "Your retaskable.com projects, by organisation. Tick the ones this computer should work on: each is cloned here and starts paused; start it above when you are ready."));
+      box.append(h("p", "hint", "Your retaskable.com projects, by organisation. Tick the ones this computer should work on: each is cloned here and starts working."));
       cloudList(box, mine.data);
       var more = h("details", "wz-more", h("summary", "", "Add a repo that isn't a project yet"));
       more.open = !!more.open || Object.keys(repos.picked).some(function (k) { return repos.picked[k]; });
@@ -355,7 +342,7 @@
       box.append(more);
     } else if (mine.data) {
       box.append(h("p", "hint", mine.data.note || ""));
-      box.append(h("p", "hint", "Your GitHub repositories. Tick the ones this computer should work on: each is cloned here and starts paused; start it above when you are ready."));
+      box.append(h("p", "hint", "Your GitHub repositories. Tick the ones this computer should work on: each is cloned here and starts working."));
       githubList(box);
     } else {
       box.append(h("p", "hint", "Asking retaskable.com for your projects…"));
@@ -470,7 +457,7 @@
     if (on.length) {
       box.append(h("ul", "wz-checks wz-projects", on.map(function (p) {
         var c = need(p.repo), said = c && c.error ? "can't tell what is waiting" : c ? (c.total ? parts(c) : "nothing waiting") : "asking…";
-        return h("li", "", h("span", "wz-checkname", p.repo), h("span", "wz-checksay", said + ", " + (p.paused ? "Paused" : "Working")));
+        return h("li", "", h("span", "wz-checkname", p.repo), h("span", "wz-checksay", said + ", Working"));
       })));
     }
     if (view.complete) box.append(h("div", "wz-row", button("Open this computer's page", "primary", function () { onChange("now"); })));

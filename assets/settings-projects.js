@@ -1,7 +1,7 @@
 // Add project (agent-settings.md section 4.7), published as RT.projects for the code agent's Settings tab: the projects
 // already added, and a picker of the person's GitHub repos (or an owner/repo typed) that adds one. It only shows what
-// /api/projects says and posts the choice; the clone, the entry and the paused start are the agent's. Built with h(),
-// never markup, and no token is ever in anything it shows.
+// /api/projects says and posts the choice; the clone and the entry are the agent's. There is no pause any more:
+// un-approve the item on retaskable.com instead. Built with h(), never markup, and no token is ever in anything it shows.
 (function () {
   "use strict";
   var RT = window.RT, $ = RT.$, h = RT.h, api = RT.api, B = RT.backlog;
@@ -42,25 +42,19 @@
       .catch(function (err) { say(err.message, true); });
   }
 
-  function setPaused(id, paused) {
-    say(paused ? "Pausing…" : "Resuming…");
-    return api("/api/projects/" + encodeURIComponent(id) + "/paused", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ paused: paused }),
-    }).then(function () { say(""); return load(); })
+  function start(id) {
+    say("Starting…");
+    return api("/api/projects/" + encodeURIComponent(id) + "/start", { method: "POST" })
+      .then(function () { say(""); return load(); })
       .catch(function (err) { say(err.message, true); });
   }
 
   function chip(label, cls) { return h("span", "chip " + cls, h("span", "dot"), label); }
 
-  // One project's row: its name, the repo under it as a muted link, a chip for where its pause stands (this computer's,
-  // and the store's own, read-only) with the reason under it, and the Pause or Resume of this computer's on the right.
-  function projectRow(p, canPause) {
-    var chips = h("div", "chips");
-    if (p.storePaused) chips.append(chip("Paused for every computer", "warn"));
-    if (p.paused) chips.append(chip("Paused", "warn"));
-    if (!p.storePaused && !p.paused) chips.append(chip("Working", "ok"));
+  // One project's row: its name, the repo under it as a muted link, and a chip saying it's working. There is no
+  // pause any more: un-approve the item on retaskable.com to hold work on it.
+  function projectRow(p) {
+    var chips = h("div", "chips", chip("Working", "ok"));
     var who = h("div", "who", h("span", "name", p.id));
     if (p.githubRepo) {
       var repo = h("a", "repo", p.githubRepo);
@@ -70,18 +64,8 @@
       who.append(repo);
     }
     who.append(chips);
-    if (p.paused) who.append(h("span", "why", p.paused));
-    if (p.storePaused) who.append(h("span", "why", "Paused on retaskable.com" + (p.storePausedReason ? ": " + p.storePausedReason : "") + "."));
     if (p.issueImport) who.append(h("span", "why", "Import issues: " + p.issueImport));
-    var c = p.githubRepo ? B.need(p.githubRepo, paint) : null;
-    if (p.paused && c && c.total) { who.append(h("span", "why", B.words(c))); who.append(h("span", "why", B.starts(c))); }
-    var li = h("li", "proj", who);
-    if (canPause) {
-      li.append(p.paused
-        ? button(c && c.total ? "Start working on them" : "Resume", "btn primary small", function () { setPaused(p.id, false); })
-        : button("Pause", "btn small", function () { setPaused(p.id, true); }));
-    }
-    return li;
+    return h("li", "proj", who);
   }
 
   // The rest of the person's projects (auto-projects.md): Ready ones have their page on retaskable.com already and are
@@ -100,7 +84,7 @@
       var row = h("li", "proj", h("div", "who", h("span", "name", p.repo),
         h("div", "chips", p.cantClone ? chip("Can't clone", "warn") : chip("Ready", "ok")),
         h("span", "why", p.cantClone || "On this computer's list; it is copied here when first needed.")));
-      if (v.canPause) row.append(button("Start working on it", "btn small", function () { return setPaused(p.id, false); }));
+      if (v.canStart) row.append(button("Start working on it", "btn small", function () { return start(p.id); }));
       return row;
     }).concat(e.cant.map(function (p) {
       return h("li", "proj", h("div", "who", h("span", "name", p.repo), h("div", "chips", chip("Can't reach", "warn")),
@@ -121,7 +105,6 @@
     if (add.state === "done") {
       return h("p", "",
         h("strong", "", "Added " + add.repo + ". "),
-        "It's paused: nothing will be worked on until you press Resume on its row below (once Retaskable has restarted) or on its page on retaskable.com. ",
         "Retaskable is restarting to start using it. If this page asks you to sign in again, open Settings from the tray menu. ",
         "Its folder is " + add.folder + ".");
     }
@@ -214,7 +197,7 @@
   function paint() {
     var v = state.view;
     if (!v || !box()) return;
-    var items = v.projects.map(function (p) { return projectRow(p, v.canPause); });
+    var items = v.projects.map(function (p) { return projectRow(p); });
     var list = h("ul", "projlist");
     items.forEach(function (li) { list.append(li); });
     var parts = [items.length ? list : h("p", "hint", "No project yet.")];
