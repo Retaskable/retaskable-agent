@@ -308,3 +308,32 @@ async fn a_look_asked_for_early_waits_out_the_gap_so_a_push_storm_doesnt_poll_th
     rig.lp(0).landing.early_gap = Duration::ZERO;
     pass_until(&mut rig, "merged", || !reports(&asked).is_empty()).await;
 }
+
+#[tokio::test]
+async fn a_plan_a_person_approved_on_the_site_is_taken_and_merged_without_reading_its_pull_request() {
+    // The store keeps the yes on the draft and asks no computer (`draft_approve`): this one reads it with the drafts.
+    let (mut rig, asked, listed, host, _root) = rig_draft(merging(json!({ "remaining": "x" })), None, vec![]).await;
+    let mut plan = listed_plan(Value::Null);
+    plan["approved"] = json!({ "by": "ana", "at": 1 });
+    listed.drafts.lock().unwrap().push(plan);
+    pass_until(&mut rig, "merged", || !reports(&asked).is_empty()).await;
+    assert_eq!(ops_named(&asked, "draft_take")[0]["id"], "d1");
+    assert_eq!(reports(&asked)[0]["status"], "merged");
+    assert_eq!(host.calls()[0], "merge 9 delete=true");
+    assert!(
+        host.looked.lock().unwrap().is_empty(),
+        "an approved plan's pull request isn't looked at"
+    );
+}
+
+#[tokio::test]
+async fn a_plan_nobody_approved_is_not_taken_while_its_pull_request_is_open() {
+    let (mut rig, asked, listed, host, _root) = rig_draft(merging(json!({ "remaining": "x" })), None, vec![]).await;
+    let mut plan = listed_plan(Value::Null);
+    plan["approved"] = Value::Null;
+    listed.drafts.lock().unwrap().push(plan);
+    host.states.lock().unwrap().insert(9, PrState::Open);
+    pass_until(&mut rig, "looked", || !host.looked.lock().unwrap().is_empty()).await;
+    quiet_passes(&mut rig).await;
+    assert!(ops_named(&asked, "draft_take").is_empty() && reports(&asked).is_empty());
+}
