@@ -10,6 +10,7 @@ use std::path::{Path, PathBuf};
 use anyhow::{Context, Result};
 use serde_json::{Map, Value};
 
+use super::parse_object;
 use crate::engines::EngineId;
 use crate::fs_util::write_json_atomic;
 
@@ -419,13 +420,6 @@ impl Store {
     /// Replaces `state.ownFailures`. Doesn't save on its own; call `save` after.
     pub fn set_own_failures(&mut self, failures: &std::collections::BTreeMap<String, u32>) {
         self.data.insert("ownFailures".to_string(), serde_json::json!(failures));
-    }
-}
-
-fn parse_object(text: &str) -> Result<Map<String, Value>> {
-    match serde_json::from_str(text)? {
-        Value::Object(map) => Ok(map),
-        _ => Ok(Map::new()),
     }
 }
 

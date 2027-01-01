@@ -9,6 +9,7 @@ use anyhow::{Context, Result};
 use chrono::{Datelike, NaiveDate};
 use serde_json::{Map, Value};
 
+use super::parse_object;
 use crate::fs_util::write_json_atomic;
 use crate::network::NetworkAccess;
 use crate::tags::TagOverrides;
@@ -234,13 +235,6 @@ impl MachineStore {
 /// `dayKey`: the local date as `year-month-day`, no zero padding.
 fn day_key(d: NaiveDate) -> String {
     format!("{}-{}-{}", d.year(), d.month(), d.day())
-}
-
-fn parse_object(text: &str) -> Result<Map<String, Value>> {
-    match serde_json::from_str(text)? {
-        Value::Object(map) => Ok(map),
-        _ => Ok(Map::new()),
-    }
 }
 
 /// A stable fingerprint of the keys setup may write elsewhere, so a running save can tell when
