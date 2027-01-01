@@ -111,6 +111,14 @@ pub fn start_in_lane(dir: &Path, command: &str, lane: u32) -> Result<LaneGame, S
 fn spawn(dir: &Path, command: &str, lane: &str) -> Result<(Arc<ProcessTree>, Arc<AtomicBool>), String> {
     let mut cmd = shell(command);
     cmd.current_dir(dir)
+        .env(
+            "PATH",
+            crate::roblox::path_with_rokit(
+                &std::env::var("PATH").unwrap_or_default(),
+                dir,
+                &crate::env::Env::from_process(),
+            ),
+        )
         .env("RETASKABLE_LANE", lane)
         .stdin(Stdio::null())
         .stdout(Stdio::null())

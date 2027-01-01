@@ -99,6 +99,9 @@ pub struct SetupChecks {
     pub smart_coder: Option<SetupCheck>,
     /// Docker for agent CI (agent-ci.md section 3.6); `None` unless the `agent-ci` flag is On.
     pub docker: Option<SetupCheck>,
+    /// `rokit --version`, shown when found, or when missing and a Roblox project is on this
+    /// computer (roblox-projects.md 4.6); never counted by `setup_checks_pass` nor in `hello.checks`.
+    pub rokit: Option<SetupCheck>,
     /// The models an engine that passed its check lists itself (`opencode models`, `pi --list-models`), for an
     /// expert session's choice (expert-chat.md, "Choosing the engine and model"). Empty when it said none, failed
     /// or timed out. Not part of [`SetupChecks::to_json`]: the hub's checks don't take it.
@@ -152,6 +155,7 @@ impl SetupChecks {
             opencode: None,
             smart_coder: None,
             docker: None,
+            rokit: None,
             models: BTreeMap::new(),
         }
     }
@@ -416,6 +420,45 @@ fn version_check(name: &str, r: Option<&RunOutput>, fix: &str) -> SetupCheck {
     SetupCheck::pass(if line.is_empty() { name.to_string() } else { line })
 }
 
+const ROKIT_MISSING: &str = "Rokit isn't installed";
+const ROKIT_FIX: &str = "Install it from github.com/rojo-rbx/rokit.";
+
+/// The Rokit line (roblox-projects.md 4.6): "Rokit 1.x" when `--version` answers, the missing
+/// line when it doesn't. Shown by `setup_check_lines` only when `Some`.
+fn rokit_check(version: Option<&RunOutput>) -> SetupCheck {
+    match version {
+        Some(r) if r.code == Some(0) => {
+            let line = first_line(&r.stdout);
+            SetupCheck::pass(match VERSION_RE.find(&line) {
+                Some(m) => format!("Rokit {}", m.as_str()),
+                None => "Rokit".to_string(),
+            })
+        }
+        _ => SetupCheck::fail(ROKIT_MISSING, ROKIT_FIX),
+    }
+}
+
+/// The `rokit` binary to probe: on `PATH`, or in `~/.rokit/bin` (roblox-projects.md 4.6).
+fn rokit_bin(env: &Env, path_dirs: &[std::path::PathBuf]) -> std::path::PathBuf {
+    let name = if cfg!(windows) { "rokit.exe" } else { "rokit" };
+    for dir in std::iter::once(crate::roblox::rokit_bin_dir(env).unwrap_or_default()).chain(path_dirs.iter().cloned()) {
+        if dir.join(name).is_file() {
+            return dir.join(name);
+        }
+    }
+    std::path::PathBuf::from(name)
+}
+
+/// The Rokit line when found, or when missing and a Roblox checkout is under the data folder's
+/// projects; `None` otherwise (roblox-projects.md 4.6).
+fn rokit_line(env: &Env, version: Option<&RunOutput>) -> Option<SetupCheck> {
+    let found = matches!(version, Some(r) if r.code == Some(0));
+    if !found && !crate::roblox::any_roblox_checkout(&crate::paths::data_dir(env, None).join("projects")) {
+        return None;
+    }
+    Some(rokit_check(version))
+}
+
 /// `runSetupChecks()`: runs every probe, never through a shell, the git/`gh`/engine probes
 /// concurrently the same way the TypeScript agent does so a missing binary's 20s timeout doesn't
 /// stack with the others.
@@ -429,7 +472,8 @@ pub async fn run_setup_checks(env: &Env) -> SetupChecks {
     let opencode_bin = resolve_opencode_on_path(env);
     let smart_coder_bin = resolve_smart_coder_on_path(env);
 
-    let (git, gh_version, gh_auth, claude_version, cursor_version, pi_version, codex_version) = tokio::join!(
+    let rokit_bin = rokit_bin(env, &crate::env_path::path_dirs(env));
+    let (git, gh_version, gh_auth, claude_version, cursor_version, pi_version, codex_version, rokit_version) = tokio::join!(
         run("git", &["--version"]),
         run("gh", &["--version"]),
         run("gh", &["auth", "status"]),
@@ -437,6 +481,7 @@ pub async fn run_setup_checks(env: &Env) -> SetupChecks {
         run(&cursor_bin, &["--version"]),
         run(&pi_bin, &["--version"]),
         run(&codex_bin, &["--version"]),
+        run(&rokit_bin, &["--version"]),
     );
     let dirs = crate::env_path::path_dirs(env);
     let (opencode_version, smart_coder_help) = tokio::join!(
@@ -519,6 +564,7 @@ pub async fn run_setup_checks(env: &Env) -> SetupChecks {
         codex,
         opencode,
         smart_coder: smart_coder_help.map(|r| smart_coder_check(r.as_ref())),
+        rokit: rokit_line(env, rokit_version.as_ref()),
         docker: None,
         models,
     }
@@ -628,6 +674,7 @@ pub fn setup_check_lines(c: &SetupChecks) -> Vec<String> {
         });
     }
     lines.extend(c.docker.as_ref().map(setup_check_line));
+    lines.extend(c.rokit.as_ref().map(setup_check_line));
     lines
 }
 

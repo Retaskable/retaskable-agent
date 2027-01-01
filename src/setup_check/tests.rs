@@ -279,6 +279,7 @@ fn checks(claude: SetupCheck, claude_signed_in: SetupCheck, cursor: SetupCheck) 
         opencode: None,
         smart_coder: None,
         docker: None,
+        rokit: None,
         models: Default::default(),
     }
 }
@@ -603,6 +604,43 @@ async fn run_setup_checks_probes_opencode_and_smart_coder_only_when_found() {
     let c = run_setup_checks(&env).await;
     assert_eq!(c.opencode, Some(SetupCheck::pass("1.19.0")));
     assert_eq!(c.smart_coder, Some(SetupCheck::pass("installed")));
+}
+
+// rokit line (roblox-projects.md 4.6)
+
+#[test]
+fn rokit_check_names_the_version_and_the_missing_fix() {
+    assert_eq!(
+        rokit_check(Some(&out(0, "rokit 1.2.3\n"))),
+        SetupCheck::pass("Rokit 1.2.3")
+    );
+    let missing = rokit_check(None);
+    assert_eq!(missing.ok, Some(false));
+    assert_eq!(
+        setup_check_line(&missing),
+        "✗ Rokit isn't installed: install it from github.com/rojo-rbx/rokit."
+    );
+}
+
+#[test]
+fn rokit_line_shows_when_missing_only_with_a_roblox_project() {
+    let data = tempfile::tempdir().unwrap();
+    let env = Env::from_pairs([("RETASKABLE_DATA_DIR", data.path().to_string_lossy())]);
+    assert_eq!(rokit_line(&env, None), None);
+    let proj = data.path().join("projects").join("p");
+    std::fs::create_dir_all(&proj).unwrap();
+    std::fs::write(proj.join("default.project.json"), "{}").unwrap();
+    std::fs::write(proj.join("rokit.toml"), "").unwrap();
+    assert_eq!(rokit_line(&env, None), Some(rokit_check(None)));
+}
+
+#[test]
+fn the_rokit_line_is_in_the_lines_but_not_in_the_wire_or_the_pass() {
+    let mut c = SetupChecks::all_unknown();
+    c.rokit = Some(SetupCheck::pass("Rokit 1.2.3"));
+    assert!(setup_check_lines(&c).contains(&"✓ Rokit 1.2.3".to_string()));
+    assert!(!c.to_json().as_object().unwrap().contains_key("rokit"));
+    assert!(!setup_checks_pass(&c));
 }
 
 // docker line (agent-ci.md section 3.6)

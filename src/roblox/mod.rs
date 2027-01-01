@@ -3,6 +3,8 @@
 use std::path::Path;
 
 use crate::config::{CheckConfig, ProjectType};
+use crate::env::Env;
+use std::path::PathBuf;
 
 const PROJECT_FILE: &str = "default.project.json";
 const ROKIT_MANIFEST: &str = "rokit.toml";
@@ -80,6 +82,61 @@ pub fn detect_in(repo: &Path) -> Option<RobloxProject> {
     detect(&names.iter().map(String::as_str).collect::<Vec<_>>())
 }
 
+/// Whether `dir` is a Roblox checkout (roblox-projects.md 4.4).
+pub fn is_roblox(dir: &Path) -> bool {
+    detect_in(dir).is_some()
+}
+
+/// The install commands for `dir`, in order: `rokit install` then `wally install`, each only when
+/// its manifest is present. Empty for a non-Roblox checkout.
+pub fn install_commands(dir: &Path) -> Vec<&'static str> {
+    detect_in(dir).map(|p| p.install_commands).unwrap_or_default()
+}
+
+/// `~/.rokit/bin` for the home in `env` (`HOME`, or `USERPROFILE` on Windows), where Rokit puts
+/// the tools it installs (roblox-projects.md 4.3).
+pub fn rokit_bin_dir(env: &Env) -> Option<PathBuf> {
+    crate::engines::resolve::home(env).map(|h| h.join(".rokit").join("bin"))
+}
+
+/// `path` with `~/.rokit/bin` first, for a Roblox checkout: Rokit then picks the version
+/// `rokit.toml` pins (roblox-projects.md 4.3). Unchanged when there's no home or no Roblox
+/// checkout.
+pub fn path_with_rokit(path: &str, dir: &Path, env: &Env) -> String {
+    let Some(bin) = rokit_bin_dir(env) else {
+        return path.to_string();
+    };
+    if !is_roblox(dir) {
+        return path.to_string();
+    }
+    let entries = std::iter::once(bin).chain(std::env::split_paths(path));
+    std::env::join_paths(entries)
+        .map(|s| s.to_string_lossy().into_owned())
+        .unwrap_or_else(|_| path.to_string())
+}
+
+/// Whether any Roblox checkout sits under `root`, looking at most four levels deep (a project's
+/// worktrees). Used by the setup check, which only shows the Rokit line when missing for a
+/// computer that actually has a Roblox project (roblox-projects.md 4.6).
+pub fn any_roblox_checkout(root: &Path) -> bool {
+    fn walk(dir: &Path, depth: u32) -> bool {
+        if depth == 0 {
+            return false;
+        }
+        let Ok(entries) = std::fs::read_dir(dir) else {
+            return false;
+        };
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if path.is_dir() && (is_roblox(&path) || walk(&path, depth - 1)) {
+                return true;
+            }
+        }
+        false
+    }
+    walk(root, 4)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -142,6 +199,51 @@ mod tests {
         assert_eq!(names, vec!["stylua", "selene", "types", "test", "build"]);
         let blocking: Vec<bool> = plan.suggested_checks.iter().map(|c| c.blocking).collect();
         assert_eq!(blocking, vec![false, false, true, true, true]);
+    }
+
+    #[test]
+    fn install_commands_for_a_dir_follow_its_manifests() {
+        let dir = tempfile::tempdir().unwrap();
+        assert!(install_commands(dir.path()).is_empty());
+        std::fs::write(dir.path().join("default.project.json"), "{}").unwrap();
+        assert!(install_commands(dir.path()).is_empty());
+        std::fs::write(dir.path().join("wally.toml"), "").unwrap();
+        assert_eq!(install_commands(dir.path()), vec!["wally install"]);
+        std::fs::write(dir.path().join("rokit.toml"), "").unwrap();
+        assert_eq!(install_commands(dir.path()), vec!["rokit install", "wally install"]);
+    }
+
+    #[test]
+    fn rokit_bin_dir_is_under_the_home() {
+        let env = Env::from_pairs([("HOME", "/home/x")]);
+        assert_eq!(rokit_bin_dir(&env), Some(PathBuf::from("/home/x/.rokit/bin")));
+        let env = Env::from_pairs([("USERPROFILE", "C:/Users/x")]);
+        assert_eq!(rokit_bin_dir(&env), Some(PathBuf::from("C:/Users/x/.rokit/bin")));
+        assert_eq!(rokit_bin_dir(&Env::empty()), None);
+    }
+
+    #[test]
+    fn path_with_rokit_puts_the_rokit_bin_first_only_for_a_roblox_checkout() {
+        let dir = tempfile::tempdir().unwrap();
+        let env = Env::from_pairs([("HOME", "/home/x"), ("PATH", "/usr/bin")]);
+        assert_eq!(path_with_rokit("/usr/bin", dir.path(), &env), "/usr/bin");
+        std::fs::write(dir.path().join("default.project.json"), "{}").unwrap();
+        std::fs::write(dir.path().join("rokit.toml"), "").unwrap();
+        let joined = path_with_rokit("/usr/bin", dir.path(), &env);
+        assert!(joined.starts_with("/home/x/.rokit/bin"), "{joined}");
+        assert!(joined.ends_with("/usr/bin"), "{joined}");
+    }
+
+    #[test]
+    fn any_roblox_checkout_finds_a_nested_checkout_only() {
+        let root = tempfile::tempdir().unwrap();
+        assert!(!any_roblox_checkout(root.path()));
+        let nested = root.path().join("projects").join("p").join("worktrees").join("lane");
+        std::fs::create_dir_all(&nested).unwrap();
+        std::fs::write(nested.join("default.project.json"), "{}").unwrap();
+        assert!(!any_roblox_checkout(root.path()));
+        std::fs::write(nested.join("wally.toml"), "").unwrap();
+        assert!(any_roblox_checkout(root.path()));
     }
 
     #[test]

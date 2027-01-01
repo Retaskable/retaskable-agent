@@ -176,19 +176,18 @@ impl Deps for Live {
         let cwd = self.repo();
         tokio::task::spawn_blocking(move || {
             use crate::proc;
-            if !proc::needs_npm_install(&cwd) {
-                return Ok(());
-            }
-            let install = proc::npm_install_command(&cwd);
-            match proc::run_command_with_timeout(install, &cwd, proc::NPM_INSTALL_TIMEOUT) {
-                Ok((_, _, true)) => Err(format!("`{install}` timed out")),
-                Ok((0, _, false)) => Ok(()),
-                Ok((code, out, false)) => {
-                    let line = proc::tail_lines(&out, 1);
-                    Err(format!("`{install}` failed ({code}): {}", line.trim()))
+            for install in proc::install_commands(&cwd) {
+                match proc::run_command_with_timeout(install, &cwd, proc::NPM_INSTALL_TIMEOUT) {
+                    Ok((_, _, true)) => return Err(format!("`{install}` timed out")),
+                    Ok((0, _, false)) => {}
+                    Ok((code, out, false)) => {
+                        let line = proc::tail_lines(&out, 1);
+                        return Err(format!("`{install}` failed ({code}): {}", line.trim()));
+                    }
+                    Err(e) => return Err(format!("`{install}`: {e:#}")),
                 }
-                Err(e) => Err(format!("`{install}`: {e:#}")),
             }
+            Ok(())
         })
         .await
         .map_err(|e| e.to_string())?

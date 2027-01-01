@@ -41,6 +41,17 @@ pub fn needs_npm_install(dir: &Path) -> bool {
     }
 }
 
+/// Every install command `dir` needs before its checks, in order: a Roblox checkout's `rokit`
+/// and `wally` installs first (roblox-projects.md 4.4), then the npm one when the existing rule
+/// asks for it. Each runs every time; a failed one runs no check.
+pub fn install_commands(dir: &Path) -> Vec<&'static str> {
+    let mut commands = crate::roblox::install_commands(dir);
+    if needs_npm_install(dir) {
+        commands.push(npm_install_command(dir));
+    }
+    commands
+}
+
 /// `npm ci` when there's a lockfile to install exactly from, else `npm install`.
 pub fn npm_install_command(dir: &Path) -> &'static str {
     if dir.join("package-lock.json").exists() {
@@ -161,7 +172,9 @@ fn path_env() -> String {
 /// "applies to the install too").
 fn scrub_path(path: &str, dir: &Path) -> String {
     let own_bin = dir.join("node_modules").join(".bin");
-    let kept = std::env::split_paths(path).filter(|p| !is_node_modules_bin(p));
+    // A Roblox checkout's pinned tools live in ~/.rokit/bin, first on PATH (roblox-projects.md 4.3).
+    let path = crate::roblox::path_with_rokit(path, dir, &crate::env::Env::from_process());
+    let kept = std::env::split_paths(&path).filter(|p| !is_node_modules_bin(p));
     let entries = std::iter::once(own_bin).chain(kept);
     std::env::join_paths(entries)
         .map(|s| s.to_string_lossy().into_owned())
@@ -329,6 +342,17 @@ mod tests {
         set_mtime(&root.path().join("package-lock.json"), now);
 
         assert!(needs_npm_install(root.path()));
+    }
+
+    #[test]
+    fn install_commands_puts_roblox_installs_before_the_npm_one() {
+        let root = tempfile::tempdir().unwrap();
+        assert!(install_commands(root.path()).is_empty());
+        std::fs::write(root.path().join("default.project.json"), "{}").unwrap();
+        std::fs::write(root.path().join("rokit.toml"), "").unwrap();
+        assert_eq!(install_commands(root.path()), vec!["rokit install"]);
+        std::fs::write(root.path().join("package.json"), "{}").unwrap();
+        assert_eq!(install_commands(root.path()), vec!["rokit install", "npm install"]);
     }
 
     #[test]

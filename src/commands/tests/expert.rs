@@ -336,6 +336,7 @@ async fn an_expert_start_kept_while_its_project_was_cloned_is_started_once_the_a
                 opencode: None,
                 smart_coder: None,
                 docker: None,
+                rokit: None,
                 models: Default::default(),
             }
         })
