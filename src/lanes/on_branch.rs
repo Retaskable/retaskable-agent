@@ -4,9 +4,9 @@
 //! base and push a branch that diverges from the host's copy.
 use std::path::{Path, PathBuf};
 
-use anyhow::Result;
+use anyhow::{Context, Result};
 
-use super::{GIT_LOCK, fetch, git_in_worktree, is_worktree, kill_processes_in, lane_path, lock, prepare_at, run};
+use super::{GIT_LOCK, fetch, git_in_worktree, kill_processes_in, lane_path, lock, prepare_at, run};
 
 /// [`prepare`](super::prepare), except that the lane continues `origin/<branch>` when the host has that branch
 /// with work the base doesn't: the work already pushed for the item is kept, not started over from the base.
@@ -65,7 +65,8 @@ pub fn resume_on_branch(
     base_branch: &str,
     saved_as: &str,
 ) -> Result<PathBuf> {
-    if is_worktree(dir) {
+    if dir.exists() {
+        super::reconnect(repo_path, dir).with_context(|| dir.display().to_string())?;
         let on = super::git_output_in_worktree(dir, &["branch", "--show-current"]).unwrap_or_default();
         if on.trim() == branch {
             kill_processes_in(dir)?;

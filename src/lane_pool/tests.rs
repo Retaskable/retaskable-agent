@@ -372,6 +372,14 @@ fn a_lane_the_start_kept_is_given_to_no_session() {
     pool.keep([3, 5]);
     assert_eq!(pool.claim_added(item("p", "expert-x")), 4);
     assert_eq!(pool.claim_added(item("p", "expert-y")), 6);
+    // One within the count too, asked for by name or not.
+    pool.keep([1]);
+    let last_there = Want {
+        last_lane: Some(1),
+        ..want("p", "A")
+    };
+    assert_eq!(pool.claim(&last_there), Some(2));
+    assert_eq!(pool.claim(&want("p", "B")), None);
 }
 
 #[test]
