@@ -64,6 +64,7 @@ fn passed_defaults_when_its_fields_are_missing_or_the_wrong_type() {
     assert_eq!((p.to.as_str(), p.retry_ms), ("another computer", 60_000));
     let p = Passed::of(json!({ "passed": { "to": 3, "retryMs": "soon" } }).as_object().unwrap()).unwrap();
     assert_eq!((p.to.as_str(), p.retry_ms), ("another computer", 60_000));
-    let p = Passed::of(json!({ "passed": "box-2" }).as_object().unwrap()).unwrap();
-    assert_eq!((p.to.as_str(), p.retry_ms), ("another computer", 60_000));
+    // A `passed` that is not an object is not a pass-over answer at all.
+    assert_eq!(Passed::of(json!({ "passed": null }).as_object().unwrap()), None);
+    assert_eq!(Passed::of(json!({ "passed": "box-2" }).as_object().unwrap()), None);
 }
