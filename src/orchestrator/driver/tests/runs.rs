@@ -4,7 +4,29 @@ use crate::backlog::runs::{RunKind, RunOutcome};
 use axum::extract::State;
 use axum::http::StatusCode;
 use std::collections::VecDeque;
+use std::io::Write;
 use std::time::Instant;
+
+/// A `tracing` writer a test can read back, to prove a log line actually fired (and what it said).
+#[derive(Clone, Default)]
+struct Captured(Arc<Mutex<Vec<u8>>>);
+
+impl Write for Captured {
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        self.0.lock().unwrap().extend_from_slice(buf);
+        Ok(buf.len())
+    }
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+impl<'a> tracing_subscriber::fmt::MakeWriter<'a> for Captured {
+    type Writer = Captured;
+    fn make_writer(&'a self) -> Self::Writer {
+        self.clone()
+    }
+}
 
 /// What the fake store does: each op's body is logged; replies come from here.
 #[derive(Default)]
@@ -315,6 +337,58 @@ async fn each_minute_one_beat_with_every_live_token_and_stop_interrupts() {
     );
     drop(s);
     assert_eq!(rig.machine.pool.held_lanes().count(), 1, "b's lane is free");
+}
+
+/// The store's `run_beat` answers every token it was asked about (`shared/backlogPieceOps.ts`); a live run whose
+/// token the answer simply doesn't mention — neither `ok` nor `stop` — is fail-closed the same as an explicit
+/// `stop`, and says so, since this is the one shape of beat loss an outage's own retries would never surface
+/// (2027-01-01's beat-loss incident: a lease lapsed and was recovered roughly every 180s for over twenty minutes
+/// with nothing else on the computer failing, which an unanswered-but-not-erroring beat fits and a transport
+/// error — already logged via `store_error` — does not).
+#[tokio::test]
+async fn a_beat_answer_silent_about_a_live_runs_token_is_treated_as_stopped_and_logged() {
+    let log = Captured::default();
+    let subscriber = tracing_subscriber::fmt()
+        .with_writer(log.clone())
+        .with_max_level(tracing::Level::WARN)
+        .finish();
+    let _guard = tracing::subscriber::set_default(subscriber);
+
+    let (mut rig, script) = setup(2).await;
+    let starter = FakeRuns::new(&[RunKind::Build]);
+    let t0 = Instant::now();
+    script.lock().unwrap().takes = VecDeque::from([run("a", "build"), run("b", "build")]);
+    pass(&mut rig, &starter, t0).await;
+
+    // "b" is left out of the answer entirely: not "ok", not "stop", just absent.
+    script.lock().unwrap().beat = json!({ "a": "ok" });
+    pass(&mut rig, &starter, t0 + Duration::from_secs(60)).await;
+    pass(&mut rig, &starter, t0 + Duration::from_secs(70)).await;
+
+    let s = script.lock().unwrap();
+    assert_eq!(s.args("run_beat"), vec![json!({ "tokens": ["a", "b"] })]);
+    let done = s.args("run_done");
+    assert_eq!(
+        done.len(),
+        1,
+        "an unanswered token is lost the same as an explicit stop"
+    );
+    assert_eq!(
+        (done[0]["token"].clone(), done[0]["outcome"].clone()),
+        (json!("b"), json!("interrupted"))
+    );
+    drop(s);
+    assert_eq!(
+        rig.machine.pool.held_lanes().count(),
+        1,
+        "b's lane is freed, a's is kept"
+    );
+
+    let text = String::from_utf8(log.0.lock().unwrap().clone()).unwrap();
+    assert!(
+        text.contains("run b's token") && text.contains("didn't mention"),
+        "the missing verdict is logged: {text}"
+    );
 }
 
 #[tokio::test]
@@ -1022,11 +1096,12 @@ async fn a_held_project_takes_nothing_new_but_a_run_in_hand_finishes_and_resumin
 }
 
 /// `Machine::beat_passes` sends every claimed project's due beat on its own, before `run_passes` gets anywhere
-/// near a project's heavier per-pass work (claiming, starting, ending). Before it existed, a beat lived inside
-/// that heavier `run_pass`, behind every earlier project's own `run_pass` in the same tick — so one project could
-/// starve another's beat, and so its lease, without anything ever failing or logging an error
+/// near a project's heavier per-pass work (claiming, starting, ending). A project with a `restored_unanswered`
+/// end blocks its own `run_access` (and so its own `beat_due`) until that end is answered; `beat_passes` reads
+/// the shared access token directly, so it keeps every other project's beat going regardless
 /// (docs/specs/agent/07.5-what-a-claim-and-a-give-back-send.md). Proven here by calling `beat_passes` directly,
-/// with a manually advanced `now`, rather than waiting out a real `BEAT_EVERY`.
+/// with a manually advanced `now`, rather than waiting out a real `BEAT_EVERY`. See `no_access_token_skips_every_projects_beat_and_says_so`
+/// below for the gap neither this pass nor `run_access` can paper over: the token itself missing.
 #[tokio::test]
 async fn beat_passes_beats_every_projects_live_token_in_one_sweep() {
     let (base0, script0) = store().await;
@@ -1075,5 +1150,61 @@ async fn beat_passes_beats_every_projects_live_token_in_one_sweep() {
         script0.lock().unwrap().ops(),
         Vec::<String>::new(),
         "p0 has no live token and no heavier pass ever ran for it: nothing was sent to its store at all"
+    );
+}
+
+/// `run_access` (and so `run_pass`'s `beat_due`) returns silently, with nothing logged before today, whenever
+/// `store_token()` has no current token (`TokenAnswer::Idle`, `src/backlog/access.rs`) — which a flapping
+/// hub/auth reconnect can produce for a while without ever being the separately-logged, separately-erroring
+/// `Unreachable` case. This is 2027-01-01's actual trigger: a run already live is unaffected (starting one is
+/// `tokio::spawn`ed and it holds its own token snapshot, `RunContext`), so the run itself keeps going and its
+/// lane stays held, while its beat silently stops going out until the token returns — fitting a lease that
+/// lapsed and was recovered roughly every `RUN_STALE_MS`, for over twenty minutes, while everything else on the
+/// computer worked fine. Both `run_access` and `Machine::beat_passes` now log this gap.
+#[tokio::test]
+async fn no_access_token_skips_every_projects_beat_and_says_so() {
+    let log = Captured::default();
+    let subscriber = tracing_subscriber::fmt()
+        .with_writer(log.clone())
+        .with_max_level(tracing::Level::WARN)
+        .finish();
+    let _guard = tracing::subscriber::set_default(subscriber);
+
+    let (mut rig, script) = setup(1).await;
+    let starter = FakeRuns::new(&[RunKind::Build]);
+    let t0 = Instant::now();
+    script.lock().unwrap().takes = VecDeque::from([run("a", "build")]);
+    pass(&mut rig, &starter, t0).await;
+    assert_eq!(starter.started(), vec!["a"]);
+
+    // The link drops for a while, as a flapping hub/auth reconnect would: every pass through the gap returns
+    // `Idle`, not an error.
+    *rig.keys.token.lock().unwrap() = None;
+    script.lock().unwrap().beat = json!({ "a": "stop" });
+    for secs in [60, 120, 180] {
+        pass(&mut rig, &starter, t0 + Duration::from_secs(secs)).await;
+    }
+    assert!(
+        script.lock().unwrap().args("run_beat").is_empty(),
+        "with no token, no beat is sent at all -- not even to receive this very 'stop' answer"
+    );
+    assert_eq!(
+        rig.machine.pool.held_lanes().count(),
+        1,
+        "the live run and its lane are untouched while the token is gone: it runs on its own, in its own tokio::spawn"
+    );
+
+    *rig.keys.token.lock().unwrap() = Some("tok".into());
+    pass(&mut rig, &starter, t0 + Duration::from_secs(240)).await;
+    assert_eq!(
+        script.lock().unwrap().args("run_beat").len(),
+        1,
+        "the very next pass beats once the token is back"
+    );
+
+    let text = String::from_utf8(log.0.lock().unwrap().clone()).unwrap();
+    assert!(
+        text.contains("no current access token"),
+        "the gap itself is logged, not just silently worked around: {text}"
     );
 }
