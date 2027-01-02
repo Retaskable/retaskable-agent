@@ -274,6 +274,9 @@ pub struct ProjectLoop {
     pub(super) continuing: Vec<super::item_commands::PendingContinue>,
     /// Failed playtest answers waiting for a lane: the item and the message to resume the implementer with.
     pub(super) playtest_fails: Vec<super::item_commands::PendingContinue>,
+    /// Playtest answers for a parked item whose claim-back found the store unreachable: the item, whether it
+    /// passed, and its notes, retried on the next pass.
+    pub(super) playtest_pending: Vec<(String, bool, Option<String>)>,
     /// A person's answers to an item's questions waiting for a lane (`answers.rs`). In memory only.
     pub(super) answering: Vec<super::answers::PendingAnswer>,
     /// Items sent back from a state with no lane, waiting for one to start their implementer on (`lane_resumes.rs`).
@@ -449,6 +452,7 @@ impl ProjectLoop {
             max_resume_context_tokens,
             continuing: Vec::new(),
             playtest_fails: Vec::new(),
+            playtest_pending: Vec::new(),
             answering: Vec::new(),
             site_taken: BTreeMap::new(),
             lane_resumes: Vec::new(),
