@@ -16,6 +16,8 @@ struct Plan {
     tasks: Vec<Value>,
     /// Answers `claim` with this status and error code when set.
     claim_error: Option<(u16, &'static str)>,
+    /// The item `claim` hands back, in place of `item(&id, "claimed")`, when set.
+    claim_item: Option<Value>,
     /// `task_end` answers 500 while set.
     end_down: bool,
     /// `health` answers 500 while set.
@@ -75,7 +77,8 @@ async fn stub(plan: Arc<Mutex<Plan>>) -> (String, Asked) {
                         Some((status, code)) => (StatusCode::from_u16(status).unwrap(), Json(json!({ "error": code, "message": "no" }))),
                         None => {
                             plan.tasks.retain(|t| t["subject"] != id.as_str());
-                            (StatusCode::OK, Json(json!({ "value": { "item": item(&id, "claimed"), "token": format!("lease-{id}") } })))
+                            let handed = plan.claim_item.clone().unwrap_or_else(|| item(&id, "claimed"));
+                            (StatusCode::OK, Json(json!({ "value": { "item": handed, "token": format!("lease-{id}") } })))
                         }
                     },
                     "task_end" if plan.end_down => (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({ "error": "boom" }))),
@@ -171,6 +174,26 @@ async fn an_item_task_is_claimed_by_name_and_started_on_the_tier_the_store_picke
         "fast is sonnet at most"
     );
     assert_eq!(fake.started.lock().unwrap()[0].token, "lease-a");
+}
+
+#[tokio::test]
+async fn a_task_whose_item_already_has_a_change_on_the_host_resumes_there_instead_of_starting_over() {
+    let mut row = item("a", "in_review");
+    row["detail"] = json!("awaiting_ci");
+    row["prUrl"] = json!("https://github.com/o/p/pull/1");
+    let (mut rig, fake, asked, plan) = live(vec![task("task-1", "a")]).await;
+    plan.lock().unwrap().claim_item = Some(row);
+    rig.machine.pass().await;
+    assert_eq!(sent(&asked, "claim").len(), 1);
+    assert_eq!(
+        rig.lp(0).runs["a"].state,
+        ItemState::AwaitingCi,
+        "resumes where the store's own word (detail) says the change already is"
+    );
+    assert!(
+        fake.started.lock().unwrap().is_empty(),
+        "no fresh implementer session is started over a change already on the host"
+    );
 }
 
 #[tokio::test]

@@ -11,6 +11,7 @@ use futures_util::FutureExt;
 use serde_json::{Value, json};
 
 use super::Shared;
+use super::own_items::state_from;
 use super::project::{ProjectLoop, SessionStarter};
 use super::start_gate::StartGate;
 use crate::backlog::pool::{Health, PoolUsage, RunningTask, TaskEnd, TaskInput};
@@ -293,7 +294,14 @@ impl ProjectLoop {
             Ok(claimed) => {
                 let mut handed = claimed.item;
                 handed.tier = Some(task.tier.item_tier().to_string());
-                self.take_lease(&handed, claimed.token, ItemState::Queued);
+                // A task's claim-by-name can hand back an item already past Queued (a restart between an `awaiting_*`
+                // report and this computer's next pass, per `own_items.rs`'s `state_from`): resume there instead of
+                // starting a fresh implementer session over a change already on the host.
+                let state = state_from(&handed);
+                self.take_lease(&handed, claimed.token, state);
+                if state != ItemState::Queued {
+                    self.remember(item, None, None, None);
+                }
                 if let Some(run) = self.runs.get_mut(item) {
                     run.order = task.order;
                 }
