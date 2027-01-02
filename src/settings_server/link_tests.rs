@@ -30,11 +30,20 @@ struct Rig {
 
 impl Rig {
     async fn new() -> Self {
+        Self::new_with_backlog(None).await
+    }
+
+    /// [`Rig::new`] with the shared backlog's own address overridden (nothing listens there when `None`'s own fake
+    /// is skipped, to test one press when the store can't be asked for a code at all).
+    async fn new_with_backlog(backlog_url: Option<&str>) -> Self {
         let dir = tempfile::tempdir().unwrap();
         let (cloud, store) = (fake_cloud::spawn().await, fake_cloud::spawn().await);
         let env = Env::from_pairs([
             ("RETASKABLE_CLOUD_URL", cloud.base()),
-            ("RETASKABLE_BACKLOG_URL", store.base()),
+            (
+                "RETASKABLE_BACKLOG_URL",
+                backlog_url.map_or_else(|| store.base(), str::to_string),
+            ),
         ]);
         let keychain = test_keychain(dir.path());
         let settings = Arc::new(SettingsServer::new(
@@ -165,6 +174,9 @@ async fn the_page_shows_each_target_not_linked_and_that_this_computer_can_link_i
 
 #[tokio::test]
 async fn a_link_shows_its_address_and_code_then_links_and_goes_on_to_the_shared_backlog() {
+    // One press (installers/04 section 4.2): the backlog's own code is asked for up front and folded into
+    // retaskable.com's own code request as `backlogUserCode`, never carried on the page or a query string. Only
+    // retaskable.com's page is ever shown; approving it links both with no second page or code to approve.
     let rig = Rig::new().await;
     let (status, body) = rig.post("custom").await;
     assert_eq!((status, body), (StatusCode::OK, json!({ "linking": true })));
@@ -176,28 +188,120 @@ async fn a_link_shows_its_address_and_code_then_links_and_goes_on_to_the_shared_
         json!({ "url": format!("{}/link?code={USER_CODE}", rig.cloud.base()), "code": USER_CODE })
     );
     assert_eq!(Rig::row(&view, "Custom")["connected"], json!(false));
-    assert_eq!(rig.cloud.codes.lock().unwrap()[0]["agentVersion"], json!("1.2.3"));
-
-    // Approving retaskable.com's code links it, and the store's own code follows, as `retaskable link` does.
-    rig.cloud.approve();
-    let view = rig
-        .until(|v| Rig::row(v, "Custom")["connected"] == json!(true) && v["backlog"]["waiting"].is_object())
-        .await;
-    assert_eq!(view["backlog"]["waiting"]["code"], json!(USER_CODE));
+    // The backlog's own code is asked for before retaskable.com's, and folded into its own request body.
     assert_eq!(rig.store.asked(), 1);
+    assert_eq!(rig.cloud.codes.lock().unwrap()[0]["agentVersion"], json!("1.2.3"));
+    assert_eq!(rig.cloud.codes.lock().unwrap()[0]["backlogUserCode"], json!(USER_CODE));
+    // The shared backlog row shows it is working on that code too, but never a second page or code to approve.
+    assert_eq!(view["backlog"]["working"], json!(true));
+    assert_eq!(view["backlog"]["waiting"], Value::Null);
+    assert!(
+        rig.links.backlog().is_none(),
+        "the tray shows no separate approval either"
+    );
+
+    // Approving retaskable.com's one page links both, at once, from the one press.
+    rig.cloud.approve();
+    rig.store.approve();
+    let view = rig
+        .until(|v| Rig::row(v, "Custom")["connected"] == json!(true) && v["backlog"]["connected"] == json!(true))
+        .await;
+    assert_eq!(view["backlog"]["working"], json!(false));
+    assert_eq!(view["backlog"]["waiting"], Value::Null);
     assert_eq!(
         rig.keychain.get(&rig.cloud.base()).unwrap().as_deref(),
         Some(REFRESH),
         "the token is in this agent's own store"
     );
-    // The tray's "Waiting for you" shows the same approval.
-    assert!(rig.links.backlog().is_some());
+    assert_eq!(
+        rig.keychain.get(&rig.store.base()).unwrap().as_deref(),
+        Some(REFRESH),
+        "the backlog's token too, from the same one press"
+    );
+    assert!(rig.links.backlog().is_none());
+    rig.nothing_secret_was_sent();
+}
+
+#[tokio::test]
+async fn one_press_falls_back_to_a_plain_cloud_only_link_when_the_backlog_cannot_be_asked_for_a_code_at_all() {
+    // Nothing listens on port 9 of localhost.
+    let rig = Rig::new_with_backlog(Some("http://127.0.0.1:9")).await;
+    assert_eq!(rig.post("custom").await.0, StatusCode::OK);
+    let view = rig.until(|v| Rig::row(v, "Custom")["waiting"].is_object()).await;
+    // No `backlogUserCode` was ever folded in: the cloud's own code was asked for plainly.
+    assert_eq!(rig.cloud.codes.lock().unwrap()[0].get("backlogUserCode"), None);
+    assert_eq!(view["backlog"]["working"], json!(false));
+
+    rig.cloud.approve();
+    let view = rig.until(|v| Rig::row(v, "Custom")["connected"] == json!(true)).await;
+    assert_eq!(
+        view["backlog"]["connected"],
+        json!(false),
+        "the store was never reachable to link"
+    );
+}
+
+#[tokio::test]
+async fn one_press_is_skipped_entirely_when_the_backlog_is_already_linked() {
+    let rig = Rig::new().await;
+    rig.keychain.set(&rig.store.base(), REFRESH).unwrap();
+    assert_eq!(rig.post("custom").await.0, StatusCode::OK);
+    rig.until(|v| Rig::row(v, "Custom")["waiting"].is_object()).await;
+    assert_eq!(
+        rig.store.asked(),
+        0,
+        "already linked, so one press never asks it for anything"
+    );
+
+    rig.cloud.approve();
+    rig.until(|v| Rig::row(v, "Custom")["connected"] == json!(true)).await;
+}
+
+#[tokio::test]
+async fn one_press_falls_back_to_the_old_separate_backlog_flow_when_its_half_is_denied() {
+    let rig = Rig::new().await;
+    rig.post("custom").await;
+    rig.until(|v| Rig::row(v, "Custom")["waiting"].is_object()).await;
+    assert_eq!(rig.store.asked(), 1, "one press's own up-front backlog request");
+
+    // retaskable.com's code is approved, but the store denies its own (an edge case, since it is never shown or
+    // opened on its own) — the old, separate flow and page for the store follows, exactly as before one press.
+    rig.cloud.approve();
+    rig.store.refuse("access_denied");
+    let view = rig
+        .until(|v| Rig::row(v, "Custom")["connected"] == json!(true) && v["backlog"]["waiting"].is_object())
+        .await;
+    assert_eq!(view["backlog"]["waiting"]["code"], json!(USER_CODE));
+    assert_eq!(
+        rig.store.asked(),
+        2,
+        "the old, separate flow asked the store for its own, second code"
+    );
+    assert!(
+        rig.links.backlog().is_some(),
+        "the tray shows the separate approval now waiting"
+    );
 
     rig.store.approve();
     let view = rig.until(|v| v["backlog"]["connected"] == json!(true)).await;
     assert_eq!(view["backlog"]["waiting"], Value::Null);
     assert!(rig.links.backlog().is_none());
-    rig.nothing_secret_was_sent();
+}
+
+#[tokio::test]
+async fn a_denied_one_press_falls_back_to_nothing_for_the_backlog() {
+    let rig = Rig::new().await;
+    rig.post("custom").await;
+    rig.until(|v| Rig::row(v, "Custom")["waiting"].is_object()).await;
+
+    // retaskable.com's own page is denied: nothing asks the store to approve anything on its own behalf.
+    rig.cloud.refuse("access_denied");
+    let view = rig.until(|v| Rig::row(v, "Custom")["error"].is_string()).await;
+    assert_eq!(view["backlog"]["connected"], json!(false));
+    assert!(
+        rig.links.backlog().is_none(),
+        "no separate backlog approval follows a denied one press"
+    );
 }
 
 #[tokio::test]
@@ -212,7 +316,11 @@ async fn a_denied_code_says_so_and_the_button_can_be_pressed_again() {
         (row["connected"].clone(), row["working"].clone()),
         (json!(false), json!(false))
     );
-    assert_eq!(rig.store.asked(), 0, "no backlog link follows a link that failed");
+    assert_eq!(
+        rig.store.asked(),
+        1,
+        "one press asks the backlog for its own code up front, folded into retaskable.com's"
+    );
 
     rig.cloud.approve();
     assert_eq!(rig.post("custom").await.0, StatusCode::OK);
@@ -250,10 +358,16 @@ async fn only_one_flow_at_a_time_per_target() {
     assert_eq!(status, StatusCode::CONFLICT);
     assert!(body["error"].as_str().unwrap().contains("already waiting"));
     assert_eq!(rig.cloud.asked(), 1, "the second press asked the cloud for nothing");
-    // Another target is its own flow.
-    assert_eq!(rig.post("backlog").await.0, StatusCode::OK);
-    rig.until(|v| v["backlog"]["waiting"].is_object()).await;
-    assert_eq!(rig.store.asked(), 1);
+    // The shared backlog's own button is refused too: one press is already using its row (pending.rs `reserve_row`),
+    // so a press of it can't race the backlog code one press already asked for, folded into retaskable.com's own.
+    let (status, body) = rig.post("backlog").await;
+    assert_eq!(status, StatusCode::CONFLICT);
+    assert!(body["error"].as_str().unwrap().contains("already waiting"));
+    assert_eq!(
+        rig.store.asked(),
+        1,
+        "one press's own backlog request, not the refused button's"
+    );
 }
 
 #[tokio::test]
