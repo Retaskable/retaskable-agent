@@ -196,6 +196,79 @@ async fn ci_still_pending_past_the_limit_ends_failed() {
     assert!(why.contains("pending after the limit"), "{why}");
 }
 
+/// A project that requires CI, whose base has it, where nothing ever ran: the watch gives up (`ciMaxMinutes` and
+/// `ciGraceMinutes` both 0, so at once), and before it does it forces GitHub to try again (the `ci-ready` label off
+/// then back on), not just another passive relabel-and-wait.
+#[tokio::test]
+async fn a_watch_that_gives_up_with_nothing_ever_started_forces_a_rerun() {
+    let dir = tempfile::tempdir().unwrap();
+    set(dir.path(), "checks", "");
+    let repo = repo_with_ci(dir.path());
+    let (mut request, mut rx) = request(&repo, json!(7), 0);
+    request.context.config.require_ci = true;
+    request.context.config.ci_when_ready = Some(true);
+    request.context.config.tuning.store.as_mut().unwrap().ci_grace_minutes = 0;
+    let runner = WatchRuns::with(
+        fake_gh(dir.path()),
+        Duration::from_millis(5),
+        Some(Duration::from_millis(1)),
+    );
+    runner.start(request).unwrap();
+    let end = tokio::time::timeout(Duration::from_secs(20), rx.recv())
+        .await
+        .expect("the run ended")
+        .unwrap();
+    let RunOutcome::Failed(why) = end.outcome else {
+        panic!("{:?}", end.outcome)
+    };
+    assert!(why.contains("never started"), "{why}");
+    let calls = calls(dir.path());
+    assert!(
+        calls.iter().any(|c| c.contains("ci-ready")),
+        "expected a forced rerun to toggle the ci-ready label, got {calls:?}"
+    );
+}
+
+/// A project that requires CI, whose base has it, where nothing has shown up yet but `ciMaxMinutes` (60) is far off:
+/// the watch keeps waiting (never ends), and once the held wait passes the early-force threshold (set to 20ms here,
+/// `EARLY_FORCE_MINUTES` in production) it forces a rerun once — the `ci-ready` label off then back on, two more
+/// calls on top of the one `put_label` already made when the hold started — and never again, however many more polls
+/// go by.
+#[tokio::test]
+async fn a_held_wait_forces_a_rerun_once_early_long_before_giving_up() {
+    let dir = tempfile::tempdir().unwrap();
+    set(dir.path(), "checks", "");
+    let repo = repo_with_ci(dir.path());
+    let (mut request, mut rx) = request(&repo, json!(7), 60);
+    request.context.config.require_ci = true;
+    request.context.config.ci_when_ready = Some(true);
+    request.context.config.tuning.store.as_mut().unwrap().ci_grace_minutes = 0;
+    let runner = WatchRuns::with_early_force(
+        fake_gh(dir.path()),
+        Duration::from_millis(5),
+        Some(Duration::from_millis(1)),
+        Duration::from_millis(20),
+    );
+    runner.start(request).unwrap();
+    let ready_calls = |dir: &Path| calls(dir).iter().filter(|c| c.contains("ci-ready")).count();
+    // Poll for it rather than sleeping a fixed span: a real `gh` subprocess's spawn time varies.
+    tokio::time::timeout(Duration::from_secs(10), async {
+        while ready_calls(dir.path()) < 3 {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .expect("one label put when the hold started, two more (off, on) from the one early forced rerun never arrived");
+    assert!(
+        tokio::time::timeout(Duration::from_millis(50), rx.recv())
+            .await
+            .is_err(),
+        "ciMaxMinutes is still far off: the hold keeps waiting, it doesn't give up"
+    );
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert_eq!(ready_calls(dir.path()), 3, "never a second forced rerun this run");
+}
+
 /// A watch never ended by the agent's own clock: only the store's `ceilingMs` (here 0, so at once) bounds it, and with none the beat's
 /// `stop` is all that ends it.
 #[tokio::test]
@@ -502,4 +575,16 @@ fn no_checks_within_the_grace_is_not_green_for_a_project_requiring_ci() {
         hold_for_ci(Decision::Green { note: None }, true, min(11), 120),
         (Decision::Green { note: None }, false)
     );
+}
+
+#[test]
+fn a_held_wait_is_due_for_one_early_force_past_the_threshold_and_never_a_second() {
+    let after = Duration::from_secs(10 * 60);
+    // Not due yet, whether or not it was already forced.
+    assert!(!due_for_early_force(after - Duration::from_secs(1), false, after));
+    assert!(!due_for_early_force(after - Duration::from_secs(1), true, after));
+    // Due right at the threshold, but only once: already forced never fires again, however long it's gone on.
+    assert!(due_for_early_force(after, false, after));
+    assert!(!due_for_early_force(after, true, after));
+    assert!(!due_for_early_force(after * 10, true, after));
 }

@@ -25,6 +25,13 @@ const NO_CHECKS_NOTE: &str = "no CI checks ran";
 /// The least time between two reads, however many pushes come.
 pub const MIN_GAP: Duration = Duration::from_secs(5);
 
+/// Minutes a held wait (no checks at all, CI required) goes before the watch forces a fresh trigger once, long
+/// before the full give-up at `ciMaxMinutes` (usually 120): long enough that a runner's normal cold start or a
+/// queued job isn't mistaken for a stall, short enough that a real one (the glitch eight 120-minute watches sat
+/// through before this forced anything, 2027-01-02) gets a real retry well before most of the wait is spent, rather
+/// than only at the very end.
+const EARLY_FORCE_MINUTES: u32 = 10;
+
 /// The run's latest `gh` tree, kept so a stop that lands between polls is still seen after the loop has let the
 /// run go. Earlier trees are the loop's alone, so it can drop them once they finish.
 #[derive(Clone, Default)]
@@ -49,6 +56,14 @@ pub struct WatchRuns {
     poll: Option<Duration>,
     /// After a `gh` error; `None` is `ci_watch::GH_RETRY`.
     retry: Option<Duration>,
+    /// How long a held wait goes before forcing a rerun early, once: `EARLY_FORCE_MINUTES` unless set here, which
+    /// only the tests do (a real 10 minutes is too slow to wait out in one).
+    early_force: Duration,
+}
+
+/// `EARLY_FORCE_MINUTES` as a [`Duration`].
+fn early_force_minutes() -> Duration {
+    Duration::from_secs(u64::from(EARLY_FORCE_MINUTES) * 60)
 }
 
 impl WatchRuns {
@@ -57,6 +72,7 @@ impl WatchRuns {
             gh: PathBuf::from("gh"),
             poll: None,
             retry: None,
+            early_force: early_force_minutes(),
         })
     }
 
@@ -65,6 +81,22 @@ impl WatchRuns {
             gh,
             poll: Some(poll),
             retry,
+            early_force: early_force_minutes(),
+        })
+    }
+
+    #[cfg(test)]
+    pub(crate) fn with_early_force(
+        gh: PathBuf,
+        poll: Duration,
+        retry: Option<Duration>,
+        early_force: Duration,
+    ) -> Arc<Self> {
+        Arc::new(Self {
+            gh,
+            poll: Some(poll),
+            retry,
+            early_force,
         })
     }
 }
@@ -75,14 +107,11 @@ impl RunStarter for WatchRuns {
     }
 
     fn start(&self, request: RunRequest) -> Result<(), String> {
-        let (gh, poll, retry) = (self.gh.clone(), self.poll, self.retry);
+        let (gh, poll, retry, early_force) = (self.gh.clone(), self.poll, self.retry, self.early_force);
         let (token, ends) = (request.token.clone(), request.ends.clone());
-        spawn_ended(
-            ends,
-            token,
-            "watch",
-            async move { watch(&request, gh, poll, retry).await },
-        );
+        spawn_ended(ends, token, "watch", async move {
+            watch(&request, gh, poll, retry, early_force).await
+        });
         Ok(())
     }
 }
@@ -139,6 +168,13 @@ fn hold_for_ci(decision: Decision, required: bool, elapsed: Duration, max_minute
     (Decision::Wait, true)
 }
 
+/// Whether a held wait ([`hold_for_ci`] reported it, no checks at all, CI required) has gone long enough that the
+/// watch should force a fresh trigger now, once: past `after` (`EARLY_FORCE_MINUTES` in production; a test may set
+/// it shorter) and not already done this run.
+fn due_for_early_force(elapsed: Duration, forced_already: bool, after: Duration) -> bool {
+    !forced_already && elapsed >= after
+}
+
 /// Waits for the next read: `poll`, or less when the store's push says CI moved (never within [`MIN_GAP`] of the last read).
 async fn pause(pushes: &mut Option<CiListener>, poll: Duration, read_started: Instant) {
     let pushed = async {
@@ -159,6 +195,7 @@ async fn watch(
     gh: PathBuf,
     poll: Option<Duration>,
     retry: Option<Duration>,
+    early_force: Duration,
 ) -> Option<(RunOutcome, Value)> {
     let failed = |why: &str| Some((RunOutcome::Failed(why.into()), json!({})));
     let config = &request.context.config;
@@ -195,6 +232,7 @@ async fn watch(
     let mut errors = GhErrors::default();
     let mut last_state = "";
     let mut labelled = false;
+    let mut early_forced = false;
     let mut pushes = request.context.wakes.as_ref().map(|w| w.ci_listener(&request.project));
     loop {
         if trees.stopped() {
@@ -231,15 +269,29 @@ async fn watch(
             pause(&mut pushes, poll, read_started).await;
             continue;
         };
-        let decision = decide(&checks, coverage, start.elapsed(), t.ci_grace_minutes, t.ci_max_minutes);
+        let elapsed = start.elapsed();
+        let decision = decide(&checks, coverage, elapsed, t.ci_grace_minutes, t.ci_max_minutes);
         let required = config.ci_required() && !matches!(coverage, CiAnswer::NotCovered | CiAnswer::None);
-        let (decision, held) = hold_for_ci(decision, required, start.elapsed(), t.ci_max_minutes);
+        let (decision, held) = hold_for_ci(decision, required, elapsed, t.ci_max_minutes);
         let decision = if held && matches!(decision, Decision::Failed { .. }) {
             let why = never_started(&gh, &repo, &pr, t.ci_max_minutes).await;
+            force_rerun(&gh, config, &pr, "giving up with CI never started").await;
             Decision::Failed { why }
         } else {
-            if held && !std::mem::replace(&mut labelled, true) {
-                put_label(&gh, config, &pr).await;
+            if held {
+                if !std::mem::replace(&mut labelled, true) {
+                    put_label(&gh, config, &pr).await;
+                }
+                if due_for_early_force(elapsed, early_forced, early_force) {
+                    early_forced = true;
+                    force_rerun(
+                        &gh,
+                        config,
+                        &pr,
+                        &format!("no check shown in {EARLY_FORCE_MINUTES} minutes"),
+                    )
+                    .await;
+                }
             }
             decision
         };
@@ -305,6 +357,26 @@ async fn put_label(gh: &Path, config: &crate::config::ProjectConfig, pr: &str) {
         Ok(Ok(_)) => {}
         Ok(Err(e)) => tracing::warn!("the watch couldn't put ci-ready on #{pr}: {e:#}"),
         Err(e) => tracing::warn!("the watch's label task broke: {e}"),
+    }
+}
+
+/// Forces GitHub to actually start CI, the same action the Fix button and the store's own stuck-pull-request rerun
+/// take (`ci_pass::host::rerun_forced`: the `ci-ready` label off then back on, or else a rerun of the base branch's
+/// own failed or cancelled runs). Called twice over a held wait with nothing ever shown: once early
+/// ([`due_for_early_force`], `EARLY_FORCE_MINUTES`) and once more right before the watch gives up. Without this the
+/// watch only ever re-adds a label that's a no-op once it's already there (`put_label`), then waits out
+/// `ciMaxMinutes` with nothing actually forcing a fresh trigger — which let one pull request sit through eight
+/// 120-minute watches with CI never starting (2027-01-02). Best effort: this never changes the outcome, it only
+/// gives the next read, or a person, a real chance of seeing CI start. `why` is only for the log line.
+async fn force_rerun(gh: &Path, config: &crate::config::ProjectConfig, pr: &str, why: &str) {
+    tracing::info!("the watch of #{pr} is forcing a CI rerun: {why}");
+    let Ok(number) = pr.parse::<u64>() else { return };
+    let (config, gh) = (config.clone(), gh.to_path_buf());
+    let forced = tokio::task::spawn_blocking(move || crate::ci_pass::host::rerun_forced(&config, gh, number)).await;
+    match forced {
+        Ok(true) => {}
+        Ok(false) => tracing::warn!("the watch's forced rerun of #{pr} started nothing"),
+        Err(e) => tracing::warn!("the watch's forced-rerun task broke: {e}"),
     }
 }
 
