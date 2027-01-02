@@ -351,4 +351,22 @@ mod tests {
     fn plain_drops_an_unterminated_sequence_to_the_end() {
         assert_eq!(plain("ok\x1b[31;1"), "ok");
     }
+
+    #[test]
+    fn plain_drops_an_unterminated_osc_to_the_end() {
+        assert_eq!(plain("ok\x1b]0;title"), "ok");
+        assert_eq!(plain("ok\x1b]8;;https://x"), "ok");
+    }
+
+    #[test]
+    fn plain_keeps_intermediate_bytes_inside_a_csi_sequence() {
+        // Space (0x20) is an intermediate byte, not a final one: the sequence runs on to `q`.
+        assert_eq!(plain("a\x1b[1;2 q b"), "a b");
+        assert_eq!(plain("a\x1b[?25l b"), "a b");
+    }
+
+    #[test]
+    fn plain_keeps_text_between_two_sequences_and_a_stray_bel() {
+        assert_eq!(plain("\x1b[31mred\x1b[0m\x07plain"), "red\x07plain");
+    }
 }
