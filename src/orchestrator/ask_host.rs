@@ -11,8 +11,10 @@ use futures_util::future::BoxFuture;
 use super::driver::{AskHost, AskJob, AskStore};
 use super::session::watch_for;
 use crate::ask::code_answer::answer_from;
+use crate::ask::model::{Action, parse_assistant_result};
 use crate::ask::prompt::{AssistantInput, AudienceLine, StateDraft, StateItem, StateSummary};
 use crate::ask::session::{Session, session_spec};
+use crate::backlog::facts::QueuedDraft;
 use crate::config::{CursorModels, EngineChoiceConfig};
 use crate::engines::cursor::with_project;
 use crate::engines::{Role, TranscriptSink, engine_for, engine_of, place, run_session, start_engine};
@@ -110,6 +112,7 @@ async fn ask(
         runs,
         engine,
         sessions,
+        website,
     } = job;
     let (client, repo, token) = (&store.client, store.repo, Some(store.token.as_str()));
     // Every read is the store's: one that fails leaves the ask waiting, nothing is answered without it.
@@ -126,8 +129,14 @@ async fn ask(
             who: Some(a.who),
         })
         .collect();
+    let about = website.as_ref().and_then(|w| w.about.clone());
+    // A question asked on an item's page reads that item's details, so a request about it can see what is done.
+    let details = match &about {
+        Some((kind, item)) if kind == "item" => client.details_get(repo, token, item).await?,
+        _ => None,
+    };
     let state = StateSummary {
-        about: None,
+        about: about.as_ref().map(|(_, id)| id.clone()),
         items: (items.iter())
             .map(|i| {
                 let run = runs.get(&i.id);
@@ -159,6 +168,16 @@ async fn ask(
         spent_today_usd,
         daily_usd,
     };
+    let question = match (&about, details) {
+        (Some((_, item)), Some(d)) => format!(
+            "{question}\n\nItem {item}'s details as the board holds them:\n{}",
+            crate::text::clip(
+                &serde_json::to_string_pretty(&d.details).unwrap_or_default(),
+                DETAILS_MAX
+            )
+        ),
+        _ => question,
+    };
     let question = if images_block.is_empty() {
         question
     } else {
@@ -187,6 +206,7 @@ async fn ask(
             asks: &[],
             reply_to: None,
             question: &question,
+            website: website.is_some(),
         },
         engine: chosen,
         tier: SONNET,
@@ -228,8 +248,56 @@ async fn ask(
         // Cut by a restart: no word to the store, which opens the row again once the claim is stale.
         return Ok(Outcome::Abandoned);
     }
-    Ok(match answer_from(&r, project.budget.ask_usd) {
-        Ok(result) => Outcome::Done(result),
-        Err(why) => Outcome::Failed(why),
-    })
+    let result = match answer_from(&r, project.budget.ask_usd) {
+        Ok(result) => result,
+        Err(why) => return Ok(Outcome::Failed(why)),
+    };
+    let Some(website) = website else {
+        return Ok(Outcome::Done(result));
+    };
+    // A website question's request is acted on: each `draft_spec` is queued as the asker's draft. Other actions are
+    // the website's own buttons and are left to them.
+    for mut draft in drafts_of(&r, &id, website.by.as_deref()) {
+        // A revision only of an item the store knows, as `perform` keeps it.
+        draft.revises = draft.revises.filter(|r| items.iter().any(|i| i.id == *r));
+        if let Err(e) = client.draft_queue(repo, token, &draft).await {
+            return Ok(Outcome::Failed(crate::text::clip(
+                &format!("Couldn't start writing that up: {e}"),
+                280,
+            )));
+        }
+    }
+    Ok(Outcome::Done(result))
+}
+
+/// The most characters of the item's details the website question's prompt carries.
+const DETAILS_MAX: usize = 6000;
+
+/// The drafts a finished website question's `draft_spec` actions ask for, as the asker's (06.6).
+fn drafts_of(r: &crate::engines::SessionResult, ask_id: &str, by: Option<&str>) -> Vec<QueuedDraft> {
+    let actions = (r.structured.as_ref())
+        .and_then(parse_assistant_result)
+        .map(|a| a.actions)
+        .unwrap_or_default();
+    (actions.into_iter())
+        .filter_map(|a| match a {
+            Action::DraftSpec {
+                request,
+                titles,
+                themes,
+                audience,
+                revises,
+            } => Some(QueuedDraft {
+                request,
+                titles,
+                themes,
+                audience,
+                revises,
+                ask_id: Some(ask_id.to_string()),
+                requested_by: by.map(str::to_string),
+                ..QueuedDraft::default()
+            }),
+            _ => None,
+        })
+        .collect()
 }

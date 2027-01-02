@@ -55,6 +55,30 @@ pub struct AskJob {
     pub engine: Option<crate::engines::EngineId>,
     /// The sessions running now: this one is listed while it runs.
     pub sessions: crate::orchestrator::live::sessions::Sessions,
+    /// A website chat question's own parts (06.6); `None` for a code question.
+    pub website: Option<WebsiteAsk>,
+}
+
+/// What a website chat row says besides its question: a request in it is acted on with a `draft_spec`.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct WebsiteAsk {
+    /// The page it was asked on: `args.about`'s `kind` (`item`, `draft`) and `id`.
+    pub about: Option<(String, String)>,
+    /// Who asked (the row's `issuedBy`), for the draft's `requestedBy`.
+    pub by: Option<String>,
+}
+
+impl WebsiteAsk {
+    fn of(row: &IntentRow) -> Self {
+        let about = row.args.get("about").and_then(|a| {
+            let text = |k: &str| a.get(k).and_then(serde_json::Value::as_str).filter(|s| !s.is_empty());
+            Some((text("kind")?.to_string(), text("id")?.to_string()))
+        });
+        let by = (row.issued_by.as_deref())
+            .filter(|b| !b.is_empty() && *b != "system")
+            .map(str::to_string);
+        Self { about, by }
+    }
 }
 
 /// The parts of an ask that touch the store, the machine and the engine. Faked in tests.
@@ -112,8 +136,11 @@ impl Handler<AskCx> for AskHandler {
             runs: cx.runs.clone(),
             engine: cx.engine,
             sessions: cx.sessions.clone(),
+            website: question_of(&row.kind, &row.args)
+                .is_none()
+                .then(|| WebsiteAsk::of(&row)),
         };
-        let website = question_of(&row.kind, &row.args).is_none();
+        let website = job.website.is_some();
         let hub = cx.hub.clone();
         async move {
             // A website question is answered into the asker's chat: with no hub connection to say it on, the row is
