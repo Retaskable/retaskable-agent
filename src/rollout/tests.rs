@@ -701,6 +701,117 @@ async fn a_missing_program_reported_as_a_plain_exit_is_still_this_computers_faul
     );
 }
 
+#[tokio::test(start_paused = true)]
+async fn cloudflare_refusing_the_token_is_this_computers_own_fault() {
+    // `cloud/scripts/rollout.ts`'s own wording for Cloudflare's Workers API refusing the call: this computer's
+    // credentials, not the site being unhealthy (2027-01-02).
+    let f = Fake::default();
+    f.0.lock().unwrap().outs.push_back(Cmd::ran(
+        1,
+        "rollout: Cloudflare answered 401: Authentication error\n".into(),
+        false,
+    ));
+    let mut r = rollout(&f);
+    tell(&f, order("a", "health", SHA, None));
+    r.step().await;
+    assert_eq!(
+        r.kept.as_ref().unwrap().1,
+        json!({
+            "id": "a",
+            "ok": false,
+            "why": "rollout: Cloudflare answered 401: Authentication error",
+            "fault": "runner",
+        })
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn cloudflare_refusing_the_tokens_permission_is_also_this_computers_own_fault() {
+    let f = Fake::default();
+    f.0.lock().unwrap().outs.push_back(Cmd::ran(
+        1,
+        "Cloudflare answered 403: Invalid API Token\n".into(),
+        false,
+    ));
+    let mut r = rollout(&f);
+    tell(&f, order("a", "traffic", SHA, Some(10)));
+    r.step().await;
+    assert_eq!(
+        r.kept.as_ref().unwrap().1,
+        json!({ "id": "a", "ok": false, "why": "Cloudflare answered 403: Invalid API Token", "fault": "runner" })
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_missing_cloudflare_token_is_this_computers_own_fault() {
+    // `rollout.ts`'s `apiFromEnv`: the command never reaches Cloudflare at all because the token isn't set.
+    let f = Fake::default();
+    f.0.lock().unwrap().outs.push_back(Cmd::ran(
+        1,
+        "Set CLOUDFLARE_ACCOUNT_ID and CLOUDFLARE_API_TOKEN in this machine's environment.\n".into(),
+        false,
+    ));
+    let mut r = rollout(&f);
+    tell(&f, order("a", "health", SHA, None));
+    r.step().await;
+    assert_eq!(r.kept.as_ref().unwrap().1["fault"], json!("runner"));
+}
+
+#[tokio::test(start_paused = true)]
+async fn wranglers_own_not_authenticated_preflight_is_this_computers_own_fault() {
+    let f = Fake::default();
+    f.0.lock().unwrap().outs.push_back(Cmd::ran(
+        1,
+        "You are not authenticated. Please run `wrangler login`.\n".into(),
+        false,
+    ));
+    let mut r = rollout(&f);
+    tell(&f, order("a", "traffic", SHA, Some(10)));
+    r.step().await;
+    assert_eq!(r.kept.as_ref().unwrap().1["fault"], json!("runner"));
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_genuine_5xx_from_the_site_is_never_a_runner_fault() {
+    // Matched precisely, not broadly: a server error answering the health or traffic command itself (not Cloudflare
+    // refusing the call) is a genuine failure and still stops the rollout as before.
+    let f = Fake::default();
+    f.0.lock().unwrap().outs.push_back(Cmd::ran(
+        1,
+        "Error: request failed with status code 503\n".into(),
+        false,
+    ));
+    let mut r = rollout(&f);
+    tell(&f, order("a", "health", SHA, None));
+    r.step().await;
+    let kept = &r.kept.as_ref().unwrap().1;
+    assert_eq!(kept["why"], "Error: request failed with status code 503");
+    assert!(
+        kept.get("fault").is_none(),
+        "a site-side 5xx is never a runner fault: {kept}"
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn an_unrelated_cloudflare_error_is_never_a_runner_fault() {
+    // A genuine Cloudflare-side problem (rate limited, an internal error) is not about this computer's credentials,
+    // so it still stops the rollout as a real failure.
+    let f = Fake::default();
+    f.0.lock().unwrap().outs.push_back(Cmd::ran(
+        1,
+        "Cloudflare answered 500: Internal Server Error\n".into(),
+        false,
+    ));
+    let mut r = rollout(&f);
+    tell(&f, order("a", "traffic", SHA, Some(10)));
+    r.step().await;
+    let kept = &r.kept.as_ref().unwrap().1;
+    assert!(
+        kept.get("fault").is_none(),
+        "a non-auth Cloudflare error is never a runner fault: {kept}"
+    );
+}
+
 #[test]
 fn the_report_summary_does_not_panic_on_a_production_that_is_not_ascii() {
     let report = json!({ "production": "abcdefgh\u{e9}\u{e9}zz", "commits": [] });
