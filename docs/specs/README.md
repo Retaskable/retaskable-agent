@@ -32,6 +32,8 @@ Only the specs whose subject is the computer itself:
 - [agent/deploy-requests.md](agent/deploy-requests.md): the computer claims the website's TestFlight build, promote, hosting and go-live-prepare requests from the store by capability (first slice; see its section 5).
 - [organisation-by-slug.md](organisation-by-slug.md): the agent names a project's organisation by slug in `hello`, `link_project` and the store's settings, not by one cloud's id.
 - [ci-watch-through-store.md](ci-watch-through-store.md): the CI watcher sends facts to the store and runs what it answers; gentler on GitHub; Run now through the store.
+- [ci-watch-gitlab-and-bell.md](ci-watch-gitlab-and-bell.md): the CI watcher on GitLab projects, and its desktop notification.
+- [ci-watch-timing.md](ci-watch-timing.md): how often CI is read, the pause after GitHub's rate limit, and Run now arriving as a store task.
 - [no-agent-flags.md](no-agent-flags.md): the agent reads no release flag, and a check keeps it so.
 - [plans-say-why.md](plans-say-why.md): failed, dropped and already-under-way plans.
 - [plan-impact-facts.md](plan-impact-facts.md): the plan says which built items, requirement and locked-in decision it touches.

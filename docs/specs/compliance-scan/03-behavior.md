@@ -80,45 +80,11 @@ The other Level 1 requirements are marked **Needs an assessor** or **Not applica
 
 ### 3.5 Run now (item chore-run-now)
 
-- The app shows a **Run now** button beside each of Lighthouse, the probes and the sweep, when that chore is on and an agent that runs the project is online.
-- It sends one fixed command, `chore_run { project, kind }` with `kind` one of `"lighthouse"`, `"probes"` or `"a11y"`, on [cloud.md](https://github.com/Retaskable/Retaskable.com/blob/main/docs/specs/cloud.md) section 6's list. It runs only that chore's own fixed code against the project's staging url: no argument names a url, a path or a command. Who may send it (an owner of the project) is the hub's check. The agent checks it itself: the chore is on, the project has a staging url, the agent isn't paused, the same kind isn't already running, and that kind hasn't been run by hand in the last 10 minutes. A refusal says which ("Lighthouse is already running").
-- A run by hand is the day's run as far as findings go (new only, one draft, the limit of 2), and takes the same lock with the hour added (`lighthouse-<day>-<hh>`), so two agents on a shared backlog don't both run it.
+- The app shows a **Run now** button beside each of Lighthouse, the probes and the sweep. The press reaches the store's `job_run`, which applies its own refusals and hands this computer the chore as a task: [ci-watch-timing.md](../ci-watch-timing.md) section 3.3.
+- The agent has no `chore_run` handler. It runs the task with the same function as a scheduled run, against the project's staging url only: nothing in the task names a url, a path or a command.
+- A refusal only the computer can know (no Chrome, no token) ends the task as `refused`, in words.
 
-The rest of this section fills in the agent's side from the code as it is on 2026-10-19 (`agent/src/lighthouseChore.ts`, `agent/src/scanChore.ts`). Every line below is a **[Proposal]**, the human's call; where one reads the lines above more narrowly than they could be read, it says so.
-
-#### 3.5.1 The command
-
-- **[Proposal]** The command's schema, role, routing, demo answer and the page's path are the hub's and the app's ([cloud.md](https://github.com/Retaskable/Retaskable.com/blob/main/docs/specs/cloud.md) section 6, [project-roles.md](https://github.com/Retaskable/Retaskable.com/blob/main/docs/specs/project-roles.md) section 3.1): `chore_run: { kind: "lighthouse" | "probes" | "a11y" }`, strict, owner only, to the hub's own agent only. The agent receives it only through the cloud link.
-- **[Proposal]** **It answers at once.** The agent's `ack` is `{ started: true }`, sent as soon as its checks pass, never after the run: Lighthouse alone takes about a minute a page (two presets), well past the hub's wait for an answer. What the run found comes up as a scheduled run's does.
-- Logged as every command is, on both ends ([cloud.md](https://github.com/Retaskable/Retaskable.com/blob/main/docs/specs/cloud.md) section 6.3), with its `kind`.
-
-#### 3.5.2 What the agent checks, in order
-
-- **[Proposal]** After [cloud.md](https://github.com/Retaskable/Retaskable.com/blob/main/docs/specs/cloud.md) section 6.2's checks, the first that fails is the `nack`, in these words (`choreRunRefusal(o, kind, now)` in `agent/src/choreRun.ts`, pure, beside the three chores):
-
-| Check | Refusal |
-|---|---|
-| The chore is on (`lighthouse.enabled`, `scan.probes`, `scan.a11y`) | "Lighthouse isn't on for this project." (or "The security probes …", "The accessibility sweep …") |
-| Its target has no note: a staging url, and for the probes and the sweep one that isn't production's (`lighthouseTarget`, `probesTarget`, and the sweep's own) | The target's note, as the Chores screen shows it |
-| The project isn't paused | "The project is paused." |
-| Not over the usage limit (`canPlan()`): its write-up runs the drafter | "Over the usage limit: it can run once it resets." |
-| No run of that kind under way, scheduled or by hand (each chore's `running` set) | "Lighthouse is already running." |
-| None started by hand in the last 10 minutes on this agent (`RUN_NOW_GAP_MS`, kept in memory: a restart forgets it) | "Lighthouse ran by hand at 14:02. It can run again from 14:12." |
-
-- **[Proposal]** The first four are the scheduled run's own conditions (the store's `jobs_due`, the targets); the last two are only a hand run's. The lines above don't name the usage limit; it's added here so a press can't spend past it.
-- **[Proposal]** **Not a free lane.** A scheduled run waits for one (`laneFree`) so it doesn't slow the day's sessions; a hand run doesn't, since a person asked for it now. Lighthouse's performance score may read lower while sessions build; the run's line doesn't say so.
-- **[Proposal]** **No Chrome.** A run by hand tries again even after Chrome was found missing (`noChrome`, which otherwise waits for a restart): installing Chrome and pressing **Run now** is how a person finds out it worked. Still missing, the run ends with the chore's own note ("Lighthouse needs Chrome on this computer"), not a refusal, since the agent only learns it by trying.
-
-#### 3.5.3 The run
-
-- **[Proposal]** It runs the same function as the scheduled run (`runDay` for Lighthouse, the probes' and the sweep's own), told it's by hand, outside any session and holding no lane, as section 2 says of the chores.
-- **[Proposal]** **The day stays the scheduled run's.** A hand run doesn't set `lighthouse.day` (or `scan.probes.day`, `scan.a11y.day`), so a press at 07:00 doesn't stand in for the day's run after `lighthouse.hour`, and a press after it doesn't stop tomorrow's. This reads "the day's run as far as findings go" as being about findings only: a hand run and the scheduled one each write up only what's new (the keys in `known`, `isNewFinding`), so pressing twice in a day, or once before the scheduled run, never writes the same finding up twice.
-- **[Proposal]** **The lock.** It takes the store's lock `<kind>-<day>-<hh>` (`lighthouse-2026-10-19-14`, `probes-…`, `a11y-…`; `hh` the agent's local hour, two digits), dropped when the run ends rather than kept for the day. Held by another agent, the run doesn't start and, the `ack` having gone, the view's note says it: "@andrew's agent ran Lighthouse by hand this hour."- **[Proposal]** **What goes up** is the chore's one raw result, replacing the day's as a scheduled run's does (the store keeps one entry a day, so a later run that day replaces that day's scores), and its reports under `lighthouse/<day>/` are written over. The raw row carries `byHand: true` and, while a run of that kind is under way (by hand or not), `running: true`, set when it starts and dropped when the result is written, so everyone looking sees it, after a reload too. A run that fails ends with its note, as now ("Lighthouse failed: …"), and `running` dropped. Neither field reaches the public page.
-- **[Proposal]** **At the limit of 2 open chore drafts**, a hand run's note says "these wait for the next run" instead of "tomorrow's run", since a person may press again once a draft is approved or discarded.
-
-#### 3.5.4 What the person sees
-
-- **[Proposal]** The button, its **Running…** state, a refusal's reason and the "by hand" wording of the last-run line are the Expo app's. In the 10 minutes after a hand run a press is refused with the time it can run again: the agent's clock decides, not the page's.
+**Replaced on 2026-11-11 by Run now through the store** (written up here 2027-01-01). Before: the app sent `chore_run { project, kind }` over the cloud link; the agent checked the chore, the staging url, the pause, the usage limit, a run under way and a 10-minute gap kept in memory, answered `ack` at once, took an hourly lock `<kind>-<day>-<hh>` and marked the run `byHand`.
 
 ### 3.6 The checks axe can't make, in detail (item scan-a11y-keyboard)
 
