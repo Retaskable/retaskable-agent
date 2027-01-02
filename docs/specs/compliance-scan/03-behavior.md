@@ -12,9 +12,9 @@ The rules are shared data in `shared/asvs.ts`, beside `shared/wcag.ts`: each ASV
 | `notMet` | A probe found it violated, or the required header missing. |
 | `error` | The probe itself failed. A tool problem, logged, never a finding. |
 
-### 3.2 The probes (`agent/src/securityProbes.ts`)
+### 3.2 The probes (`src/jobs/probes.rs`)
 
-Plain `fetch` and `node:tls`, against the staging url, at most about 30 requests a run, spaced so retaskable.com's sign-in rate limit ([cloud.md](https://github.com/Retaskable/Retaskable.com/blob/main/docs/specs/cloud.md) section 7) never answers `429`. They read the page, a made-up path's `404`, and an API answer where the project has one (`/api/me` signed out, here).
+Plain HTTP requests and a TLS handshake, against the staging url, at most about 30 requests a run, spaced so retaskable.com's sign-in rate limit ([cloud.md](https://github.com/Retaskable/Retaskable.com/blob/main/docs/specs/cloud.md) section 7) never answers `429`. They read the page, a made-up path's `404`, and an API answer where the project has one (`/api/me` signed out, here).
 
 | ASVS 5.0 | Level | Probe | Applies | Was (4.0.3) |
 |---|---|---|---|---|
@@ -41,19 +41,42 @@ Plain `fetch` and `node:tls`, against the staging url, at most about 30 requests
 
 The other Level 1 requirements are marked **Needs an assessor** or **Not applicable** by the store from the shared rules; no probe runs for them. The probes are evidence for the requirements they name, not an audit.
 
-- **The probes** (`agent/src/securityProbes.ts`, `runProbes(target, deps)`): up to 5 of the pages, the made-up path `/retaskable-scan-not-found`, on retaskable.com `/api/me` sent with `Origin: https://scan.invalid` (elsewhere the first page, for CORS alone), its `OPTIONS` preflight, `/api/me` again as a page would ask for it (`Sec-Fetch-Dest: document`), the first page over `http://`, and `/.well-known/security.txt`: 11 requests on this repo, 250 ms apart, none followed through a redirect, then a TLS handshake as Node offers it and one each allowing only TLS 1.0 and 1.1 (at OpenSSL's security level 0). "Every answer" is each of those GETs that isn't a redirect; "pages" are the pages' answers. A probe with nothing to read is `unknown` ("No page of the staging site answered"), one that throws is `error`, and each result carries a detail for the write-up only. `retaskable` is a staging host on `retaskable.com`; elsewhere 3.2.1 is `unknown`. 3.2.1 is met by `Content-Disposition: attachment`, a CSP `sandbox`, or the page-style request refused with 400, 403 or 406. 4.1.1 asks a charset of `text/*` and XML types only (JSON defines none). 3.6.1 reads the pages' own HTML (`<script src>` and stylesheet `<link>` on another host, `foreignWithoutIntegrity`), not yet the sweep's. Cookie probes with no cookie set signed out are `unknown`. 14.3.2: see the token below. The real `fetch` and `tls` deps refuse any method but `GET`, `HEAD` and `OPTIONS`.
-- **[Proposal]** **Started by the server's task (catch-up piece P4).** The agent no longer asks `jobs_due`: the probes and the sweep run from the task the server sends, with a lane free and usage allowing as before; wherever this section says the store's `jobs_due` names the job, read "the server sent the task". The decided daily cadence is unchanged; the server now keeps it.
-- **The chore** (`agent/src/scanChore.ts`, beside `lighthouseChore.ts`, called from the orchestrator's `step` after it): `probesTarget(cfg)` (null while `scan.probes` is off; `{ note }` without a staging url, or when the staging url's origin is production's; pages from `scan.pages`, else `lighthouse.pages`, else `/`), due when the store's `jobs_due` names `scan` (the store decides the day and the hour), a lane free; then `ChoreLocks.take("probes-<day>")` (`{ by }`: "<login>'s agent runs the probes today"), dropping the day before's. `probeFindings`: each requirement or hardening check `notMet`, keyed `probes <id>` (`probes 3.4.5`, `probes security-txt`), new by `isNewFinding` (lighthouse.ts). Under the limit of 2 open chore drafts (the store's count, which includes `[Scan]`), `scanRequest` renders `prompts/scan.md` (every status, each new finding with what its probes saw, its intent and remediation, and the keys) after `SCAN_TAG` `[Scan]`, the drafter runs it on the chore tier, and each key is recorded with the draft; past the limit nothing is recorded and the note says so. A probe's `error` is in the note, never a finding. What goes up is statuses and counts only (section 3.4), never a detail or a path. A hardening check keeps its own status (`unknown` and `error` included), same as a requirement's, so a real failure can be told from one it couldn't check.
-- **The requirement and hardening statuses are the store's to roll up** (2026-10-25, item `summaries-move-to-store`, [last-local-state.md](https://github.com/Retaskable/Retaskable.com/blob/main/docs/specs/last-local-state.md) section 3.4): the chore calls `fact_set` on `scan_probes_raw` with that run's per-check results, `ms`, `newFindings`, `drafted?`, `note?` and each finding key's `fixQueued` (decided here, from this computer's own knowledge of open `[Scan]` drafts). The store rolls the checks up (`shared/factSummaries.ts`'s `scanProbesSummary`) and answers the finished view. The agent keeps no `scan.probes.view` and no `worstStatus` roll-up.
-- **Config**: `scan: { probes, pages, signedInPaths }` (`ScanConfig`), a project setting kept in the store (`signedInPaths` up to 20 paths). The agent reads it. `pages` and `signedInPaths` are set by hand for now (a path without its `/` gets one).
-- **The staging test token** (slice 4, `agent/src/scanToken.ts`): a signed-in session on the staging site, in this machine's credential store (service `retaskable-scan-token`, account the staging origin), set with `npm run scan-token` (`retaskable scan-token`, `agent/src/cli.ts`), which asks the staging address (https only) and the token, unseen. On retaskable.com it's the value of a test account's `__Host-retaskable_session` cookie, which `getSession` takes as `Authorization: Bearer` too; it lasts as long as that session. The chore reads it only at the run (`realDeps`'s `probe`, never `probesTarget`, so no view is made from it), for the staging origin alone. With it and `scan.signedInPaths`, the probes send a `GET` to each of up to 5 of those paths with `Authorization: Bearer <token>` after the others (16 requests at most here), and 14.3.2 is met when every `2xx` answer's `Cache-Control` holds `no-store`, not met naming the paths without it. No token is `unknown` ("needs a staging test token (npm run scan-token)"), as are no paths ("needs signed-in paths (scan.signedInPaths)") and no `2xx` answer ("No signed-in path answered with the test token (/api/me 401)", a token refused or expired). The token is in no detail, draft or view. This computer's settings page names it, by name only, "Staging test token for https://staging.retaskable.com · Set" (`scanTokenName`; `computerView`'s `scanToken`, asked whether it's there at most once a minute per origin), and the token's value goes nowhere. The signed-in answers count for 14.3.2 alone: the cookies they set aren't read yet.
-- **The screens and the Worker**: the Chores screen's **Security probes** panel and its lines, the page's view (`State.scan`) and the Worker's `no-store` header and its threat-model test are the app's and the cloud's, not the agent's. The switch is a project setting the owner saves through the hub ([cloud.md](https://github.com/Retaskable/Retaskable.com/blob/main/docs/specs/cloud.md) section 6.1); the agent asks the store for it.
-- **A person's to do on this repo**: `npm run scan-token` on the computer that runs it, with a test account's session on staging; `scan.signedInPaths` (`["/api/me", "/api/projects"]`) in its config; then turn on the daily security probes on the Chores screen.
-- **Tests**: `agent/src/securityProbes.test.ts` (every row met on a clean fake site, each not met, unknown and error, only `GET`/`OPTIONS` to the staging host, today's retaskable.com finding exactly 3.2.1, 3.4.5, Permissions-Policy and security.txt; with a token, only the signed-in paths' GETs carry it and no detail holds it, 14.3.2 not met without `no-store`, and unknown with no token, no paths or a refused token), `agent/src/computerView.test.ts` (the token by name for this project's staging origin only) and `agent/src/scanChore.test.ts` (the target and production refused, the signed-in paths and never the token, one `[Scan]` draft then nothing new the next day, paused, no lane, another agent's lock, the limit, a probe's error).
+#### 3.2.1 A run, as built
 
-### 3.3 The accessibility sweep (`agent/src/a11yScan.ts`)
+The probes are a `probes` job in a task the store sends ([pools.md](../pools.md) section 3f). The store owns the day, the hour, the lock, the limit on drafts and the write-up; the agent has no schedule, lock or draft of its own. Code: `src/jobs/probes.rs` (the run), `src/jobs/probes_checks.rs` (the checks), `src/jobs/probes_tls.rs` (the handshake), `src/jobs/scan.rs` and `src/jobs/inputs.rs` (the settings and the token). It is plain code: no session, no lane, no session slot, no Chrome.
 
-- **What it loads**: each of `scan.pages`, signed out, and on retaskable.com every screen on the Sample (`/<screen>?sample`, the list `npm run shoot:ui` photographs; it moves from `app/scripts/shoot-ui.mts` to `app/scripts/sampleRoutes.ts` so both read it). A user's project gets signed-in screens only if its app has a similar mode.
+- **Refusals**, the first that applies, in these words:
+
+  | Case | Refusal |
+  |---|---|
+  | `scan.probes` is off | "The security probes aren't on for this project." |
+  | No `deploy.staging.url` | "The probes need a staging url (deploy.staging.url) to run on." |
+  | The url doesn't parse | "The probes can't run on the staging url <url>: it isn't a url." |
+  | Its origin is production's | "The probes run only on staging, and the staging url is production's." |
+  | The task names a `url` with another scheme, host or port | "The probes won't run: the task's url isn't this project's staging url." |
+
+- **Pages**: `scan.pages`, else `lighthouse.pages`, else `/`; only the first 5 are read.
+- **Requests**, in this order, 250 ms apart, 15 seconds each, no redirect followed: the pages, the made-up path `/retaskable-scan-not-found`, the CORS request with `Origin: https://scan.invalid` (`/api/me` on a `retaskable.com` host, else the first page), its `OPTIONS` preflight, `/api/me` as a page would ask for it (`retaskable.com` only), the first page over `http://`, `/.well-known/security.txt`, then up to 5 signed-in paths with the token. With one page on `retaskable.com` that is 7, and 12 with a token and 5 paths. Then three TLS handshakes: as usual, TLS 1.0 only, TLS 1.1 only. Only `GET` and `OPTIONS` are sent.
+- **What answers count**: "every answer" is each answer that isn't a redirect (status 3xx). A request that gets no answer is left out, and a check with nothing to read is `unknown`. A check that panics is `error` and the others still run.
+- **Per check**: 3.2.1 is met by `Content-Disposition: attachment`, a CSP `sandbox`, or the page-style request refused with 400, 403 or 406; off `retaskable.com` it is `unknown`. 4.1.1 asks a charset of `text/*` and XML types only. 3.6.1 reads the pages' own HTML, not the sweep's. The cookie checks are `unknown` when no cookie is set signed out.
+- **TLS 1.0 and 1.1 can't be offered** by the agent's TLS library, so 12.1.1 is `unknown` on a healthy site and never `met`. It is still `notMet` if the usual handshake settles below TLS 1.2, and `error` if it fails.
+- **The staging test token** is a saved secret on the computer, one per staging origin, named `SCAN_TOKEN_<HOST>` (the host upper-cased, other characters `_`, a port appended; `SCAN_TOKEN_STAGING_RETASKABLE_COM`), set on the settings page or with `retaskable secret set <NAME>`. It is read at the run and sent only as `Authorization: Bearer` on the `GET`s to `scan.signedInPaths` on that origin. On `retaskable.com` it is the value of a test account's session cookie and lasts as long as that session. `health.can` holds `scanToken` while the probes can run and the secret is set. 14.3.2 is `unknown` with no token, no paths, or no `2xx` answer (an expired token), and that last detail names each path and its status.
+
+#### 3.2.2 Gaps in the run as built
+
+Each is **[Proposal]**: not built, and the human's call.
+
+- **[Proposal]** **A site that is down isn't a site with findings.** Today a `429` or `5xx` answer is read like any other, so a deploy in progress can report missing headers. An answer with status `429` or `500` and up is left out of every check. When no page answers below that, the task ends failed: "The probes couldn't read the staging site: <status>". Check: a fake site answering `503` everywhere gives no `notMet`.
+- **[Proposal]** **Name the command that exists.** The 14.3.2 detail for a missing token still says `npm run scan-token`, which this agent doesn't have. It should say "needs a staging test token (retaskable secret set SCAN_TOKEN_<HOST>)", with the project's real name filled in. Check: the detail holds that name.
+- **[Proposal]** **TLS 1.0 and 1.1 stay `unknown`.** Offering them would need a second TLS library for one check. The app should say "Not checked automatically" for 12.1.1.
+
+### 3.3 The accessibility sweep (`src/jobs/a11y.rs`)
+
+An `a11y` job in a task the store sends, run like the probes: no session, no lane. Code: `src/jobs/a11y.rs` (refusals and the result), `src/jobs/a11y_sweep.rs` (routes and passes), `src/jobs/a11y_judge.rs` (the checks' verdicts), `src/jobs/a11y_browser.rs` and `assets/a11y-browser.cjs` (a Node script driving Chrome).
+
+- **Refusals**: as section 3.2.1's table, worded "The accessibility sweep …" ("The sweep won't run: …" for another url), plus "The accessibility sweep needs Chrome on this computer". After that one the agent stops reporting `chrome` for the project until it restarts.
+- **What it needs**: Node on the computer, and `playwright-core` 1.63.0 and `axe-core` 4.10.3, from the Docker image (`RETASKABLE_A11Y_TOOLS`) or installed once, with no install scripts, into `a11y-tools/` in the data folder. Chrome is `CHROME_PATH` when set, else the installed Chrome, else Playwright's Chromium.
+- **What it loads**: each of `scan.pages` (else `lighthouse.pages`, else `/`; all of them, signed out), and on a `retaskable.com` host every screen on the Sample as `/<screen>?sample`. The agent keeps that list itself (`SAMPLE_SCREENS`, `src/jobs/inputs.rs`, 19 screens copied from the app's tabs), so a new screen in the app is swept only once it is added there. A user's project gets signed-in screens only if its pages name them.
 - **What runs where**, to keep it near a minute:
   - Phone size (390×844), light: all of axe-core's rules tagged `wcag2a`, `wcag2aa`, `wcag21a`, `wcag21aa` and `wcag22aa`.
   - Phone size, dark (`emulateMedia({ colorScheme: "dark" })`, and on retaskable.com the `scheme` pref in `retaskable.expo.ui`): `color-contrast` only, the rule a theme changes.
@@ -66,67 +89,49 @@ The other Level 1 requirements are marked **Needs an assessor** or **Not applica
   - **Reflow** (1.4.10): at 320 px wide, nothing scrolls sideways.
   - **Text spacing** (1.4.12): with WCAG's spacing CSS added, no text is clipped.
   - **Page title** (2.4.2): each route has its own title.
-- **Keys**: `a11y <route> <size> <theme> <rule id>`. Never a selector: react-native-web's class names change between builds. A rule that fails on every route is one finding listing its routes.
-- **Its time** goes up with the run's result (`ms`). Over two minutes on this repo is a finding of its own: the sweep needs trimming.
-- **Locally**: `npm run scan:a11y` (`app/scripts/scan-a11y.mts`) runs the same module against the local build, as `npm run shoot:ui` does, so a change can be checked before it merges.
+- **Keys**: `a11y <route> <size> <theme> <rule id>`. Never a selector: react-native-web's class names change between builds. The store groups a rule that fails on many routes into one finding.
+- **Its time** goes up with the run's result (`ms`). Over 2 minutes the result carries the note "The sweep took <n>s, over its 2-minute budget: it needs trimming". Nothing stops a long sweep; only a single browser call is cut off, at 180 seconds.
+- **When it goes wrong**: a route that doesn't load, or a reflow, spacing or title read that fails, ends the whole sweep: "The accessibility sweep failed: <error>" (one line, 300 characters). A Tab walk that fails leaves only its four checks out for that route.
 - **Stays manual**, as "Needs a person" (the store and app say so): screen-reader passes, whether labels and alt text make sense, error messages (3.3.x), meaning carried by colour alone, and the Expo Go app on phones, which a web scan doesn't touch.
-- **The counted view is the store's to build** (2026-10-25, item `summaries-move-to-store`, [last-local-state.md](https://github.com/Retaskable/Retaskable.com/blob/main/docs/specs/last-local-state.md) section 3.4): `a11yScan.ts` no longer counts its own routes, rule results and the checks axe can't make into a finished view. It calls `fact_set` on `scan_a11y_raw` with that run's routes, rule results and checks, plus `newFindings`, `drafted?` and `note?`; the store counts them (`shared/factSummaries.ts`'s `scanA11ySummary`) and answers the finished view, which `npm run scan:a11y` uses the same way it used the view the sweep used to build itself.
+- **The counted view is the store's to build** (2026-10-25, item `summaries-move-to-store`, [last-local-state.md](https://github.com/Retaskable/Retaskable.com/blob/main/docs/specs/last-local-state.md) section 3.4).
+
+Gaps, each **[Proposal]**, not built and the human's call:
+
+- **[Proposal]** **Wait for the screen before axe.** The axe passes read a page as soon as it has loaded, while the checks of section 3.6 wait for a quiet network and run the Sample's clock 3 seconds. The axe passes should wait the same way, or a Sample screen can be read before it is drawn. Check: a fixture that adds a low-contrast line after 1 second fails `color-contrast`.
+- **[Proposal]** **One broken route doesn't lose the rest.** A route that fails, or answers `400` or above, is left out of every verdict, and the note says "<n> of <m> pages couldn't be read: <first route>". All failing ends the task failed. Check: one `500` route among three still gives two routes' results.
+- **[Proposal]** **A hard limit.** No new route starts after 5 minutes; what ran is sent, `routes` counting only those, with the note "The sweep ran out of time after <n> of <m> pages". Check: a fake clock shows no route starting after the limit.
 
 ### 3.4 What goes up
 
-- **Raw results only.** The probes' last day and known findings, and the accessibility baseline (`baseline`), are the backlog store's `scan_probes` and `scan_a11y` results ([last-local-state.md](https://github.com/Retaskable/Retaskable.com/blob/main/docs/specs/last-local-state.md) section 3.4), so every computer and the site read the same ones. The agent sends each run as a `fact_set` on `scan_probes_raw` or `scan_a11y_raw` and the store builds the views.
-- Results, counts and the run's time only: never a route path (a user's paths may be private) and never a probe's raw answer.
+- **One raw result a run**, sent with the task's end; the store keeps it, decides what is new, writes the draft and builds the views ([jobs-on-server](https://github.com/Retaskable/Retaskable.com/tree/main/docs/specs/jobs-on-server)). The agent keeps no record of findings.
+
+  | Job | Fields |
+  |---|---|
+  | `probes` | `day`, `results` (each check's id and status), `ms`, `seen` (for each `notMet` only: the check's id and what it saw, 300 characters), `note?` (2,000 characters) |
+  | `a11y` | `day`, `routes` (how many), `rules` and `checks` (each id's pass or fail per route), `ms`, `failures` (at most 120: `key`, `route`, `size`, `theme`, `ruleId`, and up to 5 `elements` of 120 characters), `note?` |
+
+- **What that holds, plainly.** `seen` can name page paths, signed-in paths, cookie names and other sites' script addresses. `failures` holds route paths, and the names of elements as a screen reader would say them, which on a signed-in screen can be text from that screen. Neither holds the token, an answer's body or code. The store uses them for the write-up in the project's own Inbox.
+- **[Proposal]** **Never public.** The store keeps `seen` and `failures` only as long as it needs them for the draft, and the public page shows statuses and counts alone. Use only made-up test data on staging.
 - The projection to the public page, the Compliance tab (OWASP ASVS 5.0 Level 1: its 70 requirements, counts, Beyond Level 1, Extra hardening) and the Accessibility tab's criteria counting are the store's and the app's; the agent asks nothing of them. A WCAG criterion counts as checked automatically only when an axe rule or a check in section 3.3 covers it, from every route, size and theme the sweep loaded.
 
 ### 3.5 Run now (item chore-run-now)
 
 - The app shows a **Run now** button beside each of Lighthouse, the probes and the sweep, when that chore is on and an agent that runs the project is online.
-- It sends one fixed command, `chore_run { project, kind }` with `kind` one of `"lighthouse"`, `"probes"` or `"a11y"`, on [cloud.md](https://github.com/Retaskable/Retaskable.com/blob/main/docs/specs/cloud.md) section 6's list. It runs only that chore's own fixed code against the project's staging url: no argument names a url, a path or a command. Who may send it (an owner of the project) is the hub's check. The agent checks it itself: the chore is on, the project has a staging url, the agent isn't paused, the same kind isn't already running, and that kind hasn't been run by hand in the last 10 minutes. A refusal says which ("Lighthouse is already running").
-- A run by hand is the day's run as far as findings go (new only, one draft, the limit of 2), and takes the same lock with the hour added (`lighthouse-<day>-<hh>`), so two agents on a shared backlog don't both run it.
-
-The rest of this section fills in the agent's side from the code as it is on 2026-10-19 (`agent/src/lighthouseChore.ts`, `agent/src/scanChore.ts`). Every line below is a **[Proposal]**, the human's call; where one reads the lines above more narrowly than they could be read, it says so.
-
-#### 3.5.1 The command
-
-- **[Proposal]** The command's schema, role, routing, demo answer and the page's path are the hub's and the app's ([cloud.md](https://github.com/Retaskable/Retaskable.com/blob/main/docs/specs/cloud.md) section 6, [project-roles.md](https://github.com/Retaskable/Retaskable.com/blob/main/docs/specs/project-roles.md) section 3.1): `chore_run: { kind: "lighthouse" | "probes" | "a11y" }`, strict, owner only, to the hub's own agent only. The agent receives it only through the cloud link.
-- **[Proposal]** **It answers at once.** The agent's `ack` is `{ started: true }`, sent as soon as its checks pass, never after the run: Lighthouse alone takes about a minute a page (two presets), well past the hub's wait for an answer. What the run found comes up as a scheduled run's does.
-- Logged as every command is, on both ends ([cloud.md](https://github.com/Retaskable/Retaskable.com/blob/main/docs/specs/cloud.md) section 6.3), with its `kind`.
-
-#### 3.5.2 What the agent checks, in order
-
-- **[Proposal]** After [cloud.md](https://github.com/Retaskable/Retaskable.com/blob/main/docs/specs/cloud.md) section 6.2's checks, the first that fails is the `nack`, in these words (`choreRunRefusal(o, kind, now)` in `agent/src/choreRun.ts`, pure, beside the three chores):
-
-| Check | Refusal |
-|---|---|
-| The chore is on (`lighthouse.enabled`, `scan.probes`, `scan.a11y`) | "Lighthouse isn't on for this project." (or "The security probes …", "The accessibility sweep …") |
-| Its target has no note: a staging url, and for the probes and the sweep one that isn't production's (`lighthouseTarget`, `probesTarget`, and the sweep's own) | The target's note, as the Chores screen shows it |
-| The project isn't paused | "The project is paused." |
-| Not over the usage limit (`canPlan()`): its write-up runs the drafter | "Over the usage limit: it can run once it resets." |
-| No run of that kind under way, scheduled or by hand (each chore's `running` set) | "Lighthouse is already running." |
-| None started by hand in the last 10 minutes on this agent (`RUN_NOW_GAP_MS`, kept in memory: a restart forgets it) | "Lighthouse ran by hand at 14:02. It can run again from 14:12." |
-
-- **[Proposal]** The first four are the scheduled run's own conditions (the store's `jobs_due`, the targets); the last two are only a hand run's. The lines above don't name the usage limit; it's added here so a press can't spend past it.
-- **[Proposal]** **Not a free lane.** A scheduled run waits for one (`laneFree`) so it doesn't slow the day's sessions; a hand run doesn't, since a person asked for it now. Lighthouse's performance score may read lower while sessions build; the run's line doesn't say so.
-- **[Proposal]** **No Chrome.** A run by hand tries again even after Chrome was found missing (`noChrome`, which otherwise waits for a restart): installing Chrome and pressing **Run now** is how a person finds out it worked. Still missing, the run ends with the chore's own note ("Lighthouse needs Chrome on this computer"), not a refusal, since the agent only learns it by trying.
-
-#### 3.5.3 The run
-
-- **[Proposal]** It runs the same function as the scheduled run (`runDay` for Lighthouse, the probes' and the sweep's own), told it's by hand, outside any session and holding no lane, as section 2 says of the chores.
-- **[Proposal]** **The day stays the scheduled run's.** A hand run doesn't set `lighthouse.day` (or `scan.probes.day`, `scan.a11y.day`), so a press at 07:00 doesn't stand in for the day's run after `lighthouse.hour`, and a press after it doesn't stop tomorrow's. This reads "the day's run as far as findings go" as being about findings only: a hand run and the scheduled one each write up only what's new (the keys in `known`, `isNewFinding`), so pressing twice in a day, or once before the scheduled run, never writes the same finding up twice.
-- **[Proposal]** **The lock.** It takes the store's lock `<kind>-<day>-<hh>` (`lighthouse-2026-10-19-14`, `probes-…`, `a11y-…`; `hh` the agent's local hour, two digits), dropped when the run ends rather than kept for the day. Held by another agent, the run doesn't start and, the `ack` having gone, the view's note says it: "@andrew's agent ran Lighthouse by hand this hour."- **[Proposal]** **What goes up** is the chore's one raw result, replacing the day's as a scheduled run's does (the store keeps one entry a day, so a later run that day replaces that day's scores), and its reports under `lighthouse/<day>/` are written over. The raw row carries `byHand: true` and, while a run of that kind is under way (by hand or not), `running: true`, set when it starts and dropped when the result is written, so everyone looking sees it, after a reload too. A run that fails ends with its note, as now ("Lighthouse failed: …"), and `running` dropped. Neither field reaches the public page.
-- **[Proposal]** **At the limit of 2 open chore drafts**, a hand run's note says "these wait for the next run" instead of "tomorrow's run", since a person may press again once a draft is approved or discarded.
-
-#### 3.5.4 What the person sees
-
-- **[Proposal]** The button, its **Running…** state, a refusal's reason and the "by hand" wording of the last-run line are the Expo app's. In the 10 minutes after a hand run a press is refused with the time it can run again: the agent's clock decides, not the page's.
+- **The press goes to the store, not to a computer.** retaskable.com answers `chore_run` itself; an agent that is pushed one refuses it ("retaskable.com answers this one itself; it doesn't take a computer.", `src/commands.rs`). A run asked for by hand arrives as the same task as a scheduled one, and the agent can't tell them apart. The agent needs no new code for this button.
+- **The agent's side of what happens next** (as built): the task waits behind the project's other jobs, one at a time; it doesn't start while the project is paused or the agent is stopping; it is listed in `health.running` while it waits or runs; and it ends with the result, or a refusal or failure in the words of sections 3.2.1 and 3.3.
+- **[Proposal]** What the person sees, for the store and the app to build:
+  - the button reads **Running…** from the press until the run ends, including while it waits its turn;
+  - the same kind can't be pressed again while it runs, or within 10 minutes of the last press: "It can run again from 14:12.";
+  - a run by hand doesn't count as the day's scheduled run, and writes up only findings that are new;
+  - a refusal or failure is shown under the button in the agent's own words.
 
 ### 3.6 The checks axe can't make, in detail (item scan-a11y-keyboard)
 
-Section 3.3's six checks, written out so they can be built without guessing. **[Proposal]**, every line of this section. They run inside the sweep (`a11yScan.ts`), on its routes, after axe on each route, and add no chore, lock, config switch or command of their own: with `scan.a11y` off they don't run either.
+Section 3.3's six checks, written out so they can be built without guessing. **[Proposal]**, every line of this section. They run inside the sweep (`src/jobs/a11y_sweep.rs`), on its routes, after axe on each route, and add no chore, lock, config switch or command of their own: with `scan.a11y` off they don't run either.
 
 #### 3.6.1 The code's shape
 
-- **`agent/src/a11yChecks.ts`**, in two halves. *Collectors* are functions passed to Playwright's `page.evaluate`: they read the page and return plain data (numbers, roles, names, booleans), never a node or a selector. *Judges* are pure functions over that data (`judgeWalk`, `judgeFocusStyles`, `judgeObscured`, `judgeReflow`, `judgeSpacing`, `judgeTitles`) and return each check's pass or failures. The judges are tested in node with no browser, the collectors against fixture pages (section 3.6.9).
+- **Two halves.** *Collectors* (`assets/a11y-browser.cjs`) are functions passed to Playwright's `page.evaluate`: they read the page and return plain data (numbers, roles, names, booleans), never a node or a selector. *Judges* are pure functions over that data (`src/jobs/a11y_judge.rs`: `judge_walk`, `judge_focus_styles`, `judge_obscured`, `judge_reflow`, `judge_spacing`, `judge_titles`) and return each check's pass or failures. The judges are tested with no browser, the collectors against fixture pages (section 3.6.9).
 - **Check ids** fill the `<rule id>` slot of section 3.3's key, and each is mapped to its criterion in `shared/wcag.ts`'s `AUDIT_CRITERION` beside axe's rules, so the store counts them as it counts audits (`wcagResults`). The `scan-` prefix keeps them apart from axe's rule ids, none of which starts with it.
 
   | Check id | Criterion | Size and theme |
@@ -141,11 +146,11 @@ Section 3.3's six checks, written out so they can be built without guessing. **[
 
 - **Light only**: a theme changes colours, not what takes focus, where things sit or what a page is called. Retaskable's focus ring is drawn from the theme's own tokens (`focusRing`, `app/src/ui/pointer.ts`), so one that's there in light is there in dark; whether it stands out enough is 2.4.13 (AAA), outside the target.
 - **One walk serves four checks**: unreached, trap, focus visible and focus not hidden all read the same Tab walk (section 3.6.2), so each route is walked once.
-- **In what goes up**, each check id is one `checks` entry in the raw result, `pass` only when every route that ran it passed. A check that ran on no route (each load failed, or no walk reached anything) is left out, so the criterion shows as not checked automatically rather than passed.
+- **In what goes up**, each check id is one `checks` entry in the raw result, with a pass or fail for each route that ran it; the store counts it passed only when all did. A check that ran on no route (each load failed, or no walk reached anything) is left out, so the criterion shows as not checked automatically rather than passed.
 
 #### 3.6.2 The Tab walk
 
-- **The start**: the route loaded as section 3.3 loads it (on the Sample, as `shoot-ui.mts`'s `open`: network idle, then the Sample's clock run 3 seconds), then focus put back on the document (`document.activeElement.blur()`).
+- **The start**: the route loaded as section 3.3 loads it (on the Sample, network idle, then the Sample's clock run 3 seconds), then focus put back on the document (`document.activeElement.blur()`).
 - **Each press**: `page.keyboard.press("Tab")`, then time for the page to draw its focus state. The Sample's clock is Playwright's fake one, which holds animation frames too, so on the Sample the clock is run 50 ms (`page.clock.runFor(50)`) instead of waiting for frames; signed out, with the real clock, two animation frames are waited for. Then the collector records the focused element.
 - **What's recorded**: a number the collector gives each element the first time it's focused (kept in a `WeakMap` in the page, so the same element always gets the same number and no two are confused), its role (`role`, else its tag), its accessible name (`aria-label`, else its text, trimmed to 60 characters), its box (`getBoundingClientRect`, after the browser has scrolled it into view), and its focused styles (section 3.6.3). Focus on `body`, or none, is recorded as "the page".
 - **The end**, whichever comes first: focus back on the first element focused (a full round, which is how a page should behave); focus on the page after at least one element (it left for the browser's own controls, which is a full round too); or 60 presses (cut short, not a finding on its own: a Board with many cards has more than 60 stops).
@@ -195,9 +200,6 @@ Section 3.3's six checks, written out so they can be built without guessing. **[
 
 #### 3.6.9 What a person sees, and the tests
 
-- **In the Inbox**: these checks' failures join the sweep's in the run's one `[Scan]` draft, each with its criterion, its routes and, for the element checks, up to 5 elements by role and accessible name (never a selector, as section 3.3's keys). The draft is only in the project's own Inbox. Only the `checks` entries' pass or fail go up (section 3.4), never a route, a name or an element.
-- **In the log**: their share of the sweep's time ("A11y: keyboard and layout checks on 12 routes, 21 s").
-- **Locally**: `npm run scan:a11y` prints them with axe's rules, each failing check with its routes and elements, so a change to a component can be checked before it merges.
-- **Time**: about 2 seconds a route for the walk and its four checks, and about 1 more each for reflow and text spacing. On this repo (`/`, the 10 Sample screens and `scan.pages`, about 12 routes) that's under 50 seconds on top of axe. Section 3.3's two minutes stays the limit; if they push past it, the first trim is the walk's 60 presses, not a check.
-- **Tests** (`agent/src/a11yChecks.test.ts`): the judges with plain data (a full round, a walk ending on the page, one cut at 60 with candidates after it, a stuck element, a circle of three, a circle Escape leaves, a ring in `box-shadow`, a border-only change, nothing changed, four of five points covered, all five covered, a page 412 px wide, an inner sideways scroller, an element clipped only once spaced, one clipped before, one with an ellipsis, two routes with one title, an empty title); and the collectors against fixture pages served from `127.0.0.1` by the test itself, in the Chrome the sweep uses, skipped with a note where there's none.
-
+- **In the Inbox**: these checks' failures join the sweep's in the store's one `[Scan]` draft, each with its criterion, its routes and, for the element checks, up to 5 elements by role and accessible name (never a selector, as section 3.3's keys). They go up in `failures` (section 3.4).
+- **Time**: about 2 seconds a route for the walk and its four checks, and about 1 more each for reflow and text spacing, as first estimated. On this repo the routes are `scan.pages` and the 19 Sample screens, about 20, so about 80 seconds before axe; the whole sweep hasn't been measured against section 3.3's 2 minutes. If it runs over, the first trim is the walk's 60 presses, not a check.
+- **Tests**: `src/jobs/a11y_judge/tests.rs` (the judges with plain data), `src/jobs/a11y_sweep/tests.rs` and `src/jobs/a11y/tests.rs` (the passes, keys and result with a fake browser), `src/jobs/a11y_browser/tests.rs` (the protocol) and `src/jobs/a11y_browser/smoke.rs` (the collectors against fixture pages in a real Chrome).
