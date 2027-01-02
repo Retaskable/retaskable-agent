@@ -233,8 +233,17 @@ mod tests {
         std::fs::write(dir.path().join("default.project.json"), "{}").unwrap();
         std::fs::write(dir.path().join("rokit.toml"), "").unwrap();
         let joined = path_with_rokit("/usr/bin", dir.path(), &env);
-        assert!(joined.starts_with("/home/x/.rokit/bin"), "{joined}");
-        assert!(joined.ends_with("/usr/bin"), "{joined}");
+        // Compare parsed entries, not the raw string: `PathBuf::join` normalizes separators to
+        // the platform's own (`\` on Windows), so the joined string isn't plain `/`-delimited.
+        let entries: Vec<PathBuf> = std::env::split_paths(&joined).collect();
+        assert_eq!(
+            entries,
+            vec![
+                PathBuf::from("/home/x").join(".rokit").join("bin"),
+                PathBuf::from("/usr/bin")
+            ],
+            "{joined}"
+        );
     }
 
     #[test]

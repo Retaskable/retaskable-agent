@@ -215,6 +215,9 @@ pub fn monitor(
     }
 }
 
+// Only called from `studio_connected` on Linux; kept compiled everywhere so its pure parsing is
+// tested on every platform.
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
 fn established_from_tcp(text: &str, port: u16) -> bool {
     let want = format!("{:04X}", port);
     text.lines().skip(1).any(|line| {
@@ -418,11 +421,15 @@ mod tests {
         let _ = tree.kill_and_wait(crate::play::STOP_LIMIT);
     }
 
+    #[cfg(windows)]
+    const THREE_LINES: &str = "echo out1&echo err1>&2&echo out2";
+    #[cfg(not(windows))]
+    const THREE_LINES: &str = "echo out1; echo err1 >&2; echo out2";
+
     #[test]
     fn real_spawn_reports_all_output_after_quick_exit() {
         // A fast-exiting command: `done` must not be set until stdout/stderr are drained.
-        let (tree, done, output) =
-            spawn_captured(&std::env::temp_dir(), "echo out1; echo err1 >&2; echo out2", "play").unwrap();
+        let (tree, done, output) = spawn_captured(&std::env::temp_dir(), THREE_LINES, "play").unwrap();
         let deadline = Instant::now() + Duration::from_secs(10);
         while !done.load(Ordering::SeqCst) {
             assert!(Instant::now() < deadline, "spawn did not finish");
