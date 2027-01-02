@@ -183,6 +183,31 @@ async fn a_probes_job_runs_with_the_saved_token_and_ends_with_its_raw_result_and
 }
 
 #[tokio::test]
+async fn the_switches_saved_on_the_site_win_over_config_json() {
+    let tasks = vec![
+        job_task("task-1", "probes", json!({})),
+        job_task("task-2", "lighthouse", json!({})),
+    ];
+    let (mut rig, _fake, asked, plan) = live(tasks).await;
+    rig.machine.jobs = Some(Arc::new(Tools::default()));
+    // config.json has the probes off and Lighthouse on; the store says the opposite.
+    set(&mut rig, |p| p.lighthouse.enabled = true);
+    plan.lock().unwrap().settings = json!({
+        "version": 1,
+        "values": {
+            "scan": { "probes": true },
+            "lighthouse": { "enabled": false },
+            "deploy": { "staging": { "url": "https://staging.example.com" } },
+        },
+        "effective": crate::store_effective::StoreEffective::test_json(),
+    });
+    let ends = until_ended(&mut rig, &asked, 2).await;
+    let by = |id: &str| ends.iter().find(|e| e["id"] == id).unwrap().clone();
+    assert_eq!(by("task-1")["ok"], true, "{}", by("task-1"));
+    assert_eq!(by("task-2")["refused"]["why"], "Lighthouse isn't on for this project.");
+}
+
+#[tokio::test]
 async fn a_job_the_computer_can_not_run_is_refused_in_words() {
     let tasks = vec![
         job_task("task-6", "lighthouse", json!({})),
