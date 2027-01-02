@@ -157,12 +157,14 @@ fn crashed_before_asking(out: &str) -> bool {
         "Authentication error",
         "Invalid API Token",
         "Invalid access token",
-        "Unauthorized",
-        "CLOUDFLARE_API_TOKEN",
         "not authenticated",
     ];
+    // A bare `Unauthorized` or a bare `CLOUDFLARE_API_TOKEN` is not enough: the site's own health answer can say
+    // `401 Unauthorized`, and any output can name the variable. The missing-token sign is `rollout.ts`'s own
+    // `Set CLOUDFLARE_ACCOUNT_ID and CLOUDFLARE_API_TOKEN...` line, so match that wording, not the name alone.
     SIGNS.iter().any(|s| out.contains(s))
         || CLOUDFLARE_CREDENTIAL_SIGNS.iter().any(|s| out.contains(s))
+        || out.contains("Set CLOUDFLARE_ACCOUNT_ID and CLOUDFLARE_API_TOKEN")
         || (out.contains("spawn") && out.contains("ENOENT"))
 }
 
