@@ -1,6 +1,6 @@
 # Restart and self-update — Spec
 
-Status: v0.1, draft (2026-11-08). Plans the restart and self-update pieces the Rust agent has not ported. Builds on [agent.md](agent.md) sections 4.2, 7.3, 7.4, 8 and 9.3 ([agent/04-architecture.md](agent/04-architecture.md), [agent/07.3-retaskables-own-failures.md](agent/07.3-retaskables-own-failures.md), [agent/07.4-stopping-and-restarting.md](agent/07.4-stopping-and-restarting.md), [agent/08-http-api.md](agent/08-http-api.md), [agent/09.3-what-the-computer-does-when-a-command-asks.md](agent/09.3-what-the-computer-does-when-a-command-asks.md)). Backlog: `restart-relaunch`, `restart-flush-wait`, `restart-hold`, `restart-on-code-change`, `update-pending-gate`, `self-hosted-update`, `update-to-main`, `spawn-join-cut`, `crash-kills-group`, `own-failure-flag-on`. New lines are marked **[Proposal]** unless the request fixed them.
+Status: v0.2, draft (2027-01-02; first written 2026-11-08). Plans the restart and self-update pieces the Rust agent has not ported. Builds on [agent.md](agent.md) sections 4.2, 7.3, 7.4, 8 and 9.3 ([agent/04-architecture.md](agent/04-architecture.md), [agent/07.3-retaskables-own-failures.md](agent/07.3-retaskables-own-failures.md), [agent/07.4-stopping-and-restarting.md](agent/07.4-stopping-and-restarting.md), [agent/08-http-api.md](agent/08-http-api.md), [agent/09.3-what-the-computer-does-when-a-command-asks.md](agent/09.3-what-the-computer-does-when-a-command-asks.md)). Backlog: `restart-relaunch`, `restart-flush-wait`, `restart-hold`, `restart-on-code-change`, `update-pending-gate`, `self-hosted-update`, `update-to-main`, `spawn-join-cut`, `crash-kills-group`, `own-failure-flag-on`. New lines are marked **[Proposal]** unless the request fixed them.
 
 Theme: Orchestration
 
@@ -8,7 +8,7 @@ Kind: new
 
 ## 1. What this is
 
-`restart.rs` runs the restart sequence (cut every session, stop other sessions, exit with code 75), but the pieces around it are missing: nothing starts the agent again, the flush before exit is a timer, no code change restarts it, nothing takes the finish-first hold, and Retaskable cannot build itself. The behavior is the TypeScript agent's, already written in the sections linked above; this spec names the slices and the order. Where a section already describes the behavior, it is the source and this spec does not repeat it.
+`restart.rs` runs the restart sequence (cut every session, stop other sessions, exit with code 75), but pieces around it are missing: nothing starts a checkout again (a release build relaunches itself, and Docker's `restart: unless-stopped` restarts the container), the flush before exit is a timer, no code change restarts it, no merge or promote takes the finish-first hold, and Retaskable cannot build itself. The behavior is the TypeScript agent's, already written in the sections linked above; this spec names the slices and the order. Where a section already describes the behavior, it is the source and this spec does not repeat it.
 
 ## 2. Decisions
 
@@ -37,7 +37,9 @@ What the code does today (read from `src/restart.rs`, `src/runtime.rs` and `src/
 **Where the code is today**
 
 - `restart.rs` already has the hold: `RestartState::hold(what)` gives a `Guard` that frees it on drop (an error or a panic included), `held()` lists what is held, and `finish_first` waits for the list to empty, 2 minutes at most (`FINISH_FIRST`), polling every 100 ms and setting the step to `waiting` with what it waits on, then `now`. After the 2 minutes the restart goes anyway and `restart_waiting` records how long it waited. What is missing for slice 3 is the callers: only tests take the hold today, so no merge, promote or update holds a restart yet.
-- A running TestFlight build is on the list too: `testflight::testflight_running()` (false until something holds a `testflight::Running`) adds "a TestFlight build" to `held()`, which quit reads as well, and while it is on the list the restart waits `TESTFLIGHT_FIRST` (45 minutes) instead of 2, then goes ([testflight-restart-wait.md](testflight-restart-wait.md)). Implementers keep starting meanwhile. The Rust agent has no build or `environments` read yet, so the production-only answer is not built.
+- A running TestFlight build is on the list too: `testflight::testflight_running()` (true while `testflight/build.rs` holds a `testflight::Running`) adds "a TestFlight build" to `held()`, which quit reads as well, and while it is on the list the restart waits `TESTFLIGHT_FIRST` (45 minutes) instead of 2, then goes ([testflight-restart-wait.md](testflight-restart-wait.md)). Implementers keep starting meanwhile.
+- A promote's push has its own one-at-a-time guard (`promote/run.rs`, `Pushing::take`) and no restart hold.
+- The wait for runs is `runs::RunWait`: with none held it returns at once; otherwise it stops them and waits 60 seconds at most (`WAIT_LIMIT`).
 - `runtime::cut_every_session_then_exit` runs, in this order: wait for the runs (pieces.md section 3.1), `finish_first`, `process_tree::cut_all`, `shutdown::stop_other_sessions`, the update install or the release relaunch, the link flush, `restart_exit`, `exit`. The flush is handed `restart::FLUSH` (2 seconds), but the closure `restart_handler` passes sleeps at most 200 ms and does not look at the link, which is what slice 2 replaces.
 - Nothing starts the agent again on a checkout: a release build falls back to `relaunch`, a checkout stays down (slice 1).
 
@@ -78,6 +80,35 @@ What the code does today (read from `src/restart.rs`, `src/runtime.rs` and `src/
 - A person can read from this spec what a supervised restart, a flush and a hold each wait for, and the longest each can take (1 s, 5 s, 2 min).
 - A slice's tests name the numbers above, not "a while".
 
+## 3.2 A restart in the middle of a task
+
+A pool task is an item's whole chain on this computer ([pools.md](pools.md)), so a restart can land at any step of it. This table is what the code does today (`orchestrator/driver/readopt.rs`, `driver/item_merge.rs`, `orchestrator/flow/merge.rs`, `driver/pool.rs`); a slice that changes a row updates it. The running task ids (`state.pool_tasks`) and any `task_end` the store has not taken are in the state file, so a restart neither takes a task twice nor loses its end.
+
+| The restart lands while the item is | After the agent is back | Lost |
+|---|---|---|
+| building, with a session id saved | the session is resumed in its own lane | the command that was running |
+| building, with no session id yet, or its lane gone | it starts again as queued | the session's first minutes |
+| in checks or review | it takes its lane back and the step runs again from the start | that run of the checks or review |
+| waiting on CI, a person's merge or a try-out | it keeps waiting where it was | nothing |
+| merging | the merge turn is taken back; a pull request that shows merged is recorded as merged, not merged again | nothing |
+| a chore | the same rows, from `state.chores`; one stopped for a person is dropped | as above |
+| a job (scan, Lighthouse, report) | not kept: its lease runs out and the store sends it again ([pools.md](pools.md) section 3f) | that run of the job |
+
+A store that no longer lists the item as this computer's after the restart drops it: nothing is redone for an item another computer has.
+
+**What is still open** (all **[Proposal]**):
+
+- **Who takes a hold.** Slice 3's hold is taken at four places: the item flow's merge step and the **Merge into main** press (`driver/merge_item.rs`, label `a merge`), the runs loop's merge (`orchestrator/merge_run.rs`, `a merge`), a plan's merge (`driver/land.rs`, `a plan's merge`) and a promote's push (`promote/run.rs`, `a promote`). A hold covers the host call and the write that records its result, not the wait for CI or for the merge turn. Checks, reviews and coding sessions take none: they are cheap to redo, and holding for them is what made restarts wait without end.
+- **A press cut short.** The **Merge into main** press takes the item over from the store before it merges. If the ceiling cuts it there, the next start has no saved lease for it, so nothing here takes it back. The slice tests what the store then shows, for a pull request that merged and for one that did not, and neither may be left as merging with nobody on it.
+- **No new task while any restart is pending.** Today a task received during the wait is started and then cut seconds later. From the moment a restart is asked, `health` reports `draining: true` and takes no new task, until the exit. This goes further than slice 5, which holds new starts only for an `update` restart: a Rust implementer does not yet run on through a restart, so starting one only to cut it wastes the week's usage. When detached implementers are built (agent/07.4), this rule is dropped for implementers.
+- **Resumes that keep failing.** A restart's cut is not a failure: it never counts toward `ownFailureRetries` or the silence limit (as built, `settle` does nothing with `interrupted`), however many restarts land on one item.
+
+**What the person sees.** No new screen. The restart line in the app and on the site shows `waiting` with what it waits on ("finishing a merge first"), then `now`, then for 10 minutes after the agent is back, when it restarted, by whom and why ([agent/09.2-what-the-computer-reports.md](agent/09.2-what-the-computer-reports.md)). An item that was mid-step stays in the same column; it is not shown as failed and asks nothing of anyone.
+
+**The longest a restart takes**, once the proposals above and slice 2 are built: 60 s for runs, then 2 minutes for holds (45 minutes while a TestFlight build runs), 5 s for the cut, 5 s for the scan of other processes and 5 s for the flush. Without a build that is under 3.5 minutes, not counting an update's install.
+
+**Release.** The agent reads no release flag ([no-agent-flags.md](no-agent-flags.md)): each slice ships On with the agent's next release, once `cargo fmt`, `cargo clippy --all-targets -- -D warnings` and `cargo test` pass.
+
 ## 4. Slices and acceptance
 
 Each numbered piece in section 3 is one reviewable pull request, built in that order except that 8, 9 and 10 depend on nothing and can go any time.
@@ -88,3 +119,6 @@ Each numbered piece in section 3 is one reviewable pull request, built in that o
 - The update to main command and Ask Claude's restart give the lines and refusals in agent/04-architecture.md section 4.2.
 - No restart leaves a child running on any platform, and a crash of the agent leaves none on Linux or macOS.
 - No `own-failure-handling` flag is left in the source.
+- **[Proposal]** A test restarts at each row of section 3.2's table against the fake store and host, and gets that row's result.
+- **[Proposal]** A restart asked during a merge, a plan's merge, a **Merge into main** press or a promote's push exits only after it ends or after 2 minutes, and `waitingOn` names it.
+- **[Proposal]** With a restart pending, `health` says `draining: true` and no task is started.
