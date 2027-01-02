@@ -183,7 +183,7 @@ impl ChatReply {
         let args = &row.args;
         let mut ask = serde_json::json!({
             "id": row.id,
-            "question": crate::text::truncate_utf16(website_question(&row.kind, args).unwrap_or_default(), crate::chat::report::QUESTION_MAX),
+            "question": crate::text::truncate_utf16(website_question(&row.kind, args).unwrap_or_default(), crate::connector::bug_link::QUESTION_MAX),
             "outcomes": [],
             "at": chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true),
         });
@@ -203,7 +203,7 @@ impl ChatReply {
         let mut ask = self.ask.clone();
         ask["state"] = state.into();
         if let Some(answer) = answer {
-            ask["answer"] = crate::text::truncate_utf16(answer, crate::chat::report::ANSWER_MAX).into();
+            ask["answer"] = crate::text::truncate_utf16(answer, crate::connector::bug_link::ANSWER_MAX).into();
         }
         serde_json::json!({ "type": "chat_report", "ask": ask })
     }

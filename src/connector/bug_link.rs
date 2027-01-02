@@ -14,6 +14,10 @@ use crate::release::Build;
 use crate::triage::KnownBug;
 use crate::triage::bug_report::BugReportMessage;
 
+/// The hub cuts an ask's question to this many characters and its answer to [`ANSWER_MAX`] (shared/storeAsks.ts `ASK`).
+pub const QUESTION_MAX: usize = 8000;
+pub const ANSWER_MAX: usize = 20_000;
+
 /// The hub's `bug_reported { ref, ok, duplicate?, reason?, itemId? }`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct BugReported {
