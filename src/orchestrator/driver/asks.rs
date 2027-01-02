@@ -21,7 +21,7 @@ use crate::ask::prompt::StateLane;
 use crate::backlog::Client;
 use crate::backlog::intents::IntentRow;
 use crate::config::ProjectConfig;
-use crate::engines::Role;
+use crate::engines::{Role, engine_for, program_of};
 use crate::intents::{Handler, IntentStore, Outcome, Puller, StoreLink};
 use crate::lane_pool::{Holder, LanePool};
 use crate::store::RunRecord;
@@ -143,15 +143,38 @@ impl Handler<AskCx> for AskHandler {
         let website = job.website.is_some();
         let hub = cx.hub.clone();
         async move {
-            // A website question is answered into the asker's chat: with no hub connection to say it on, the row is
-            // left for the store to open again.
+            // A website question is answered into the asker's chat. The hub's connection cycles for a fresh token
+            // every so often and reconnects at once (connector/session.rs), so a "thinking" report that misses it
+            // is retried briefly before the row gives up on it: only a restart genuinely under way abandons the
+            // row quietly for the store to reopen; any other reason fails it in words, so a row already marked
+            // running is never left claimed with nothing ever said about it (docs/specs/agent/06.6-ask-claude.md,
+            // "A website question's hub gap").
             let chat = website.then(|| ChatReply::new(&row));
-            if let Some(chat) = &chat
-                && !hub
-                    .as_ref()
-                    .is_some_and(|hub| hub.send_raw(chat.report("thinking", None)))
-            {
-                return Outcome::Abandoned;
+            if let Some(chat) = &chat {
+                let mut sent = false;
+                for attempt in 0..THINKING_RETRIES {
+                    if hub
+                        .as_ref()
+                        .is_some_and(|hub| hub.send_raw(chat.report("thinking", None)))
+                    {
+                        sent = true;
+                        break;
+                    }
+                    if attempt + 1 < THINKING_RETRIES {
+                        tokio::time::sleep(THINKING_RETRY_WAIT).await;
+                    }
+                }
+                if !sent {
+                    if crate::process_tree::stopping() || crate::runs::winding_down() {
+                        return Outcome::Abandoned;
+                    }
+                    let why = format!(
+                        "{}: this computer's connection to retaskable.com was down too long to say it was thinking about this question",
+                        row.id
+                    );
+                    tracing::warn!("{why}");
+                    return Outcome::Failed(why);
+                }
             }
             let ids = pictures::ids_of(&row.args);
             let store = &job.store;
@@ -237,6 +260,13 @@ fn reply(chat: Option<ChatReply>, hub: Option<&crate::connector::bug_link::BugLi
 /// How often the store is asked for new questions (docs/specs/intent-rows.md section 3.3).
 const POLL_EVERY: std::time::Duration = std::time::Duration::from_secs(60);
 
+/// How many times a website question's "thinking" report is tried before its row is given up on, and how long it
+/// waits between tries: long enough to ride out the hub's routine reconnect (connector/session.rs's token refresh
+/// reconnects at once), short enough that a genuinely down hub still fails the row quickly
+/// (docs/specs/agent/06.6-ask-claude.md, "A website question's hub gap").
+const THINKING_RETRIES: u32 = 40;
+const THINKING_RETRY_WAIT: std::time::Duration = std::time::Duration::from_millis(250);
+
 /// A project's asks: the puller, built the first time a pass has a host.
 pub(super) struct Asks {
     puller: Option<Puller<AskCx>>,
@@ -245,6 +275,9 @@ pub(super) struct Asks {
     pub(super) poll_every: std::time::Duration,
     /// Where the pictures a question carries are saved.
     pub(super) pictures: std::path::PathBuf,
+    /// The reason asks are on hold, last logged; `None` once they aren't. Kept so the log says it once on each
+    /// change, not every pass (docs/specs/agent/06.6-ask-claude.md, "Why this pass takes no question").
+    held: Option<String>,
 }
 
 impl Default for Asks {
@@ -254,6 +287,7 @@ impl Default for Asks {
             polled: None,
             poll_every: POLL_EVERY,
             pictures: pictures::folder(),
+            held: None,
         }
     }
 }
@@ -265,7 +299,9 @@ impl ProjectLoop {
         self.asks.puller.as_mut().map_or(0, crate::intents::Puller::active)
     }
 
-    /// Takes the code questions the store lists for this project and starts each one that may run.
+    /// Takes the code questions the store lists for this project and starts each one that may run. Every path that
+    /// takes no question without reading the store logs why, once on each change, so a question left unclaimed
+    /// never hides silently (docs/specs/agent/06.6-ask-claude.md, "Why this pass takes no question").
     pub(super) async fn ask_pass(
         &mut self,
         paused: bool,
@@ -275,13 +311,19 @@ impl ProjectLoop {
         shared: &Shared<'_>,
     ) {
         if shared.stopping {
-            return;
+            return self.hold_asks(Some("the agent is stopping".to_string()));
         }
-        let Some(repo) = self.repo else { return };
+        let Some(repo) = self.repo else {
+            return self.hold_asks(Some("the project's repo id isn't known yet".to_string()));
+        };
         let token = match shared.links.store_token().await {
             Ok(Some(token)) => token,
-            Ok(None) => return,
-            Err(e) => return self.cant_start(format!("reading the backlog link: {e:#}")),
+            Ok(None) => return self.hold_asks(Some("this computer isn't linked to the backlog yet".to_string())),
+            Err(e) => {
+                let why = format!("reading the backlog link: {e:#}");
+                self.hold_asks(Some(why.clone()));
+                return self.cant_start(why);
+            }
         };
         let failures = self.failures.clone();
         let store = AskStore {
@@ -292,12 +334,24 @@ impl ProjectLoop {
             failures: failures.clone(),
         };
         let gate = StartGate::for_lanes(self, pool.rules().lanes, shared);
-        let (hold, start_on) = match gate.role_start(self, shared, Role::Assistant, true) {
-            Some(engine) => (paused, engine),
-            None => (true, None),
+        let (hold, start_on, why) = match gate.role_start(self, shared, Role::Assistant, true) {
+            Some(engine) if paused => (true, engine, "paused".to_string()),
+            Some(engine) => (false, engine, String::new()),
+            None => {
+                let chosen = program_of(engine_for(
+                    &shared.links.engine_choice,
+                    self.project.engines.as_ref(),
+                    Role::Assistant,
+                    None,
+                ));
+                let why = gate
+                    .why_out(chosen)
+                    .unwrap_or_else(|| format!("{chosen:?} can't start right now"));
+                (true, None, why)
+            }
         };
         if hold {
-            return;
+            return self.hold_asks(Some(why));
         }
         if self.asks.polled.is_some_and(|at| at.elapsed() < self.asks.poll_every) {
             return;
@@ -305,9 +359,10 @@ impl ProjectLoop {
         self.asks.polled = Some(std::time::Instant::now());
         match host.blocked(&store).await {
             Ok(false) => {}
-            Ok(true) => return,
+            Ok(true) => return self.hold_asks(Some("over today's budget".to_string())),
             Err(e) => return tracing::warn!("{}: the ask gate couldn't read the store: {e:#}", self.id),
         }
+        self.hold_asks(None);
         let link: Arc<dyn IntentStore> = Arc::new(StoreLink {
             client: self.client.clone(),
             repo,
@@ -337,6 +392,26 @@ impl ProjectLoop {
         if started > 0 {
             tracing::info!("{}: answering {started} question(s)", self.id);
         }
+    }
+
+    /// The reason the last pass held asks back, for tests (`None` once they aren't held).
+    #[cfg(test)]
+    pub(super) fn ask_hold(&self) -> Option<&str> {
+        self.asks.held.as_deref()
+    }
+
+    /// Logs `reason` once, the first pass it holds asks back for it (and once more when they resume, `None`):
+    /// a silent hold otherwise looks exactly like no questions waiting (docs/specs/agent/06.6-ask-claude.md,
+    /// "Why this pass takes no question").
+    fn hold_asks(&mut self, reason: Option<String>) {
+        if self.asks.held == reason {
+            return;
+        }
+        match &reason {
+            Some(why) => tracing::info!("{}: asks on hold: {why}", self.id),
+            None => tracing::info!("{}: asks resumed", self.id),
+        }
+        self.asks.held = reason;
     }
 
     fn ask_lanes(&self, pool: &LanePool) -> Vec<StateLane> {

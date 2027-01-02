@@ -18,6 +18,9 @@ pub(super) struct StartGate {
     out: BTreeSet<EngineId>,
     /// `out` plus Claude at the weekly cutoff: what `engine_now` falls over from (the cutoff holds nothing back).
     fall: BTreeSet<EngineId>,
+    /// Whether Claude is out because it's signed out here (a fresh check or the cached until), not a usage limit:
+    /// kept for [`Self::why_out`]'s wording.
+    claude_signed_out: bool,
 }
 
 impl StartGate {
@@ -32,7 +35,14 @@ impl StartGate {
         let now = Instant::now();
         let out = engines_out(shared.engine_limits, *shared.claude_signed_out_until, checked, now);
         let fall = engines_out_for_fall_over(shared.engine_limits, *shared.claude_signed_out_until, checked, now);
-        StartGate { used, out, fall }
+        let claude_signed_out =
+            checked.claude_signed_out || shared.claude_signed_out_until.is_some_and(|until| until > now);
+        StartGate {
+            used,
+            out,
+            fall,
+            claude_signed_out,
+        }
     }
 
     /// Whether new work may start in `lane`: its engine, after `engine_now`, isn't out.
@@ -78,6 +88,19 @@ impl StartGate {
     /// Whether `engine` may start now.
     pub(super) fn may_start(&self, engine: EngineId) -> bool {
         may_start(engine, &self.out)
+    }
+
+    /// Plain words for why `engine` can't start now (`None` while it can): signed out, at its usage limit, or the
+    /// setup checks haven't run yet. For a silent hold's log line (the ask pass, docs/specs/agent/06.6-ask-claude.md).
+    pub(super) fn why_out(&self, engine: EngineId) -> Option<String> {
+        if self.may_start(engine) {
+            return None;
+        }
+        Some(if engine == EngineId::Claude && self.claude_signed_out {
+            "Claude Code is signed out on this computer".to_string()
+        } else {
+            format!("{engine:?} is at its usage limit on this computer")
+        })
     }
 
     /// Whether a fresh implementer in `lane` is held back: its engine is still out after `engine_now`.

@@ -373,16 +373,64 @@ async fn a_question_is_answered_once_though_the_store_keeps_listing_the_row() {
     assert_eq!(finishes(&asked).len(), 1);
 }
 
-#[tokio::test]
-async fn a_website_question_with_no_hub_connection_runs_no_session() {
-    let (mut rig, host, _asked, listed) = rig_with_host().await;
+// Paused time: the retry window is about 10 s, so the clock skips ahead while nothing else runs.
+#[tokio::test(start_paused = true)]
+async fn a_website_question_with_no_hub_connection_is_failed_not_abandoned() {
+    // 2027-01-02: this used to return `Abandoned` the moment the hub wasn't connected, which writes nothing to the
+    // store (`Outcome::Abandoned => return` in `intents::run_row`), so the row sat "claimed" until the store's own
+    // stale-claim timeout, not the 5-minute unclaimed one: the hub cycles its connection for a fresh token every 15
+    // minutes or so (routine, not a restart), and any row claimed in that window was stranded with no trace in
+    // either computer's log. Now a hub that's down the whole retry window fails the row in words instead.
+    let (mut rig, host, asked, listed) = rig_with_host().await;
     push(
         &listed,
         json!({ "id": "in-1", "kind": "ask", "status": "requested", "args": { "question": "hi" } }),
     );
-    quiet_passes(&mut rig).await;
-    // Nothing to say the answer on: the row is left for the store to open again.
+    // The retry window outlasts `until`'s 2 s of passes, so pass for up to 30 s of (paused) time.
+    let mut sent = Vec::new();
+    for _ in 0..3000 {
+        rig.machine.pass().await;
+        sent = finishes(&asked);
+        if !sent.is_empty() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    assert_eq!(sent.len(), 1, "{sent:?}");
+    assert_eq!(sent[0]["status"], "failed");
+    assert!(
+        sent[0]["why"].as_str().unwrap_or_default().contains("retaskable.com"),
+        "{sent:?}"
+    );
+    // No hub to say "thinking" on, so no session ever ran for it.
     assert!(host.jobs.lock().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn a_website_question_rides_out_a_brief_hub_reconnect() {
+    // The hub isn't connected the moment the row is claimed (as it routinely isn't, mid the token refresh's
+    // reconnect: connector/session.rs), but connects again well inside the retry window: the row must still be
+    // answered, not given up on.
+    let (mut rig, host, asked, listed) = rig_with_host().await;
+    let hub = Arc::new(crate::connector::bug_link::BugLink::new(Duration::from_secs(5)));
+    rig.machine.links.bugs.insert("p0".to_string(), hub.clone());
+    push(
+        &listed,
+        json!({ "id": "in-1", "kind": "ask", "status": "requested", "issuedBy": "ana", "args": { "question": "hi" } }),
+    );
+    let (tx, rx) = tokio::sync::mpsc::unbounded_channel();
+    let _rx = rx; // kept alive so the hub's sends succeed for the rest of the test
+    tokio::spawn(async move {
+        tokio::time::sleep(Duration::from_millis(60)).await;
+        hub.opened(tx);
+    });
+    let sent = until(&mut rig, &asked, 1).await;
+    assert_eq!(sent[0]["status"], "done", "{sent:?}");
+    assert_eq!(
+        host.jobs.lock().unwrap().len(),
+        1,
+        "the session ran once the hub came back"
+    );
 }
 
 #[tokio::test]
@@ -626,4 +674,47 @@ async fn at_the_limit_a_question_waits() {
     push(&listed, code_question("in-1", "hello"));
     quiet_passes(&mut rig).await;
     assert!(host.jobs.lock().unwrap().is_empty());
+}
+
+/// Every silent hold says why, and says so once it is asked to stay quiet about it: the reason the gate picked is
+/// read back from `ProjectLoop::ask_hold`, matching a real pass's `tracing` line (the bug this guards:
+/// docs/specs/agent/06.6-ask-claude.md, "Why this pass takes no question").
+#[tokio::test]
+async fn a_held_ask_says_why_and_the_reason_clears_once_it_resumes() {
+    let (mut rig, _host, _asked, _listed) = rig_with_host().await;
+    assert_eq!(rig.lp(0).ask_hold(), None, "nothing held before the first pass");
+    rig.pause("p0", true);
+    quiet_passes(&mut rig).await;
+    assert_eq!(rig.lp(0).ask_hold(), Some("paused"));
+    rig.pause("p0", false);
+    quiet_passes(&mut rig).await;
+    assert_eq!(rig.lp(0).ask_hold(), None, "the hold clears once asks may run again");
+}
+
+/// The agent stopping holds every ask back, named as such.
+#[tokio::test]
+async fn an_agent_that_is_stopping_holds_the_ask_back_by_name() {
+    let (mut rig, _host, _asked, _listed) = rig_with_host().await;
+    rig.machine.stopping_override = Some(true);
+    quiet_passes(&mut rig).await;
+    assert_eq!(rig.lp(0).ask_hold(), Some("the agent is stopping"));
+}
+
+/// An engine at its usage limit names the engine in the hold reason.
+#[tokio::test]
+async fn a_usage_limit_hold_names_the_engine() {
+    let (mut rig, _host, _asked, _listed) = rig_with_host().await;
+    rig.machine.engine_limits.hit(EngineId::Claude, out_for(3600));
+    quiet_passes(&mut rig).await;
+    let why = rig.lp(0).ask_hold().expect("held on the limit").to_string();
+    assert!(why.contains("Claude") && why.contains("usage limit"), "{why}");
+}
+
+/// Claude signed out on this computer is named, not just "at its usage limit".
+#[tokio::test]
+async fn claude_signed_out_is_named_in_the_hold_reason() {
+    let (mut rig, _host, _asked, _listed) = rig_with_host().await;
+    start_rules(&mut rig, json!({}), true, false);
+    quiet_passes(&mut rig).await;
+    assert_eq!(rig.lp(0).ask_hold(), Some("Claude Code is signed out on this computer"));
 }
