@@ -37,3 +37,33 @@ fn a_passed_answer_names_the_computer_and_the_retry() {
     assert_eq!((p.to.as_str(), p.retry_ms), ("box-2", 60_000));
     assert_eq!(Passed::of(json!({}).as_object().unwrap()), None);
 }
+
+#[test]
+fn week_accepts_a_full_week_and_a_percentage_figure_but_not_over_100() {
+    let full = json!({ "rateLimitType": "seven_day", "utilization": 1.0, "resetsAt": NOW + 1 });
+    assert_eq!(WeekUse::of([&full], NOW).unwrap().used, 1.0);
+    let pct = json!({ "rateLimitType": "seven_day", "utilization": 46.0, "resetsAt": NOW + 1 });
+    assert_eq!(WeekUse::of([&pct], NOW).unwrap().used, 0.46);
+    let over = json!({ "rateLimitType": "seven_day", "utilization": 101.0, "resetsAt": NOW + 1 });
+    assert_eq!(WeekUse::of([&over], NOW), None);
+    // A reset exactly now has already reset: the figure is not ahead of `now_secs`.
+    let at_now = json!({ "rateLimitType": "seven_day", "utilization": 0.5, "resetsAt": NOW });
+    assert_eq!(WeekUse::of([&at_now], NOW), None);
+}
+
+#[test]
+fn week_skips_an_expired_reading_for_the_first_one_still_ahead() {
+    let expired = json!({ "rateLimitType": "seven_day", "utilization": 0.9, "resetsAt": NOW });
+    let live = json!({ "rateLimitType": "seven_day", "utilization": 0.2, "resetsAt": NOW + 60 });
+    assert_eq!(WeekUse::of([&expired, &live], NOW).unwrap().used, 0.2);
+}
+
+#[test]
+fn passed_defaults_when_its_fields_are_missing_or_the_wrong_type() {
+    let p = Passed::of(json!({ "passed": {} }).as_object().unwrap()).unwrap();
+    assert_eq!((p.to.as_str(), p.retry_ms), ("another computer", 60_000));
+    let p = Passed::of(json!({ "passed": { "to": 3, "retryMs": "soon" } }).as_object().unwrap()).unwrap();
+    assert_eq!((p.to.as_str(), p.retry_ms), ("another computer", 60_000));
+    let p = Passed::of(json!({ "passed": "box-2" }).as_object().unwrap()).unwrap();
+    assert_eq!((p.to.as_str(), p.retry_ms), ("another computer", 60_000));
+}
