@@ -223,7 +223,7 @@ fn established_from_tcp(text: &str, port: u16) -> bool {
 
 #[cfg(any(windows, target_os = "macos"))]
 fn run_output(program: &str, args: &[&str]) -> String {
-    std::process::Command::new(program)
+    crate::spawn::command(program)
         .args(args)
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
