@@ -26,6 +26,8 @@ struct Plan {
     no_tuning: bool,
     /// What `settings_get` answers (null: no record).
     settings: Value,
+    /// `settings_get` answers 500 while set.
+    settings_down: bool,
 }
 
 impl Plan {
@@ -49,6 +51,10 @@ async fn stub(plan: Arc<Mutex<Plan>>) -> (String, Asked) {
             let (seen, plan) = (seen.clone(), plan.clone());
             async move {
                 let op = body["op"].as_str().unwrap_or("").to_string();
+                if op == "settings_get" && plan.lock().unwrap().settings_down {
+                    seen.lock().unwrap().push(("settings_down".into(), Value::Null));
+                    return (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({ "error": "boom" })));
+                }
                 if op == "settings_get" || op == "pause_get" || op == "facts_get" {
                     let settings = plan.lock().unwrap().settings.clone();
                     return (StatusCode::OK, Json(json!({ "value": if op == "pause_get" { json!({ "paused": null, "log": [] }) } else if op == "facts_get" { json!({}) } else { settings } })));

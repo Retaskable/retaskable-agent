@@ -6,6 +6,7 @@ use futures_util::future::BoxFuture;
 
 use super::*;
 use crate::config::DeployTarget;
+use crate::jobs::a11y_sweep::{SweepResult, SweepRun};
 use crate::jobs::host::{JobHost, JobRole, JobSession, JobSessionConfig};
 use crate::jobs::probes::{Method, ProbeResponse, TlsAnswer, TlsVersion};
 
@@ -44,6 +45,24 @@ impl JobHost for Tools {
 
     fn probe_wait(&self, _d: Duration) -> BoxFuture<'static, ()> {
         Box::pin(async {})
+    }
+
+    fn sweep(&self, base: String, routes: Vec<String>, _prefs: Option<Value>) -> BoxFuture<'static, SweepRun> {
+        self.asked
+            .lock()
+            .unwrap()
+            .push(format!("sweep {base} {}", routes.join(",")));
+        Box::pin(async move {
+            SweepRun::Ok {
+                result: SweepResult {
+                    routes: routes.len(),
+                    rules: vec![],
+                    checks: vec![],
+                    failures: vec![],
+                },
+                ms: 1,
+            }
+        })
     }
 }
 
@@ -205,6 +224,106 @@ async fn the_switches_saved_on_the_site_win_over_config_json() {
     let by = |id: &str| ends.iter().find(|e| e["id"] == id).unwrap().clone();
     assert_eq!(by("task-1")["ok"], true, "{}", by("task-1"));
     assert_eq!(by("task-2")["refused"]["why"], "Lighthouse isn't on for this project.");
+}
+
+/// A saved record: these `values`, with the store's numbers.
+fn record(version: u64, values: Value) -> Value {
+    json!({ "version": version, "values": values, "effective": crate::store_effective::StoreEffective::test_json() })
+}
+
+/// The values with both scans' switches at `on`, on a staging site whose production url is `production`.
+fn scans(on: bool, production: &str) -> Value {
+    json!({
+        "scan": { "probes": on, "a11y": on },
+        "deploy": { "staging": { "url": "https://staging.example.com" }, "production": { "url": production } },
+    })
+}
+
+/// Sends a probes and a sweep task and waits for their ends, in that order. `before` task ends are already in.
+async fn scan_both(rig: &mut Rig, asked: &Asked, plan: &Arc<Mutex<Plan>>, before: usize) -> [Value; 2] {
+    let ids = [format!("probes-{before}"), format!("a11y-{before}")];
+    let args = json!({ "url": "https://staging.example.com" });
+    plan.lock().unwrap().tasks = vec![
+        job_task(&ids[0], "probes", args.clone()),
+        job_task(&ids[1], "a11y", args),
+    ];
+    let ends = until_ended(rig, asked, before + 2).await;
+    ids.map(|id| ends.iter().find(|e| e["id"] == id.as_str()).unwrap().clone())
+}
+
+#[tokio::test]
+async fn both_scans_follow_the_saved_switches_through_a_failed_read_and_never_run_on_production() {
+    let tools = Arc::new(Tools::default());
+    let (mut rig, _fake, asked, plan) = live(vec![]).await;
+    rig.machine.jobs = Some(tools.clone());
+    // Nothing about scans in config.json.
+    set(&mut rig, |p| p.repo_path = "/work/p".into());
+    rig.machine.links.env = Env::from_pairs([("SCAN_TOKEN_STAGING_EXAMPLE_COM", "a-token")]);
+    plan.lock().unwrap().settings = record(1, scans(true, "https://example.com"));
+    let [probes, a11y] = scan_both(&mut rig, &asked, &plan, 0).await;
+    assert_eq!(probes["ok"], true, "{probes}");
+    assert!(probes["result"]["results"].as_array().is_some_and(|r| !r.is_empty()));
+    assert_eq!(a11y["ok"], true, "{a11y}");
+    assert_eq!(a11y["result"]["routes"], 1);
+    assert!(
+        tools
+            .asked
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|u| u.starts_with("sweep https://staging.example.com"))
+    );
+    let can = sent(&asked, "health").last().unwrap()["can"].clone();
+    assert!(can.as_array().unwrap().contains(&json!("scanToken")), "{can}");
+
+    plan.lock().unwrap().settings_down = true;
+    let [probes, a11y] = scan_both(&mut rig, &asked, &plan, 2).await;
+    assert!(!sent(&asked, "settings_down").is_empty(), "the read did fail");
+    assert_eq!(
+        (&probes["ok"], &a11y["ok"]),
+        (&json!(true), &json!(true)),
+        "{probes} {a11y}"
+    );
+
+    {
+        let mut plan = plan.lock().unwrap();
+        plan.settings_down = false;
+        plan.settings = record(2, scans(false, "https://example.com"));
+    }
+    let [probes, a11y] = scan_both(&mut rig, &asked, &plan, 4).await;
+    assert_eq!(
+        probes["refused"]["why"],
+        "The security probes aren't on for this project."
+    );
+    assert_eq!(
+        a11y["refused"]["why"],
+        "The accessibility sweep isn't on for this project."
+    );
+
+    plan.lock().unwrap().settings = record(3, scans(true, "https://staging.example.com"));
+    let [probes, a11y] = scan_both(&mut rig, &asked, &plan, 6).await;
+    assert_eq!(
+        probes["refused"]["why"],
+        "The probes run only on staging, and the staging url is production's."
+    );
+    assert_eq!(
+        a11y["refused"]["why"],
+        "The accessibility sweep runs only on staging, and the staging url is production's."
+    );
+}
+
+#[tokio::test]
+async fn lighthouse_enabled_only_in_the_store_is_on() {
+    let (mut rig, _fake, asked, plan) = live(vec![job_task("task-1", "lighthouse", json!({}))]).await;
+    rig.machine.jobs = Some(Arc::new(Tools::default()));
+    plan.lock().unwrap().settings = record(1, json!({ "lighthouse": { "enabled": true } }));
+    let ends = until_ended(&mut rig, &asked, 1).await;
+    // No staging url is saved, so it stops there: past the switch.
+    assert_ne!(
+        ends[0]["refused"]["why"], "Lighthouse isn't on for this project.",
+        "{}",
+        ends[0]
+    );
 }
 
 #[tokio::test]

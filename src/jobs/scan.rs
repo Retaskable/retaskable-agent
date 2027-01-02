@@ -1,7 +1,7 @@
 //! The settings the probes and the accessibility sweep share (`scan` in the project's config; `probesTarget` in
 //! `scanChore.ts` and `a11yTarget` in `a11yChore.ts`): the staging url, never production, and the pages.
-//! `ProjectConfig` has no `scan` section yet (`scan.probes`, `scan.a11y`, `scan.pages`, `scan.signedInPaths`):
-//! wiring adds it and builds this from it.
+//! Built from `ProjectConfig`'s `scan` (`scan.probes`, `scan.a11y`, `scan.pages`, `scan.signedInPaths`), which has
+//! the store's saved values laid over config.json's.
 use reqwest::Url;
 
 use super::origin_of;
@@ -27,7 +27,7 @@ pub struct ScanSettings {
 }
 
 impl ScanSettings {
-    /// The deploy urls and `lighthouse.pages` from a project's config; the `scan` flags are not in it yet.
+    /// The deploy urls and `lighthouse.pages` from a project's config, with the `scan` fields the caller gives.
     pub fn from_config(
         cfg: &ProjectConfig,
         probes: bool,
