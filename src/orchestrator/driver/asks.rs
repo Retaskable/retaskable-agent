@@ -15,7 +15,7 @@ use futures_util::future::BoxFuture;
 use super::Shared;
 use super::project::ProjectLoop;
 use super::start_gate::StartGate;
-use crate::ask::code_answer::question_of;
+use crate::ask::code_answer::{question_of, website_question};
 use crate::ask::pictures;
 use crate::ask::prompt::StateLane;
 use crate::backlog::Client;
@@ -55,6 +55,30 @@ pub struct AskJob {
     pub engine: Option<crate::engines::EngineId>,
     /// The sessions running now: this one is listed while it runs.
     pub sessions: crate::orchestrator::live::sessions::Sessions,
+    /// A website chat question's own parts (06.6); `None` for a code question.
+    pub website: Option<WebsiteAsk>,
+}
+
+/// What a website chat row says besides its question: a request in it is acted on with a `draft_spec`.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct WebsiteAsk {
+    /// The page it was asked on: `args.about`'s `kind` (`item`, `draft`) and `id`.
+    pub about: Option<(String, String)>,
+    /// Who asked (the row's `issuedBy`), for the draft's `requestedBy`.
+    pub by: Option<String>,
+}
+
+impl WebsiteAsk {
+    fn of(row: &IntentRow) -> Self {
+        let about = row.args.get("about").and_then(|a| {
+            let text = |k: &str| a.get(k).and_then(serde_json::Value::as_str).filter(|s| !s.is_empty());
+            Some((text("kind")?.to_string(), text("id")?.to_string()))
+        });
+        let by = (row.issued_by.as_deref())
+            .filter(|b| !b.is_empty() && *b != "system")
+            .map(str::to_string);
+        Self { about, by }
+    }
 }
 
 /// The parts of an ask that touch the store, the machine and the engine. Faked in tests.
@@ -76,9 +100,12 @@ pub(super) struct AskCx {
     runs: BTreeMap<String, RunRecord>,
     engine: Option<crate::engines::EngineId>,
     sessions: crate::orchestrator::live::sessions::Sessions,
+    /// The project's hub connection, where a website question's answer goes.
+    hub: Option<Arc<crate::connector::bug_link::BugLink>>,
 }
 
-/// The `ask` kind: a code question, answered by a read-only session with the pictures it came with.
+/// The `ask` kind: a code question or a website chat question, answered by a read-only session with the pictures it
+/// came with.
 struct AskHandler {
     host: Arc<dyn AskHost>,
     /// Where pictures are saved.
@@ -91,7 +118,7 @@ impl Handler<AskCx> for AskHandler {
     }
 
     fn takes(&self, row: &IntentRow) -> bool {
-        question_of(&row.kind, &row.args).is_some()
+        question_of(&row.kind, &row.args).is_some() || website_question(&row.kind, &row.args).is_some()
     }
 
     fn run(&self, row: IntentRow, cx: &AskCx) -> BoxFuture<'static, Outcome> {
@@ -100,20 +127,37 @@ impl Handler<AskCx> for AskHandler {
         let job = AskJob {
             project: cx.project.clone(),
             id: row.id.clone(),
-            question: question_of(&row.kind, &row.args).unwrap_or_default().to_string(),
+            question: (question_of(&row.kind, &row.args).or_else(|| website_question(&row.kind, &row.args)))
+                .unwrap_or_default()
+                .to_string(),
             images_block: String::new(),
             store: cx.store.clone(),
             lanes: cx.lanes.clone(),
             runs: cx.runs.clone(),
             engine: cx.engine,
             sessions: cx.sessions.clone(),
+            website: question_of(&row.kind, &row.args)
+                .is_none()
+                .then(|| WebsiteAsk::of(&row)),
         };
+        let website = job.website.is_some();
+        let hub = cx.hub.clone();
         async move {
+            // A website question is answered into the asker's chat: with no hub connection to say it on, the row is
+            // left for the store to open again.
+            let chat = website.then(|| ChatReply::new(&row));
+            if let Some(chat) = &chat
+                && !hub
+                    .as_ref()
+                    .is_some_and(|hub| hub.send_raw(chat.report("thinking", None)))
+            {
+                return Outcome::Abandoned;
+            }
             let ids = pictures::ids_of(&row.args);
             let store = &job.store;
             let saved = match pictures::fetch(&store.client, store.repo, Some(&store.token), &ids, &dir).await {
                 Ok(saved) => saved,
-                Err(why) => return Outcome::Failed(why),
+                Err(why) => return reply(chat, hub.as_deref(), Outcome::Failed(why)),
             };
             // `saved` lives until the session is done: the pictures are removed after the run.
             let outcome = host
@@ -123,9 +167,70 @@ impl Handler<AskCx> for AskHandler {
                 })
                 .await;
             drop(saved);
-            outcome
+            reply(chat, hub.as_deref(), outcome)
         }
         .boxed()
+    }
+}
+
+/// A website question's ask as the hub's `chat_report` takes it (shared/storeAsks.ts `ASK`).
+struct ChatReply {
+    ask: serde_json::Value,
+}
+
+impl ChatReply {
+    fn new(row: &IntentRow) -> Self {
+        let args = &row.args;
+        let mut ask = serde_json::json!({
+            "id": row.id,
+            "question": crate::text::truncate_utf16(website_question(&row.kind, args).unwrap_or_default(), crate::connector::bug_link::QUESTION_MAX),
+            "outcomes": [],
+            "at": chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true),
+        });
+        let o = ask.as_object_mut().expect("an object");
+        if let Some(by) = row.issued_by.as_deref().filter(|b| !b.is_empty() && *b != "system") {
+            o.insert("by".into(), by.into());
+        }
+        for key in ["about", "audience", "pictures"] {
+            if let Some(v) = args.get(key) {
+                o.insert(key.into(), v.clone());
+            }
+        }
+        Self { ask }
+    }
+
+    fn report(&self, state: &str, answer: Option<&str>) -> serde_json::Value {
+        let mut ask = self.ask.clone();
+        ask["state"] = state.into();
+        if let Some(answer) = answer {
+            ask["answer"] = crate::text::truncate_utf16(answer, crate::connector::bug_link::ANSWER_MAX).into();
+        }
+        serde_json::json!({ "type": "chat_report", "ask": ask })
+    }
+}
+
+/// Puts a website question's outcome in the asker's chat and finishes its row `{ messageId }`; a code question's
+/// outcome is the row's as it is.
+fn reply(chat: Option<ChatReply>, hub: Option<&crate::connector::bug_link::BugLink>, outcome: Outcome) -> Outcome {
+    let (Some(chat), Some(hub)) = (chat, hub) else {
+        return outcome;
+    };
+    match outcome {
+        Outcome::Done(result) => {
+            let answer = result
+                .get("answer")
+                .and_then(serde_json::Value::as_str)
+                .unwrap_or_default();
+            if !hub.send_raw(chat.report("done", Some(answer))) {
+                return Outcome::Failed("The answer couldn't reach retaskable.com.".into());
+            }
+            Outcome::Done(serde_json::json!({ "messageId": chat.ask["id"] }))
+        }
+        Outcome::Failed(why) | Outcome::Refused(why) => {
+            hub.send_raw(chat.report("failed", Some(&why)));
+            Outcome::Failed(why)
+        }
+        Outcome::Abandoned => Outcome::Abandoned,
     }
 }
 
@@ -217,6 +322,7 @@ impl ProjectLoop {
             runs: self.records.clone(),
             engine: start_on,
             sessions: self.live.sessions().clone(),
+            hub: shared.links.bugs.get(&self.id).cloned(),
         };
         let puller = self.asks.puller.get_or_insert_with(|| {
             Puller::default()
@@ -229,7 +335,7 @@ impl ProjectLoop {
         let started = puller.pass(&link, || cx).await;
         *slots = slots.saturating_sub(started);
         if started > 0 {
-            tracing::info!("{}: answering {started} code question(s)", self.id);
+            tracing::info!("{}: answering {started} question(s)", self.id);
         }
     }
 

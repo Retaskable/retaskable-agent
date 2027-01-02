@@ -67,6 +67,7 @@ fn render(asks: &[Exchange], reply_to: Option<&str>, about: Option<&str>, t: Pro
             asks,
             reply_to,
             question: "why is step 5 stuck?",
+            website: false,
         },
     )
     .unwrap()

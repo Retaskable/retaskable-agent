@@ -24,6 +24,15 @@ pub fn question_of<'a>(kind: &str, args: &'a Value) -> Option<&'a str> {
     args.get("question")?.as_str()
 }
 
+/// The question of a website chat row: an `ask` the hub wrote for a message sent on a project or item page, with no
+/// `codeQuestion`. Its answer goes to the asker's chat (06.6).
+pub fn website_question<'a>(kind: &str, args: &'a Value) -> Option<&'a str> {
+    if kind != "ask" || args.get("codeQuestion") == Some(&Value::Bool(true)) {
+        return None;
+    }
+    args.get("question")?.as_str().filter(|q| !q.trim().is_empty())
+}
+
 /// What the claim answers when the board holds a code question back (a red main, queued bugs): `{ won: false, blocked: true }`.
 /// The puller waits and asks again; it is no error and not a lost race.
 pub fn is_blocked(claim: &Value) -> bool {
@@ -70,6 +79,19 @@ mod tests {
             None
         );
         assert_eq!(question_of("ask", &json!({ "codeQuestion": true })), None);
+    }
+
+    #[test]
+    fn a_website_question_is_an_ask_row_without_code_question() {
+        let q = json!({ "question": "flesh it out, please!", "about": { "kind": "item", "id": "a" } });
+        assert_eq!(website_question("ask", &q), Some("flesh it out, please!"));
+        assert_eq!(website_question("play", &q), None);
+        assert_eq!(
+            website_question("ask", &json!({ "question": "q", "codeQuestion": true })),
+            None
+        );
+        assert_eq!(website_question("ask", &json!({ "question": "  " })), None);
+        assert_eq!(website_question("ask", &json!({})), None);
     }
 
     #[test]

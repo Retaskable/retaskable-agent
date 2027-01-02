@@ -14,6 +14,10 @@ use crate::release::Build;
 use crate::triage::KnownBug;
 use crate::triage::bug_report::BugReportMessage;
 
+/// The hub cuts an ask's question to this many characters and its answer to [`ANSWER_MAX`] (shared/storeAsks.ts `ASK`).
+pub const QUESTION_MAX: usize = 8000;
+pub const ANSWER_MAX: usize = 20_000;
+
 /// The hub's `bug_reported { ref, ok, duplicate?, reason?, itemId? }`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct BugReported {
@@ -76,6 +80,12 @@ impl BugLink {
     /// A connection opened: messages put on `out` go up it.
     pub(crate) fn opened(&self, out: mpsc::UnboundedSender<Value>) {
         self.state().out = Some(out);
+    }
+
+    /// Sends `msg` up the project's connection as it is (a website chat answer's `chat_report`, 06.6). False when it
+    /// isn't connected.
+    pub fn send_raw(&self, msg: Value) -> bool {
+        self.state().out.as_ref().is_some_and(|out| out.send(msg).is_ok())
     }
 
     /// The connection closed: off again until the next hello's `bug_reports`, and anything waiting gives up.

@@ -6,9 +6,7 @@ use super::answer::Exchange;
 use super::board::Finished;
 use crate::text::truncate_utf16;
 
-/// The hub cuts a question to this many characters and an answer to [`ANSWER_MAX`] (shared/storeAsks.ts `ASK`).
-pub const QUESTION_MAX: usize = 8000;
-pub const ANSWER_MAX: usize = 20_000;
+pub use crate::connector::bug_link::{ANSWER_MAX, QUESTION_MAX};
 
 /// A message the person sent, as the hub's `ask` command carried it.
 #[derive(Debug, Clone, PartialEq)]

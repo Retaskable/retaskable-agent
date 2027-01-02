@@ -91,6 +91,7 @@ async fn ask_listed(root: &std::path::Path, choice: EngineChoiceConfig, env: Env
         lanes: vec![],
         runs: Default::default(),
         sessions,
+        website: None,
     };
     match host.run(job).await {
         Outcome::Done(v) => v["answer"].as_str().unwrap_or_default().to_string(),
