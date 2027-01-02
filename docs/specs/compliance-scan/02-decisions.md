@@ -11,7 +11,7 @@
 - **[Decided]** **Run now**, "on the chore page for all three": a button beside Lighthouse, the probes and the sweep (section 3.5; the button is the app's, the agent runs the chore).
 - **[Decided]** **No ZAP** for now.
 - **[Decided]** **ASVS 5.0.0** ("if it's better do it"). 5.0 (2025) replaces 4.0.3, which the tab cites today: 17 chapters, 345 requirements, 70 at Level 1, every id renumbered. The ids in section 3.2 are from OWASP's `v5.0.0_release` tag (`5.0/en/`) and its mapping to 4.0.3 (`5.0/mappings/mapping_v5.0.0_to_v4.0.3.yml`), read on 2026-10-18.
-- **[Proposal]** **A chore like Lighthouse's** (`agent/src/scanChore.ts` beside `agent/src/lighthouseChore.ts`): the orchestrator's own command, outside any session, holding no lane, after the items advance, never while paused or over the limit.
+- **[Proposal]** **A job like Lighthouse's**: a command in a task the store sends (section 3.2.1), outside any session, holding no lane, never started while paused.
 - **[Proposal]** **Staging only**. The scan never runs against `deploy.production.url`, and refuses to when the staging url equals it.
 - **[Proposal]** **Read-only**: only `GET`, `HEAD` and `OPTIONS`, no form submitted. On retaskable.com, `/demo` is looked at and never pressed (a visitor's first press makes a cloud copy, [demo.md](https://github.com/Retaskable/Retaskable.com/blob/main/docs/specs/demo.md)).
 - **[Proposal]** **Findings, new only, one draft**: Lighthouse's rules (daily-lighthouse.md section 2): a key per finding, written up once while its draft is open, merged or discarded under 30 days ago; at most one `[Scan]` draft a run; the limit of 2 open chore drafts covers it (the count and each finding's draft status come from the store, which counts `[Scan]` drafts).
