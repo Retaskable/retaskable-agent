@@ -210,6 +210,7 @@ fn is_vendor_free(path: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::git_bin::run_test_git as git_ok;
 
     #[test]
     fn numstat_rows_parse_with_binary_and_renames() {
@@ -336,18 +337,6 @@ mod tests {
         );
         assert_eq!((c.lines, c.lines_changed), (0, 10));
         assert_eq!(c.measured().get("linesChanged"), Some(&10.0));
-    }
-
-    fn git_ok(dir: &Path, args: &[&str]) {
-        assert!(
-            crate::spawn::command("git")
-                .current_dir(dir)
-                .args(["-c", "user.email=a@b", "-c", "user.name=t"])
-                .args(args)
-                .status()
-                .unwrap()
-                .success()
-        );
     }
 
     /// A real repository: the base has one file; the branch adds code, a test, a lockfile and a dependency.

@@ -1,6 +1,6 @@
 //! `.agent-ci/` or a GitLab CI file on the base branch (`ciCoverage`'s `ciFile`, `agentCiIn`; ci-when-ready.md section 10).
 use super::ci;
-use super::test_rig::{Rig, rig};
+use super::test_rig::{Rig, push_ci_to_main, rig};
 use crate::ci_coverage::{agent_ci_in, covering, has_ci_file, workflows_tree};
 use crate::item_lifecycle::{ItemRun, ItemState, ci_when_ready_active};
 use crate::orchestrator::steps::{StepDone, StepRequest};
@@ -13,19 +13,7 @@ fn on_main(r: &Rig, path: &str) {
     let file = repo.join(path);
     std::fs::create_dir_all(file.parent().unwrap()).unwrap();
     std::fs::write(&file, "x\n").unwrap();
-    for args in [
-        ["add", "-A"].as_slice(),
-        &["commit", "-qm", "ci"],
-        &["push", "-q", "origin", "main"],
-    ] {
-        let out = crate::spawn::command("git")
-            .current_dir(&repo)
-            .args(["-c", "user.name=t", "-c", "user.email=t@t"])
-            .args(args)
-            .output()
-            .unwrap();
-        assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
-    }
+    push_ci_to_main(&repo);
 }
 
 /// A project whose only CI is the agent-ci runner: no workflows, `requireCi` at its add-project default, `.agent-ci/` read from the base.

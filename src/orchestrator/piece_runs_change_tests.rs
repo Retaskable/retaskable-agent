@@ -46,14 +46,7 @@ async fn a_fix_on_the_pieces_existing_change_tells_the_store_nothing() {
         &["push", "-q", "origin", "pushed-branch"],
         &["checkout", "-q", "main"],
     ] {
-        assert!(
-            std::process::Command::new("git")
-                .current_dir(&repo)
-                .args(args)
-                .status()
-                .unwrap()
-                .success()
-        );
+        crate::git_bin::run_test_git(&repo, args);
     }
     let mut p = piece();
     p["branch"] = json!("pushed-branch");
