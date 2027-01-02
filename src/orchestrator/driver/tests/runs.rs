@@ -1020,3 +1020,60 @@ async fn a_held_project_takes_nothing_new_but_a_run_in_hand_finishes_and_resumin
     rig.machine.run_passes().await;
     assert!(starter.started().contains(&"b".to_string()), "resumed takes");
 }
+
+/// `Machine::beat_passes` sends every claimed project's due beat on its own, before `run_passes` gets anywhere
+/// near a project's heavier per-pass work (claiming, starting, ending). Before it existed, a beat lived inside
+/// that heavier `run_pass`, behind every earlier project's own `run_pass` in the same tick — so one project could
+/// starve another's beat, and so its lease, without anything ever failing or logging an error
+/// (docs/specs/agent/07.5-what-a-claim-and-a-give-back-send.md). Proven here by calling `beat_passes` directly,
+/// with a manually advanced `now`, rather than waiting out a real `BEAT_EVERY`.
+#[tokio::test]
+async fn beat_passes_beats_every_projects_live_token_in_one_sweep() {
+    let (base0, script0) = store().await;
+    let (base1, script1) = store().await;
+    let mut rig = rig(1, &[&base0, &base1]);
+    rig.lp(0).mode = OrchestratorMode::Runs;
+    rig.lp(1).mode = OrchestratorMode::Runs;
+    rig.machine = rig
+        .machine
+        .with_run_starters(vec![Arc::new(FakeRuns::new(&[RunKind::Watch]))]);
+    script1.lock().unwrap().takes = VecDeque::from([run("w1", "watch")]);
+
+    // p1 takes its watch run this tick (p0 takes nothing); both projects' first-ever beat fires here too (the
+    // gate always lets a project's very first beat through), but with no live token yet for either.
+    let t0 = Instant::now();
+    rig.machine.beat_passes(t0).await;
+    assert_eq!(script1.lock().unwrap().args("run_beat"), Vec::<Value>::new());
+    {
+        let m = &mut rig.machine;
+        let shared = Shared {
+            links: &m.links,
+            own_failure: &mut None,
+            claude_signed_out_until: &mut None,
+            engine_limits: &mut Default::default(),
+            stopping: false,
+        };
+        m.projects[1]
+            .run_pass(&mut m.pool, &FakeRuns::new(&[RunKind::Watch]), &shared, t0)
+            .await;
+    }
+    assert_eq!(
+        script1.lock().unwrap().args("run_take").len(),
+        2,
+        "p1 took its watch run, then asked again and found nothing left"
+    );
+
+    // Past BEAT_EVERY: one `beat_passes` sweep beats both projects, in the same call, with no per-project pass
+    // (run_take, ask_once, ...) run in between.
+    rig.machine.beat_passes(t0 + Duration::from_secs(70)).await;
+    assert_eq!(
+        script1.lock().unwrap().args("run_beat"),
+        vec![json!({ "tokens": ["w1"] })],
+        "p1's live token was beaten"
+    );
+    assert_eq!(
+        script0.lock().unwrap().ops(),
+        Vec::<String>::new(),
+        "p0 has no live token and no heavier pass ever ran for it: nothing was sent to its store at all"
+    );
+}

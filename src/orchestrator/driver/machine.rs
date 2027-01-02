@@ -340,10 +340,35 @@ impl Machine {
         self
     }
 
+    /// Every claimed project's due beat (`run_beat`/`merge_beat`), sent up front, before any project's heavier
+    /// pass below runs. Beat-sending used to live only inside each project's own `run_pass`, behind that
+    /// project's (and, in the same tick, every earlier project's) claiming, starting and ending work; on a
+    /// computer running several projects, that could delay a project's beat — and so its lease — past the
+    /// store's whole `RUN_STALE_MS` window with nothing having actually failed, just arrived late, and nothing
+    /// to log since nothing errored (docs/specs/agent/07.5-what-a-claim-and-a-give-back-send.md). This pass is
+    /// just `N` fast `run_beat`/`merge_beat` calls, nothing heavier, so it can't starve that way itself. `now`
+    /// comes from the caller (not `Instant::now()` here) so a test can put a project's last beat arbitrarily far
+    /// in the past without an arbitrarily long sleep.
+    pub(super) async fn beat_passes(&mut self, now: Instant) {
+        let Ok(Some(token)) = self.links.store_token().await else {
+            return;
+        };
+        for i in 0..self.projects.len() {
+            self.hear_experts().await;
+            let lp = &mut self.projects[i];
+            if lp.mode != OrchestratorMode::Runs {
+                continue;
+            }
+            let Some(repo) = lp.repo else { continue };
+            lp.beat_due(&mut self.pool, repo, Some(token.as_str()), now).await;
+        }
+    }
+
     /// One pass of the run loop for every project in `runs` mode. A paused project or a stopping computer
     /// asks for nothing but still drops, ends and beats. A panic costs this pass only.
     pub async fn run_passes(&mut self) {
         self.mark_task_takers();
+        self.beat_passes(Instant::now()).await;
         let stopping = self.stopping() || crate::runs::winding_down();
         let paused = self.paused().await;
         for (i, paused) in paused.iter().copied().enumerate() {

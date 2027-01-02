@@ -470,6 +470,52 @@ impl ProjectLoop {
         }
     }
 
+    /// This project's due `run_beat`/`merge_beat` (`BEAT_EVERY`), on its own: callable the moment `repo` and a
+    /// token are known, with none of `run_pass`'s other, heavier work (claiming, starting, ending) in between.
+    ///
+    /// [`super::Machine::beat_passes`] calls this for every project up front, each tick, before any project's
+    /// heavier pass runs: beat-sending used to live inside `run_pass` itself, behind that heavier work, so a
+    /// project queued after a slow one (or simply sharing a computer with enough other projects) could have its
+    /// beat, and so its lease, wait out the store's whole `RUN_STALE_MS` window (pieces.ts) without the beat ever
+    /// having failed — just arrived late, with nothing to log because nothing errored
+    /// (docs/specs/agent/07.5-what-a-claim-and-a-give-back-send.md). `run_pass` still calls it too (below), so a
+    /// project not yet reached by `beat_passes` (no `repo` known yet, i.e. before its first `run_access`) still
+    /// gets beaten there; the shared `last_beat`/`BEAT_EVERY` gate means whichever runs first each tick is the
+    /// only one that actually sends anything.
+    pub(super) async fn beat_due(&mut self, pool: &mut LanePool, repo: u64, token: Option<&str>, now: Instant) {
+        if self
+            .run_loop
+            .last_beat
+            .is_some_and(|t| now.duration_since(t) < BEAT_EVERY)
+        {
+            return;
+        }
+        self.run_loop.last_beat = Some(now);
+        let tokens = self.run_loop.runs.beat_tokens();
+        if !tokens.is_empty() {
+            match self.client.run_beat(repo, token, &tokens).await {
+                Ok(verdicts) => self.run_loop.runs.apply_beat(pool, &verdicts, now),
+                // A beat that can't reach the store cuts nothing: the run goes on and its end is kept (owner's
+                // outage rule, 2026-11-16, docs/specs/agent/07.5-what-a-claim-and-a-give-back-send.md). Only the store's `stop` does.
+                Err(e) => self.store_error("run_beat", &e),
+            }
+        }
+        let mut verdicts = HashMap::new();
+        for turn in self.run_loop.runs.merge_tokens() {
+            let phase = self.run_loop.runs.locks().phase(&turn);
+            match self.client.merge_beat(repo, token, &turn, phase).await {
+                Ok(true) => {}
+                Ok(false) => {
+                    verdicts.insert(turn, BeatVerdict::Stop);
+                }
+                Err(e) => self.store_error("merge_beat", &e),
+            }
+        }
+        if !verdicts.is_empty() {
+            self.run_loop.runs.apply_beat(pool, &verdicts, now);
+        }
+    }
+
     /// One pass of the run loop at `now`: `runs_drop` first (once; if it fails nothing is taken), then the
     /// ends that came back, the ceilings, the minute's beat, the ends to send, and asking for runs.
     pub async fn run_pass(&mut self, pool: &mut LanePool, starter: &dyn RunStarter, shared: &Shared<'_>, now: Instant) {
@@ -516,36 +562,7 @@ impl ProjectLoop {
             }
             self.run_loop.runs.end(pool, &end.token, end.outcome, end.result, now);
         }
-        if self
-            .run_loop
-            .last_beat
-            .is_none_or(|t| now.duration_since(t) >= BEAT_EVERY)
-        {
-            self.run_loop.last_beat = Some(now);
-            let tokens = self.run_loop.runs.beat_tokens();
-            if !tokens.is_empty() {
-                match self.client.run_beat(repo, token, &tokens).await {
-                    Ok(verdicts) => self.run_loop.runs.apply_beat(pool, &verdicts, now),
-                    // A beat that can't reach the store cuts nothing: the run goes on and its end is kept (owner's
-                    // outage rule, 2026-11-16, docs/specs/agent/07.5-what-a-claim-and-a-give-back-send.md). Only the store's `stop` does.
-                    Err(e) => self.store_error("run_beat", &e),
-                }
-            }
-            let mut verdicts = HashMap::new();
-            for turn in self.run_loop.runs.merge_tokens() {
-                let phase = self.run_loop.runs.locks().phase(&turn);
-                match self.client.merge_beat(repo, token, &turn, phase).await {
-                    Ok(true) => {}
-                    Ok(false) => {
-                        verdicts.insert(turn, BeatVerdict::Stop);
-                    }
-                    Err(e) => self.store_error("merge_beat", &e),
-                }
-            }
-            if !verdicts.is_empty() {
-                self.run_loop.runs.apply_beat(pool, &verdicts, now);
-            }
-        }
+        self.beat_due(pool, repo, token, now).await;
         self.send_due_ends(repo, token, now).await;
         for _ in 0..MAX_ASKS {
             if shared.stopping
