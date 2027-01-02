@@ -25,13 +25,9 @@ impl ProjectLoop {
         if let Some(e) = &self.effective {
             e.lay(&mut self.project);
         }
-        // The switches and pages saved on the site win over config.json's: the store sends the jobs from them, so a
-        // computer reading only its file would refuse each one. A section it can't read is off.
-        if let Some(v) = self.settings_values.get("lighthouse").filter(|v| v.is_object()) {
-            self.project.lighthouse = serde_json::from_value(v.clone()).unwrap_or_default();
-        }
-        if let Some(v) = self.settings_values.get("scan").filter(|v| v.is_object()) {
-            self.project.scan = serde_json::from_value(v.clone()).unwrap_or_default();
-        }
+        // The switches and pages saved on the site win over config.json's: the store sends the jobs from them. Laid
+        // from the last values read, so a failed `settings_get` keeps them; no record leaves the file's.
+        self.project.lighthouse = self.project.lighthouse.with_store(&self.settings_values["lighthouse"]);
+        self.project.scan = self.project.scan.with_store(&self.settings_values["scan"]);
     }
 }
