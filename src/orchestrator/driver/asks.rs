@@ -21,7 +21,7 @@ use crate::ask::prompt::StateLane;
 use crate::backlog::Client;
 use crate::backlog::intents::IntentRow;
 use crate::config::ProjectConfig;
-use crate::engines::Role;
+use crate::engines::{Role, engine_for, program_of};
 use crate::intents::{Handler, IntentStore, Outcome, Puller, StoreLink};
 use crate::lane_pool::{Holder, LanePool};
 use crate::store::RunRecord;
@@ -140,6 +140,9 @@ pub(super) struct Asks {
     pub(super) poll_every: std::time::Duration,
     /// Where the pictures a question carries are saved.
     pub(super) pictures: std::path::PathBuf,
+    /// The reason asks are on hold, last logged; `None` once they aren't. Kept so the log says it once on each
+    /// change, not every pass (docs/specs/agent/06.6-ask-claude.md, "Why this pass takes no question").
+    held: Option<String>,
 }
 
 impl Default for Asks {
@@ -149,6 +152,7 @@ impl Default for Asks {
             polled: None,
             poll_every: POLL_EVERY,
             pictures: pictures::folder(),
+            held: None,
         }
     }
 }
@@ -160,7 +164,9 @@ impl ProjectLoop {
         self.asks.puller.as_mut().map_or(0, crate::intents::Puller::active)
     }
 
-    /// Takes the code questions the store lists for this project and starts each one that may run.
+    /// Takes the code questions the store lists for this project and starts each one that may run. Every path that
+    /// takes no question without reading the store logs why, once on each change, so a question left unclaimed
+    /// never hides silently (docs/specs/agent/06.6-ask-claude.md, "Why this pass takes no question").
     pub(super) async fn ask_pass(
         &mut self,
         paused: bool,
@@ -170,13 +176,19 @@ impl ProjectLoop {
         shared: &Shared<'_>,
     ) {
         if shared.stopping {
-            return;
+            return self.hold_asks(Some("the agent is stopping".to_string()));
         }
-        let Some(repo) = self.repo else { return };
+        let Some(repo) = self.repo else {
+            return self.hold_asks(Some("the project's repo id isn't known yet".to_string()));
+        };
         let token = match shared.links.store_token().await {
             Ok(Some(token)) => token,
-            Ok(None) => return,
-            Err(e) => return self.cant_start(format!("reading the backlog link: {e:#}")),
+            Ok(None) => return self.hold_asks(Some("this computer isn't linked to the backlog yet".to_string())),
+            Err(e) => {
+                let why = format!("reading the backlog link: {e:#}");
+                self.hold_asks(Some(why.clone()));
+                return self.cant_start(why);
+            }
         };
         let failures = self.failures.clone();
         let store = AskStore {
@@ -187,12 +199,24 @@ impl ProjectLoop {
             failures: failures.clone(),
         };
         let gate = StartGate::for_lanes(self, pool.rules().lanes, shared);
-        let (hold, start_on) = match gate.role_start(self, shared, Role::Assistant, true) {
-            Some(engine) => (paused, engine),
-            None => (true, None),
+        let (hold, start_on, why) = match gate.role_start(self, shared, Role::Assistant, true) {
+            Some(engine) if paused => (true, engine, "paused".to_string()),
+            Some(engine) => (false, engine, String::new()),
+            None => {
+                let chosen = program_of(engine_for(
+                    &shared.links.engine_choice,
+                    self.project.engines.as_ref(),
+                    Role::Assistant,
+                    None,
+                ));
+                let why = gate
+                    .why_out(chosen)
+                    .unwrap_or_else(|| format!("{chosen:?} can't start right now"));
+                (true, None, why)
+            }
         };
         if hold {
-            return;
+            return self.hold_asks(Some(why));
         }
         if self.asks.polled.is_some_and(|at| at.elapsed() < self.asks.poll_every) {
             return;
@@ -200,9 +224,10 @@ impl ProjectLoop {
         self.asks.polled = Some(std::time::Instant::now());
         match host.blocked(&store).await {
             Ok(false) => {}
-            Ok(true) => return,
+            Ok(true) => return self.hold_asks(Some("over today's budget".to_string())),
             Err(e) => return tracing::warn!("{}: the ask gate couldn't read the store: {e:#}", self.id),
         }
+        self.hold_asks(None);
         let link: Arc<dyn IntentStore> = Arc::new(StoreLink {
             client: self.client.clone(),
             repo,
@@ -231,6 +256,26 @@ impl ProjectLoop {
         if started > 0 {
             tracing::info!("{}: answering {started} code question(s)", self.id);
         }
+    }
+
+    /// The reason the last pass held asks back, for tests (`None` once they aren't held).
+    #[cfg(test)]
+    pub(super) fn ask_hold(&self) -> Option<&str> {
+        self.asks.held.as_deref()
+    }
+
+    /// Logs `reason` once, the first pass it holds asks back for it (and once more when they resume, `None`):
+    /// a silent hold otherwise looks exactly like no questions waiting (docs/specs/agent/06.6-ask-claude.md,
+    /// "Why this pass takes no question").
+    fn hold_asks(&mut self, reason: Option<String>) {
+        if self.asks.held == reason {
+            return;
+        }
+        match &reason {
+            Some(why) => tracing::info!("{}: asks on hold: {why}", self.id),
+            None => tracing::info!("{}: asks resumed", self.id),
+        }
+        self.asks.held = reason;
     }
 
     fn ask_lanes(&self, pool: &LanePool) -> Vec<StateLane> {
