@@ -793,6 +793,26 @@ async fn a_genuine_5xx_from_the_site_is_never_a_runner_fault() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn a_401_unauthorized_from_the_site_is_never_a_runner_fault() {
+    // The site's own health answer can say `401 Unauthorized`; only Cloudflare's own wording (answered 401/403,
+    // `Authentication error`, ...) is this computer's credentials.
+    let f = Fake::default();
+    f.0.lock().unwrap().outs.push_back(Cmd::ran(
+        1,
+        "Error: request failed with status code 401 Unauthorized\n".into(),
+        false,
+    ));
+    let mut r = rollout(&f);
+    tell(&f, order("a", "health", SHA, None));
+    r.step().await;
+    let kept = &r.kept.as_ref().unwrap().1;
+    assert!(
+        kept.get("fault").is_none(),
+        "a site-side 401 is never a runner fault: {kept}"
+    );
+}
+
+#[tokio::test(start_paused = true)]
 async fn an_unrelated_cloudflare_error_is_never_a_runner_fault() {
     // A genuine Cloudflare-side problem (rate limited, an internal error) is not about this computer's credentials,
     // so it still stops the rollout as a real failure.
