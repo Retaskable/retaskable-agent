@@ -293,15 +293,37 @@ async fn run_locked(mut job: Job) -> (RunOutcome, Value) {
 ///
 /// An `interrupted` end is itself a stop (a cut session's `Interrupted`, a lock lost mid-run, or a chore's lock
 /// already held by someone else): nothing here was this run's own doing, so whatever checkpoint a stop left for
-/// this piece is left alone for the next run to resume. Any other outcome means the run finished on its own
-/// (`[Decided]` 2027-01-01, "a failed run (not a stop) is still thrown away, not repaired"), so the checkpoint is
-/// now stale and is cleared here.
+/// this piece is left alone for the next run to resume. A `limited` end isn't a failure either (pieces.md section
+/// 3.6, "A usage limit isn't a failure"): the session was cut short by its engine's usage cap, not by the work, so
+/// its checkpoint is carried forward too — checkpointed exactly as a stop's lane is (whatever the lane holds
+/// committed and pushed, the note refreshed), since nothing here pushes it otherwise, and the piece may get this
+/// same computer back, or another, at once. Any other outcome means the run finished on its own (`[Decided]`
+/// 2027-01-01, "a failed run (not a stop) is still thrown away, not repaired"), so the checkpoint is now stale and
+/// is cleared here.
 async fn run(job: Job) -> (RunOutcome, Value) {
     let end = run_inner(&job).await;
-    if end.0 != RunOutcome::Interrupted {
-        let project_dir = paths::project_dir(&job.data_dir, &job.project.id_or_derived());
-        let piece = piece_id(&job.piece).to_string();
-        let _ = tokio::task::spawn_blocking(move || piece_checkpoint::run_ended(&project_dir, &piece)).await;
+    let project_dir = paths::project_dir(&job.data_dir, &job.project.id_or_derived());
+    let piece = piece_id(&job.piece).to_string();
+    match &end.0 {
+        RunOutcome::Interrupted => {}
+        RunOutcome::Limited { .. } => {
+            let lane = job.lane.clone();
+            let base_ref = format!("origin/{}", job.project.base_branch);
+            let _ = tokio::task::spawn_blocking(move || {
+                let Some(cp) = piece_checkpoint::read(&project_dir, &piece) else {
+                    return;
+                };
+                if piece_checkpoint::checkpoint_lane(&lane, &cp.branch).is_err() {
+                    return;
+                }
+                let note = piece_checkpoint::progress_note(&lane, &base_ref);
+                piece_checkpoint::stopped_with_note(&project_dir, &piece, note);
+            })
+            .await;
+        }
+        _ => {
+            let _ = tokio::task::spawn_blocking(move || piece_checkpoint::run_ended(&project_dir, &piece)).await;
+        }
     }
     end
 }
