@@ -38,7 +38,9 @@ fn is_ours(item: &Item, machine: &str, environment: &str) -> bool {
 }
 
 /// The state a recovered item carries on in, from the holder's own word (`detail`, the state name it last reported).
-fn state_from(item: &Item) -> ItemState {
+/// Shared with `pool.rs`'s `take_item_task`: a task's claim-by-name is the same "held with no local record" case this
+/// module otherwise reconciles on its own timer, just reached by the pool's poll instead.
+pub(super) fn state_from(item: &Item) -> ItemState {
     match item.detail.as_deref() {
         // Its change is on the host, which is where these steps look.
         Some("awaiting_ci") if item.pr_url.is_some() => ItemState::AwaitingCi,
