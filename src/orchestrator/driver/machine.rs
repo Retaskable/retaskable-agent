@@ -340,10 +340,43 @@ impl Machine {
         self
     }
 
+    /// Every claimed project's due beat (`run_beat`/`merge_beat`), sent up front, before any project's heavier
+    /// pass below runs. This was first added on a theory that beat-sending living only inside each project's own
+    /// `run_pass`, behind that project's (and every earlier project's) claiming, starting and ending work, could
+    /// delay a project's beat past the store's `RUN_STALE_MS` window on a computer running several projects;
+    /// reading `PieceStarter::start`/`run` showed starting a run is `tokio::spawn`ed, not awaited, so nothing in
+    /// `run_pass` actually blocks this way, and that theory didn't fit the 2027-01-01 incident it was meant to
+    /// explain (one project's lease lapsed and was recovered roughly every `RUN_STALE_MS` for over twenty
+    /// minutes, with the rest of the computer working fine throughout). The real gap this pass still helps with
+    /// is in [`super::ProjectLoop::run_access`]: a project with a `restored_unanswered` end skips its own
+    /// `run_access` (and so its own `beat_due`) every tick until that end is answered, but `beat_passes` reads
+    /// the shared access token directly and beats every OTHER project regardless. It can't help when the token
+    /// itself is the thing missing (every project shares one token, `Links::store_token`), which is the case
+    /// [`super::ProjectLoop::run_access`] now logs, and this one does too, below
+    /// (docs/specs/agent/07.5-what-a-claim-and-a-give-back-send.md). `now` comes from the caller (not
+    /// `Instant::now()` here) so a test can put a project's last beat arbitrarily far in the past without an
+    /// arbitrarily long sleep.
+    pub(super) async fn beat_passes(&mut self, now: Instant) {
+        let Ok(Some(token)) = self.links.store_token().await else {
+            tracing::warn!("no current access token; this tick's fast beat sweep is skipped");
+            return;
+        };
+        for i in 0..self.projects.len() {
+            self.hear_experts().await;
+            let lp = &mut self.projects[i];
+            if lp.mode != OrchestratorMode::Runs {
+                continue;
+            }
+            let Some(repo) = lp.repo else { continue };
+            lp.beat_due(&mut self.pool, repo, Some(token.as_str()), now).await;
+        }
+    }
+
     /// One pass of the run loop for every project in `runs` mode. A paused project or a stopping computer
     /// asks for nothing but still drops, ends and beats. A panic costs this pass only.
     pub async fn run_passes(&mut self) {
         self.mark_task_takers();
+        self.beat_passes(Instant::now()).await;
         let stopping = self.stopping() || crate::runs::winding_down();
         let paused = self.paused().await;
         for (i, paused) in paused.iter().copied().enumerate() {

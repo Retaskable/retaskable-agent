@@ -470,6 +470,76 @@ impl ProjectLoop {
         }
     }
 
+    /// This project's due `run_beat`/`merge_beat` (`BEAT_EVERY`), on its own: callable the moment `repo` and a
+    /// token are known, with none of `run_pass`'s other, heavier work (claiming, starting, ending) in between.
+    ///
+    /// [`super::Machine::beat_passes`] calls this for every project up front, each tick, before any project's
+    /// heavier pass runs. That sweep was first added on a theory that a project queued after a slow one (or a
+    /// session's own start) could starve this call past the store's `RUN_STALE_MS` window; starting a session is
+    /// `tokio::spawn`ed (`PieceStarter::start` → `run`), not awaited here, so neither actually blocks `run_pass`'s
+    /// return, and that theory didn't fit an incident it was meant to explain (2027-01-01: a live run's lease
+    /// lapsed and was recovered roughly every `RUN_STALE_MS`, for over twenty minutes, while everything else on
+    /// the computer kept working). The real gap is upstream of this call, in [`Self::run_access`]: either of its
+    /// two silent `None`s (no current access token, or a restored end still unanswered) skips the rest of
+    /// `run_pass` — `beat_due` included — with nothing logged, since neither is a failure on its own. A computer's
+    /// access token is shared by every project (`Links::store_token`), so `beat_passes` keeps this project's beat
+    /// going on a bad tick for that project alone (a `restored_unanswered` project blocks only its own
+    /// `run_access`, not the token `beat_passes` reads directly); it cannot help when the token itself is what's
+    /// missing, which is why that path now logs too (`Machine::beat_passes`, `Self::run_access`)
+    /// (docs/specs/agent/07.5-what-a-claim-and-a-give-back-send.md). `run_pass` still calls this too (below), so a
+    /// project not yet reached by `beat_passes` (no `repo` known yet, i.e. before its first `run_access`) still
+    /// gets beaten there; the shared `last_beat`/`BEAT_EVERY` gate means whichever runs first each tick is the
+    /// only one that actually sends anything.
+    pub(super) async fn beat_due(&mut self, pool: &mut LanePool, repo: u64, token: Option<&str>, now: Instant) {
+        if self
+            .run_loop
+            .last_beat
+            .is_some_and(|t| now.duration_since(t) < BEAT_EVERY)
+        {
+            return;
+        }
+        self.run_loop.last_beat = Some(now);
+        let tokens = self.run_loop.runs.beat_tokens();
+        if !tokens.is_empty() {
+            match self.client.run_beat(repo, token, &tokens).await {
+                Ok(mut verdicts) => {
+                    // The store's `run_beat` handler answers every token it was asked about (`shared/backlogPieceOps.ts`),
+                    // so one this computer sent but got no verdict back for at all is never just "still fine, say
+                    // nothing": treat it the same as an explicit `stop` (fail closed, the rule `no-agent-flags.md` and
+                    // this module's own doc comment already hold everywhere else), and say so, since this is the one
+                    // shape of beat loss that would otherwise leave no trace anywhere (docs/specs/agent/07.5-what-a-claim-and-a-give-back-send.md).
+                    for t in &tokens {
+                        verdicts.entry(t.clone()).or_insert_with(|| {
+                            tracing::warn!(
+                                "{}: the store's run_beat answer didn't mention run {t}'s token at all; treating it as stopped",
+                                self.id
+                            );
+                            BeatVerdict::Stop
+                        });
+                    }
+                    self.run_loop.runs.apply_beat(pool, &verdicts, now);
+                }
+                // A beat that can't reach the store cuts nothing: the run goes on and its end is kept (owner's
+                // outage rule, 2026-11-16, docs/specs/agent/07.5-what-a-claim-and-a-give-back-send.md). Only the store's `stop` does.
+                Err(e) => self.store_error("run_beat", &e),
+            }
+        }
+        let mut verdicts = HashMap::new();
+        for turn in self.run_loop.runs.merge_tokens() {
+            let phase = self.run_loop.runs.locks().phase(&turn);
+            match self.client.merge_beat(repo, token, &turn, phase).await {
+                Ok(true) => {}
+                Ok(false) => {
+                    verdicts.insert(turn, BeatVerdict::Stop);
+                }
+                Err(e) => self.store_error("merge_beat", &e),
+            }
+        }
+        if !verdicts.is_empty() {
+            self.run_loop.runs.apply_beat(pool, &verdicts, now);
+        }
+    }
+
     /// One pass of the run loop at `now`: `runs_drop` first (once; if it fails nothing is taken), then the
     /// ends that came back, the ceilings, the minute's beat, the ends to send, and asking for runs.
     pub async fn run_pass(&mut self, pool: &mut LanePool, starter: &dyn RunStarter, shared: &Shared<'_>, now: Instant) {
@@ -516,36 +586,7 @@ impl ProjectLoop {
             }
             self.run_loop.runs.end(pool, &end.token, end.outcome, end.result, now);
         }
-        if self
-            .run_loop
-            .last_beat
-            .is_none_or(|t| now.duration_since(t) >= BEAT_EVERY)
-        {
-            self.run_loop.last_beat = Some(now);
-            let tokens = self.run_loop.runs.beat_tokens();
-            if !tokens.is_empty() {
-                match self.client.run_beat(repo, token, &tokens).await {
-                    Ok(verdicts) => self.run_loop.runs.apply_beat(pool, &verdicts, now),
-                    // A beat that can't reach the store cuts nothing: the run goes on and its end is kept (owner's
-                    // outage rule, 2026-11-16, docs/specs/agent/07.5-what-a-claim-and-a-give-back-send.md). Only the store's `stop` does.
-                    Err(e) => self.store_error("run_beat", &e),
-                }
-            }
-            let mut verdicts = HashMap::new();
-            for turn in self.run_loop.runs.merge_tokens() {
-                let phase = self.run_loop.runs.locks().phase(&turn);
-                match self.client.merge_beat(repo, token, &turn, phase).await {
-                    Ok(true) => {}
-                    Ok(false) => {
-                        verdicts.insert(turn, BeatVerdict::Stop);
-                    }
-                    Err(e) => self.store_error("merge_beat", &e),
-                }
-            }
-            if !verdicts.is_empty() {
-                self.run_loop.runs.apply_beat(pool, &verdicts, now);
-            }
-        }
+        self.beat_due(pool, repo, token, now).await;
         self.send_due_ends(repo, token, now).await;
         for _ in 0..MAX_ASKS {
             if shared.stopping
@@ -561,12 +602,20 @@ impl ProjectLoop {
     }
 
     /// The repo and token the store is asked with, after `runs_drop` went through (once; if it fails nothing is
-    /// taken). `None` when this project can't ask yet.
+    /// taken). `None` when this project can't ask yet — which also skips `run_pass`'s `beat_due` for this tick, so
+    /// both of this function's own silent `None`s are logged here (2027-01-01's beat-loss incident: see
+    /// [`Self::beat_due`]'s doc comment), at `warn` rather than `error` since, on their own, neither is a failure.
     pub(super) async fn run_access(&mut self, shared: &Shared<'_>, now: Instant) -> Option<(u64, String)> {
         let repo = self.repo?;
         let token = match shared.links.store_token().await {
             Ok(Some(token)) => token,
-            Ok(None) => return None,
+            Ok(None) => {
+                tracing::warn!(
+                    "{}: no current access token; this pass (including its beat) is skipped",
+                    self.id
+                );
+                return None;
+            }
             Err(e) => {
                 self.cant_start(format!("reading the backlog link: {e:#}"));
                 return None;
