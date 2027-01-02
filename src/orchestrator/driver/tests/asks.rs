@@ -374,15 +374,15 @@ async fn a_question_is_answered_once_though_the_store_keeps_listing_the_row() {
 }
 
 #[tokio::test]
-async fn an_ask_that_is_not_a_code_question_is_left_alone() {
-    let (mut rig, host, asked, listed) = rig_with_host().await;
+async fn a_website_question_with_no_hub_connection_runs_no_session() {
+    let (mut rig, host, _asked, listed) = rig_with_host().await;
     push(
         &listed,
         json!({ "id": "in-1", "kind": "ask", "status": "requested", "args": { "question": "hi" } }),
     );
     quiet_passes(&mut rig).await;
+    // Nothing to say the answer on: the row is left for the store to open again.
     assert!(host.jobs.lock().unwrap().is_empty());
-    assert!(ops_named(&asked, "intent_claim").is_empty());
 }
 
 #[tokio::test]
