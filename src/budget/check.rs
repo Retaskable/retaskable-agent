@@ -106,6 +106,7 @@ pub fn note(result: &BudgetResult) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::git_bin::run_test_git as git_ok;
 
     fn budget(v: serde_json::Value) -> Budget {
         Budget::from_value(&v).unwrap()
@@ -148,18 +149,6 @@ mod tests {
         assert_eq!(
             note(&r),
             "Size: code added not measured here, peak memory (MB) 32 of 64"
-        );
-    }
-
-    fn git_ok(dir: &Path, args: &[&str]) {
-        assert!(
-            crate::spawn::command("git")
-                .current_dir(dir)
-                .args(["-c", "user.email=a@b", "-c", "user.name=t"])
-                .args(args)
-                .status()
-                .unwrap()
-                .success()
         );
     }
 
