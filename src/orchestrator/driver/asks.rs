@@ -264,8 +264,8 @@ const POLL_EVERY: std::time::Duration = std::time::Duration::from_secs(60);
 /// waits between tries: long enough to ride out the hub's routine reconnect (connector/session.rs's token refresh
 /// reconnects at once), short enough that a genuinely down hub still fails the row quickly
 /// (docs/specs/agent/06.6-ask-claude.md, "A website question's hub gap").
-const THINKING_RETRIES: u32 = 4;
-const THINKING_RETRY_WAIT: std::time::Duration = std::time::Duration::from_millis(150);
+const THINKING_RETRIES: u32 = 40;
+const THINKING_RETRY_WAIT: std::time::Duration = std::time::Duration::from_millis(250);
 
 /// A project's asks: the puller, built the first time a pass has a host.
 pub(super) struct Asks {

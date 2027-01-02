@@ -373,7 +373,8 @@ async fn a_question_is_answered_once_though_the_store_keeps_listing_the_row() {
     assert_eq!(finishes(&asked).len(), 1);
 }
 
-#[tokio::test]
+// Paused time: the retry window is about 10 s, so the clock skips ahead while nothing else runs.
+#[tokio::test(start_paused = true)]
 async fn a_website_question_with_no_hub_connection_is_failed_not_abandoned() {
     // 2027-01-02: this used to return `Abandoned` the moment the hub wasn't connected, which writes nothing to the
     // store (`Outcome::Abandoned => return` in `intents::run_row`), so the row sat "claimed" until the store's own
@@ -385,7 +386,17 @@ async fn a_website_question_with_no_hub_connection_is_failed_not_abandoned() {
         &listed,
         json!({ "id": "in-1", "kind": "ask", "status": "requested", "args": { "question": "hi" } }),
     );
-    let sent = until(&mut rig, &asked, 1).await;
+    // The retry window outlasts `until`'s 2 s of passes, so pass for up to 30 s of (paused) time.
+    let mut sent = Vec::new();
+    for _ in 0..3000 {
+        rig.machine.pass().await;
+        sent = finishes(&asked);
+        if !sent.is_empty() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    assert_eq!(sent.len(), 1, "{sent:?}");
     assert_eq!(sent[0]["status"], "failed");
     assert!(
         sent[0]["why"].as_str().unwrap_or_default().contains("retaskable.com"),
