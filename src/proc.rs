@@ -345,6 +345,48 @@ mod tests {
     }
 
     #[test]
+    fn needs_npm_install_is_true_when_the_installed_lockfile_marker_is_missing() {
+        // A lockfile with no `.package-lock.json` in node_modules: the install that made
+        // node_modules recorded nothing, so freshness can't be trusted.
+        let root = tempfile::tempdir().unwrap();
+        std::fs::write(root.path().join("package.json"), "{}").unwrap();
+        std::fs::write(root.path().join("package-lock.json"), "{}").unwrap();
+        std::fs::create_dir_all(root.path().join("node_modules")).unwrap();
+        assert!(needs_npm_install(root.path()));
+    }
+
+    #[test]
+    fn needs_npm_install_is_false_when_lockfile_and_installed_marker_have_the_same_time() {
+        // Only a strictly newer lockfile means stale; equal times are up to date.
+        let root = tempfile::tempdir().unwrap();
+        std::fs::write(root.path().join("package.json"), "{}").unwrap();
+        std::fs::write(root.path().join("package-lock.json"), "{}").unwrap();
+        std::fs::create_dir_all(root.path().join("node_modules")).unwrap();
+        std::fs::write(root.path().join("node_modules").join(".package-lock.json"), "{}").unwrap();
+        let now = std::time::SystemTime::now();
+        set_mtime(&root.path().join("package-lock.json"), now);
+        set_mtime(&root.path().join("node_modules").join(".package-lock.json"), now);
+        assert!(!needs_npm_install(root.path()));
+    }
+
+    #[test]
+    fn needs_npm_install_is_false_with_node_modules_and_no_lockfile_to_compare() {
+        // No lockfile and no installed marker: nothing says stale, so no reinstall.
+        let root = tempfile::tempdir().unwrap();
+        std::fs::write(root.path().join("package.json"), "{}").unwrap();
+        std::fs::create_dir_all(root.path().join("node_modules")).unwrap();
+        assert!(!needs_npm_install(root.path()));
+    }
+
+    #[test]
+    fn install_commands_uses_npm_ci_when_a_lockfile_is_present() {
+        let root = tempfile::tempdir().unwrap();
+        std::fs::write(root.path().join("package.json"), "{}").unwrap();
+        std::fs::write(root.path().join("package-lock.json"), "{}").unwrap();
+        assert_eq!(install_commands(root.path()), vec!["npm ci"]);
+    }
+
+    #[test]
     fn install_commands_puts_roblox_installs_before_the_npm_one() {
         let root = tempfile::tempdir().unwrap();
         assert!(install_commands(root.path()).is_empty());
