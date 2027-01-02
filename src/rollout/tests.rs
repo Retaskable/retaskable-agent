@@ -758,6 +758,21 @@ async fn a_missing_cloudflare_token_is_this_computers_own_fault() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn wrangler_asking_for_a_token_it_was_not_given_is_this_computers_own_fault() {
+    // Wrangler's own words for a missing token where nobody can log in, which none of the other signs match.
+    let f = Fake::default();
+    f.0.lock().unwrap().outs.push_back(Cmd::ran(
+        1,
+        "In a non-interactive environment, it's necessary to set a CLOUDFLARE_API_TOKEN environment variable for wrangler to work.\n".into(),
+        false,
+    ));
+    let mut r = rollout(&f);
+    tell(&f, order("a", "traffic", SHA, Some(10)));
+    r.step().await;
+    assert_eq!(r.kept.as_ref().unwrap().1["fault"], json!("runner"));
+}
+
+#[tokio::test(start_paused = true)]
 async fn wranglers_own_not_authenticated_preflight_is_this_computers_own_fault() {
     let f = Fake::default();
     f.0.lock().unwrap().outs.push_back(Cmd::ran(
