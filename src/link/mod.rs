@@ -206,27 +206,46 @@ impl Link<'_> {
     /// Asks `url` for a device code, shows it with `on_code`, polls until approved, and stores the refresh token.
     /// The agent's id on the cloud when it's done.
     pub async fn run(&self, url: &str, on_code: impl FnOnce(&DeviceCode)) -> Result<u64> {
+        let (device_code, interval, code) = self.request_code(url, &self.machine).await?;
+        on_code(&code);
+        self.poll(url, &device_code, interval).await
+    }
+
+    /// The `/code` half of [`run`](Self::run), split out so a combined request (programs.md "one press links a
+    /// computer") can ask the shared backlog store for its own code first and fold its `user_code` into
+    /// retaskable.com's own request `body`, before either is shown or polled. The device code (never shown), the
+    /// polling interval in seconds, and what `on_code` would have been shown.
+    pub(crate) async fn request_code(&self, url: &str, body: &Value) -> Result<(String, u64, DeviceCode)> {
         let path = self.target.device_path;
-        let (ok, code) = self.post(url, &format!("{path}/code"), &self.machine).await?;
+        let (ok, code) = self.post(url, &format!("{path}/code"), body).await?;
         if !ok {
             bail!("Couldn't get a code: {}", describe(&code));
         }
-        let device_code = text(&code, "device_code");
-        let mut interval = code
+        let interval = code
             .get("interval")
             .and_then(Value::as_u64)
             .filter(|i| *i > 0)
             .unwrap_or(5);
-        on_code(&DeviceCode {
-            user_code: text(&code, "user_code"),
-            verification_uri: text(&code, "verification_uri"),
-            verification_uri_complete: text(&code, "verification_uri_complete"),
-            expires_in: code
-                .get("expires_in")
-                .and_then(Value::as_u64)
-                .filter(|e| *e > 0)
-                .unwrap_or(600),
-        });
+        Ok((
+            text(&code, "device_code"),
+            interval,
+            DeviceCode {
+                user_code: text(&code, "user_code"),
+                verification_uri: text(&code, "verification_uri"),
+                verification_uri_complete: text(&code, "verification_uri_complete"),
+                expires_in: code
+                    .get("expires_in")
+                    .and_then(Value::as_u64)
+                    .filter(|e| *e > 0)
+                    .unwrap_or(600),
+            },
+        ))
+    }
+
+    /// The polling half of [`run`](Self::run): polls until `device_code` is approved, denied or expires, storing
+    /// the refresh token on success. The agent's id on the cloud when it's done.
+    pub(crate) async fn poll(&self, url: &str, device_code: &str, mut interval: u64) -> Result<u64> {
+        let path = self.target.device_path;
         loop {
             tokio::time::sleep(self.second * interval as u32).await;
             let body = json!({ "grant_type": DEVICE_CODE_GRANT, "device_code": device_code });
