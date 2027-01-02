@@ -236,6 +236,7 @@ async fn watch(
         let (decision, held) = hold_for_ci(decision, required, start.elapsed(), t.ci_max_minutes);
         let decision = if held && matches!(decision, Decision::Failed { .. }) {
             let why = never_started(&gh, &repo, &pr, t.ci_max_minutes).await;
+            force_rerun(&gh, config, &pr).await;
             Decision::Failed { why }
         } else {
             if held && !std::mem::replace(&mut labelled, true) {
@@ -305,6 +306,24 @@ async fn put_label(gh: &Path, config: &crate::config::ProjectConfig, pr: &str) {
         Ok(Ok(_)) => {}
         Ok(Err(e)) => tracing::warn!("the watch couldn't put ci-ready on #{pr}: {e:#}"),
         Err(e) => tracing::warn!("the watch's label task broke: {e}"),
+    }
+}
+
+/// Forces GitHub to actually start CI, the same action the Fix button and the store's own stuck-pull-request rerun
+/// take (`ci_pass::host::rerun_forced`: the `ci-ready` label off then back on, or else a rerun of the base branch's
+/// own failed or cancelled runs), right before a watch gives up on CI never having started at all. Without this the
+/// watch only ever re-adds a label that's a no-op once it's already there (`put_label`), then waits out
+/// `ciMaxMinutes` again with nothing actually forcing a fresh trigger — which let one pull request sit through eight
+/// 120-minute watches with CI never starting (2027-01-02). Best effort: this never changes the `failed` outcome,
+/// it only gives the next watch, or a person, a real chance of seeing CI start.
+async fn force_rerun(gh: &Path, config: &crate::config::ProjectConfig, pr: &str) {
+    let Ok(number) = pr.parse::<u64>() else { return };
+    let (config, gh) = (config.clone(), gh.to_path_buf());
+    let forced = tokio::task::spawn_blocking(move || crate::ci_pass::host::rerun_forced(&config, gh, number)).await;
+    match forced {
+        Ok(true) => {}
+        Ok(false) => tracing::warn!("the watch's forced rerun of #{pr} started nothing"),
+        Err(e) => tracing::warn!("the watch's forced-rerun task broke: {e}"),
     }
 }
 
