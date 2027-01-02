@@ -73,14 +73,6 @@ pub struct GhMergeHost {
     pub env: Env,
 }
 
-impl GhMergeHost {
-    fn gh(&self) -> std::path::PathBuf {
-        self.env
-            .get("RETASKABLE_GH")
-            .map_or_else(|| "gh".into(), std::path::PathBuf::from)
-    }
-}
-
 impl MergeHost for GhMergeHost {
     fn open_pr(&self, project: &ProjectConfig, branch: &str) -> Result<Option<u64>> {
         #[derive(Deserialize)]
@@ -90,7 +82,7 @@ impl MergeHost for GhMergeHost {
         let args = ["pr", "list", "--head", branch, "--state", "open", "--json", "number"];
         let dir = std::path::Path::new(&project.repo_path);
         crate::host_call::guard("gh", dir, &args)?;
-        let mut list = crate::spawn::command(self.gh());
+        let mut list = crate::spawn::command(self.env.gh());
         list.current_dir(dir).args(args);
         let listed = crate::implementer::publish::run(list, None, "gh pr list")?;
         let open: Vec<Listed> = serde_json::from_str(listed.trim()).context("reading gh pr list's answer")?;
@@ -98,12 +90,12 @@ impl MergeHost for GhMergeHost {
     }
 
     fn head(&self, project: &ProjectConfig, pr: u64) -> Result<String> {
-        pr_head(&self.gh(), std::path::Path::new(&project.repo_path), pr)
+        pr_head(&self.env.gh(), std::path::Path::new(&project.repo_path), pr)
     }
 
     fn merge(&self, project: &ProjectConfig, pr: u64, delete_branch: bool, head: &str) -> Result<()> {
         merge_pr(
-            &self.gh(),
+            &self.env.gh(),
             std::path::Path::new(&project.repo_path),
             pr,
             "--squash",
@@ -114,12 +106,12 @@ impl MergeHost for GhMergeHost {
 
     fn ship_read(&self, p: &ProjectConfig, main: &str, items: &[Item]) -> Result<Shipping, Stop> {
         let dir = std::path::Path::new(&p.repo_path);
-        read_for_ship(&self.gh(), dir, &p.github_repo, &p.base_branch, main, items)
+        read_for_ship(&self.env.gh(), dir, &p.github_repo, &p.base_branch, main, items)
     }
 
     fn ship_merge(&self, p: &ProjectConfig, main: &str, shipping: &Shipping) -> Result<Shipped, Stop> {
         let dir = std::path::Path::new(&p.repo_path);
-        merge_for_ship(&self.gh(), dir, &p.github_repo, &p.base_branch, main, shipping)
+        merge_for_ship(&self.env.gh(), dir, &p.github_repo, &p.base_branch, main, shipping)
     }
 }
 

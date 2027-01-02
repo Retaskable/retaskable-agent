@@ -474,7 +474,7 @@ async fn an_unchanged_report_of_why_nothing_is_taken_is_said_once_and_a_change_i
     let mut p = puller(Fixed::new("ask", Outcome::Done(json!(1))).0);
     let mut gates = Gates {
         report: true,
-        paused: true,
+        signed_out: true,
         ..Default::default()
     };
     let said = |fake: &Fake| fake.log().iter().filter(|l| l.starts_with("seen")).count();
@@ -482,7 +482,11 @@ async fn an_unchanged_report_of_why_nothing_is_taken_is_said_once_and_a_change_i
         p.pass_gated(&store, &gates, || 0).await;
     }
     assert_eq!(said(&fake), 1, "the same report is not sent again");
-    gates.paused = false;
+    gates.signed_out = false;
     p.pass_gated(&store, &gates, || 0).await;
     assert_eq!(said(&fake), 2, "a change is");
+    // Held (`paused`) is never part of the report any more: toggling it alone is not a change.
+    gates.paused = true;
+    p.pass_gated(&store, &gates, || 0).await;
+    assert_eq!(said(&fake), 2, "a held computer reports the same as a free one");
 }

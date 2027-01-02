@@ -30,7 +30,7 @@ use crate::config::ProjectConfig;
 use crate::draft_worktree::{branch_name, slug};
 use crate::drafts::failure::{NO_REASON, RETRY_PREFIX, error_reason, reason_or};
 use crate::drafts::items::{
-    PlanItem, checked_items, kinds_of, open_items_text, with_derived_checking, with_milestones,
+    PlanItem, checked_items, item_problems, kinds_of, open_items_text, with_derived_checking, with_milestones,
 };
 use crate::drafts::model::{Question, checked_breakdown};
 use crate::drafts::revision::{Revised, revises_of, revision_text, to_revision};
@@ -88,6 +88,12 @@ pub trait DraftHost: Send + Sync {
     /// there while it waited for approval. A host that can't tell says so, and the plan stays as it is.
     fn pr_state(&self, _project: &ProjectConfig, _pr: u64) -> Result<crate::drafts::land::PrState> {
         anyhow::bail!("this host can't read a pull request's state")
+    }
+    /// Whether `branch` is gone from the code host (`git ls-remote`), for a plan waiting for approval with no pull
+    /// request ever recorded (`driver::land::settle_branch_gone`). A host that can't tell says so, so nothing is
+    /// discarded on a guess.
+    fn branch_gone(&self, _project: &ProjectConfig, _branch: &str) -> Result<bool> {
+        anyhow::bail!("this host can't tell whether a branch is gone")
     }
     /// Fetches the project's remote, so the merge is seen.
     fn fetch(&self, project: &ProjectConfig) -> Result<()>;
@@ -422,6 +428,40 @@ impl Ctx {
         .await
     }
 
+    /// A plan that named items (`itemId`/`itemIds`, or `items`) none of which checked out: no pull request ever opens
+    /// for it, since its entries would only go nowhere (backlog.md section 5). Goes back to the queue by itself once,
+    /// told `why`, the same as [`Self::failed`]; one that still names nothing usable is reported `needs_clarification`
+    /// with `why`, for a person to fix the request or the specs it points at.
+    async fn unusable_items(&self, id: &str, why: String) -> Result<(), BacklogError> {
+        if self.retried {
+            return self
+                .needs_person(
+                    id,
+                    "needs_clarification",
+                    DraftReport {
+                        summary: Some(why.clone()),
+                        questions: Some(crate::runs::questions_json(&[Question {
+                            question: why.clone(),
+                            ..Default::default()
+                        }])),
+                        question_context: Some(json!(question_context(&why))),
+                        ..Default::default()
+                    },
+                )
+                .await;
+        }
+        self.report(
+            id,
+            DraftReport {
+                status: Some("queued".into()),
+                summary: Some(format!("{RETRY_PREFIX}{why}")),
+                retried: Some(true),
+                ..Default::default()
+            },
+        )
+        .await
+    }
+
     /// An end that needs a person: waiting on them (`needs_person`) with the holder's exact state.
     async fn needs_person(&self, id: &str, detail: &str, report: DraftReport) -> Result<(), BacklogError> {
         self.report(
@@ -700,6 +740,27 @@ async fn open_pr(
     branch: &str,
     r: &DrafterResult,
 ) -> Result<(), BacklogError> {
+    let revises = revises_of(&draft.other);
+    // The items it adds, which the store gets once it merges (backlog.md section 5). No spec carries an `Items:` header any
+    // more, so a checked item is the only way anything reaches the store, and the checked ids are the only ones ever
+    // reported (`itemIds`). A plan that named items (`itemId`/`itemIds`, or `items`) of which none checked out would
+    // otherwise show entries that silently never arrive (live, 2027-01-01: jamez667/roblox-2,
+    // draft-a202b3f1-0758-4b61-b3e1-138936ae3d6b): no pull request opens for it.
+    let checked = checked_items(&r.items, revises.as_deref(), true);
+    if checked.is_empty() {
+        let named = r.entry_ids(revises.as_deref());
+        if !r.items.is_empty() || !named.is_empty() {
+            let why = if r.items.is_empty() {
+                format!("It named {} but returned no `items` for them.", named.join(", "))
+            } else {
+                format!(
+                    "None of its items checked out: {}.",
+                    item_problems(&r.items, revises.as_deref()).join("; ")
+                )
+            };
+            return ctx.unusable_items(id, why).await;
+        }
+    }
     let title = r
         .change_title
         .clone()
@@ -752,18 +813,15 @@ async fn open_pr(
                 .await;
         }
     };
-    let revises = revises_of(&draft.other);
-    // The items it adds, which the store gets once it merges (backlog.md section 5); the entries are theirs, else the drafter's `itemIds`.
+    // Empty only for a revision that named nothing new, keeping the item's earlier entries (`itemIds` left out below).
+    // `withMilestones` only enriches each item, never drops one.
     let planned = {
-        let (checked, dir) = (checked_items(&r.items, revises.as_deref(), true), dir.to_path_buf());
+        let dir = dir.to_path_buf();
         tokio::task::spawn_blocking(move || with_milestones(checked, &dir))
             .await
             .unwrap_or_default()
     };
-    let ids = match planned.is_empty() {
-        true => r.entry_ids(revises.as_deref()),
-        false => planned.iter().map(|i| i.id.clone()).collect(),
-    };
+    let ids: Vec<String> = planned.iter().map(|i| i.id.clone()).collect();
     // A release note is no spec draft: it is reported with no facts and waits for a person.
     let release = draft.other.get("kind").and_then(Value::as_str) == Some("release");
     let seen = plan_files(ctx, draft, dir, r, &ids, &planned).await;

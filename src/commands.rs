@@ -5,9 +5,8 @@
 //! same replay/expiry checks as one it does.
 //!
 //! So far this runs **Continue**, **Start over** (`retry`) and **Skip** (`skip`) (queued for the orchestrator loop, in `claim` mode only: the loop moves the item,
-//! `orchestrator::driver::item_commands`), **Restart**, **Pause**, **Resume** (`{ computer: true }` only: the
-//! project-wide pause is the shared backlog's, answered by retaskable.com itself without
-//! reaching a computer, agent/09-web-ui.md section 9.3) and
+//! `orchestrator::driver::item_commands`), **Restart**, **Resume** of a stub (`{ computer: true }`, cloning it for
+//! the first time) and
 //! **Play main** / **Stop** (`{ lane: 0 }`, [`crate::play`]; **Restart** is `restart_play { lane: 0 }`, and `stop_play` is another name for **Stop**; a lane from 1 is queued for the loop, `restart_play` too,
 //! `orchestrator::driver::lane_play`), **draft_edit** ([`crate::drafts::actions`]) and **draft_approve** / **merge_pr** / **draft_discard** `{ draftId }` (**Approve**, **Merge into main** and **Discard** on a spec draft, queued for the loop, `orchestrator::driver::land`). Every command checked, run or refused is recorded by the cloud's `audit_log`; the agent says one console line
 //! for each and keeps no log file (Retaskable.com #3192). The expert commands (`expert_start`, `expert_say`, `expert_stop`, `expert_end`, `expert_helper`, `session_history`) are queued for the
@@ -27,8 +26,12 @@ const COMMAND_TTL_MS: i64 = 60_000;
 /// Command ids are remembered this long, so a replay does nothing (cloud.md section 6.2).
 const REPLAY_MS: i64 = 10 * 60_000;
 /// What a command that only writes the shared backlog says if it reaches a computer (`agent/src/commands.ts`'s
-/// `SITE_ANSWERS`): retaskable.com answers `pause`/`resume` itself unless they name `{ computer: true }`.
+/// `SITE_ANSWERS`).
 const SITE_ANSWERS: &str = "retaskable.com answers this one itself; it doesn't take a computer.";
+/// There is no computer pause any more (docs/specs/agent/07-orchestrator-loop.md's `[Decided]` note): holding the
+/// item (`unconfirm`) or clearing a draft's approval (`draft_unapprove`) on retaskable.com takes its place.
+const NO_PAUSE: &str =
+    "This computer doesn't pause any more: un-approve the item (or draft) on retaskable.com instead.";
 /// The commands the site writes as intent rows this computer pulls (`INTENT_COMMANDS` in `shared/storeCommands.ts`,
 /// `PULLED_COMMANDS` in the TS agent): pushed, they are refused, so one never arrives both ways.
 const PULLED: &[&str] = &[
@@ -132,7 +135,7 @@ fn refusal(cmd: &Command, project: &str, seen: &mut Seen, now: i64) -> Option<St
 }
 
 /// Runs `cmd` against `project` (empty before Setup) if every check passes, and answers it.
-/// `seen` and `view.paused` persist for the project's connection, across reconnects. `data_dir` is
+/// `seen` persists for the project's connection, across reconnects. `data_dir` is
 /// the agent's own data directory.
 pub fn run(cmd: &Command, project: &str, seen: &mut Seen, view: &AgentView, exit: &Exit, data_dir: &Path) -> Value {
     if let Some(reason) = refusal(cmd, project, seen, now_ms()) {
@@ -150,17 +153,10 @@ pub fn run(cmd: &Command, project: &str, seen: &mut Seen, view: &AgentView, exit
             exit(75);
             ack(&cmd.id)
         }
-        "pause" if computer => {
-            pause_computer(view, project, &format!("retaskable.com by {}", cmd.issued_by));
-            ack(&cmd.id)
-        }
         "resume" if computer && crate::add_project::promote::is_stub(view, project) => {
             clone_on_resume(cmd, project, view)
         }
-        "resume" if computer => {
-            resume_computer(view, project);
-            ack(&cmd.id)
-        }
+        "pause" | "resume" if computer => nack(&cmd.id, NO_PAUSE),
         "pause" | "resume" | "idea_later" | "idea_never" => nack(&cmd.id, SITE_ANSWERS),
         name if SITE_COMMANDS.contains(&name) => nack(&cmd.id, SITE_ANSWERS),
         // The site writes these as intent rows a computer pulls (`INTENT_COMMANDS`); pushed, they are refused.
@@ -212,12 +208,12 @@ pub fn expert_start_after_clone(cmd: &Command, project: &str, view: &AgentView) 
 }
 
 /// **Resume** of a stub (agent-settings.md section 4.9): the first time it is wanted here it is cloned. Answers `pending`; a task
-/// sends the `ack` with `{ id }` once it is cloned and written unpaused, or a `nack` with why not, and then the agent restarts
-/// to take the project, as `link_project` does.
+/// sends the `ack` with `{ id }` once it is cloned (added working, with no pause of any kind), or a `nack` with why not, and
+/// then the agent restarts to take the project, as `link_project` does.
 fn clone_on_resume(cmd: &Command, project: &str, view: &AgentView) -> Value {
     let (view, project, id) = (view.clone(), project.to_string(), cmd.id.clone());
     tokio::spawn(async move {
-        let done = crate::add_project::promote::clone_stub(&view, &project, true).await;
+        let done = crate::add_project::promote::clone_stub(&view, &project).await;
         let answer = match &done {
             Ok(added) => json!({ "type": "ack", "id": id, "result": { "id": added } }),
             Err(why) => nack(&id, why.clone()),
@@ -404,16 +400,6 @@ fn queue_item(
             attached,
         }
     });
-}
-
-/// **Pause** of this computer's project (`{ computer: true }`); `from` says who, in the reason shown.
-pub(crate) fn pause_computer(view: &AgentView, project: &str, from: &str) {
-    view.paused.set(project, Some(format!("Paused from {from}")));
-}
-
-/// **Resume** of this computer's project.
-pub(crate) fn resume_computer(view: &AgentView, project: &str) {
-    view.paused.set(project, None);
 }
 
 /// **Start over** with no notes or pictures: what the command and the assistant's `retry` both run. `Err` is the

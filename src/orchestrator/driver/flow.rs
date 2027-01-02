@@ -16,7 +16,7 @@ use crate::telemetry::{Event, event};
 #[derive(Debug, Default)]
 pub(super) struct Told {
     sent: BTreeMap<String, Progress>,
-    unsent: BTreeSet<String>,
+    pub(super) unsent: BTreeSet<String>,
 }
 
 /// `reportStatus`: what an item in `state` is, to the store. `None` for the states `complete` and `release` say.
@@ -88,7 +88,7 @@ impl ProjectLoop {
     }
 
     /// What the store should now hear of `item`, if it is leased here and in a state the store is told of.
-    fn progress_of(&self, item: &str) -> Option<Progress> {
+    pub(super) fn progress_of(&self, item: &str) -> Option<Progress> {
         let (run, record) = (self.runs.get(item)?, self.records.get(item));
         let status = report_status(run.state)?;
         let needs_person = status == "needs_person";
@@ -115,6 +115,9 @@ impl ProjectLoop {
     /// Tells the store `item`'s progress if it moved since the last report (a state, the branch or the change).
     /// A refusal keeps it to send again ([`Self::resend_progress`]); `stale_lease` means another computer has it.
     pub(super) async fn report_progress(&mut self, links: &Links, item: &str) {
+        if self.records.get(item).is_some_and(|r| r.state != "needs_human") {
+            self.triage_ended.remove(item);
+        }
         let (Some(repo), Some(lease), Some(progress)) =
             (self.repo, self.leases.get(item).cloned(), self.progress_of(item))
         else {
@@ -153,8 +156,22 @@ impl ProjectLoop {
         }
     }
 
+    /// The store has taken (or refused) the end of task `task_id`: an item whose triage job it was is no longer held
+    /// as Claude's, and its report is sent again with the answer's state.
+    pub(super) fn triage_answered(&mut self, task_id: &str) {
+        let items: Vec<String> = (self.triage_ended.iter())
+            .filter(|(_, t)| *t == task_id)
+            .map(|(i, _)| i.clone())
+            .collect();
+        for item in items {
+            self.triage_ended.remove(&item);
+            self.told.unsent.insert(item);
+        }
+    }
+
     /// Forgets what was told of `item` (it was given back, parked or finished here).
     pub(super) fn forget_progress(&mut self, item: &str) {
+        self.triage_ended.remove(item);
         self.told.sent.remove(item);
         self.told.unsent.remove(item);
     }

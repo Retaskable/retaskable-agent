@@ -1,7 +1,7 @@
 //! What the agent says about itself and its projects: the [`AgentView`] the connector sends over the
-//! link and [`commands`](crate::commands) read, its [`ProjectView`]s, the [`PauseState`] they share,
-//! and the [`Exit`] callback a restart runs. A leaf both `connector` and `commands` depend on, so
-//! neither depends on the other for these.
+//! link and [`commands`](crate::commands) read, its [`ProjectView`]s, and the [`Exit`] callback a
+//! restart runs. A leaf both `connector` and `commands` depend on, so neither depends on the other for
+//! these.
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -14,13 +14,11 @@ mod cloud_link;
 mod cursor;
 mod item_commands;
 mod orchestrator;
-mod pause;
 mod project_commands;
 pub use cloud_link::{CloudLinkSlot, CloudToken, Link};
 pub use item_commands::{
     Attached, DraftCommand, ExpertAction, ExpertCommand, ItemCommand, ItemCommands, ReadCommand, Reply,
 };
-pub use pause::{PauseState, StorePause, StorePauseState};
 pub use project_commands::{ProjectCommand, ProjectCommands};
 pub(crate) mod usage;
 
@@ -47,12 +45,6 @@ pub struct AgentView {
     pub chore_lane: Option<u32>,
     /// Each project's lanes' disk use; a change sends that project's snapshot again.
     pub lane_sizes: LaneSizes,
-    /// Each paused project's reason, Pause and Resume's (orchestrator.ts's `paused`/`pausedReason`); a change
-    /// sends that project's snapshot again, as a lane-size change does.
-    pub paused: PauseState,
-    /// Each project's pause as the shared backlog's store says it (`obey-shared-pause`); a change sends that
-    /// project's snapshot again.
-    pub store_paused: StorePauseState,
     /// Item commands (Continue) the connector's thread hands to the orchestrator loop.
     pub item_commands: ItemCommands,
     /// Each project's `work_available` wake-up for its run loop.
@@ -199,8 +191,6 @@ impl AgentView {
             lanes: 1,
             chore_lane: None,
             lane_sizes: Default::default(),
-            paused: Default::default(),
-            store_paused: Default::default(),
             item_commands: Default::default(),
             work: Default::default(),
             restart: Default::default(),
@@ -482,7 +472,7 @@ impl AgentView {
 /// The chore lane's note in the lanes list (pageView.ts).
 pub const CHORE_LANE_NOTE: &str = "chore lane: playtest fixes first, then roadmap items, then chores";
 
-/// Why a project's orchestrator reads as paused.
+/// Why a project's orchestrator reads as `starting`: its loop hasn't run a pass yet.
 pub const NO_WORK_YET: &str = "This computer's agent doesn't run work yet.";
 
 /// `process.platform`'s name for this OS, as the hub keeps it.

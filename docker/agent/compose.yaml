@@ -17,8 +17,6 @@ services:
       - RETASKABLE_MACHINE=${RETASKABLE_MACHINE:-retaskable-agent-docker}
       # Production: `runs` takes work from the shared backlog (`claim` is the staging mode).
       - RETASKABLE_ORCHESTRATOR=runs
-      # Section 8: a new computer comes up paused until someone resumes it from the site or the page.
-      - RETASKABLE_START_PAUSED=1
       # Section 7: the page listens on 0.0.0.0 inside the container and the container's gateway (the host, through
       # the 127.0.0.1-only publish below) counts as this computer.
       - RETASKABLE_TRUST_DOCKER_HOST=1

@@ -4,7 +4,7 @@
 use std::sync::{Arc, Mutex};
 
 use axum::extract::State;
-use axum::http::StatusCode;
+use axum::http::{HeaderMap, StatusCode, header::AUTHORIZATION};
 use axum::routing::post;
 use axum::{Json, Router};
 use serde_json::{Value, json};
@@ -13,6 +13,8 @@ use serde_json::{Value, json};
 pub const DEVICE_CODE: &str = "DEVICE-SECRET-1";
 pub const REFRESH: &str = "REFRESH-SECRET-1";
 pub const USER_CODE: &str = "ABCD-1234";
+/// What `/mint` hands out, when it's supported and asked with a bearer token this fake accepts.
+pub const MINTED_REFRESH: &str = "MINTED-REFRESH-1";
 
 #[derive(Default)]
 pub struct FakeCloud {
@@ -21,6 +23,14 @@ pub struct FakeCloud {
     answer: Mutex<Option<(StatusCode, Value)>>,
     /// Every body POSTed to `/code`.
     pub codes: Mutex<Vec<Value>>,
+    /// Whether `/mint` exists at all here: `false` is an older site or store, which answers 404 (program_link.rs
+    /// `try_mint`'s fallback).
+    mint_supported: Mutex<bool>,
+    /// The bearer token every `/mint` call carried, to check it's the root's own access token, never a refresh
+    /// token or nothing.
+    pub mint_bearers: Mutex<Vec<String>>,
+    /// Every body POSTed to `/mint`, to check the role asked for.
+    pub mints: Mutex<Vec<Value>>,
 }
 
 impl FakeCloud {
@@ -42,6 +52,16 @@ impl FakeCloud {
 
     pub fn base(&self) -> String {
         self.base.lock().unwrap().clone()
+    }
+
+    /// This fake's `/mint` answers a minted sibling's tokens, as a site or store built with it would.
+    pub fn support_mint(&self) {
+        *self.mint_supported.lock().unwrap() = true;
+    }
+
+    /// How many times `/mint` was asked.
+    pub fn minted(&self) -> usize {
+        self.mints.lock().unwrap().len()
     }
 }
 
@@ -78,14 +98,45 @@ async fn token(State(f): State<Arc<FakeCloud>>, Json(body): Json<Value>) -> (Sta
     (status, Json(json))
 }
 
+/// `POST /api/device/mint` or `/v1/device/mint` (program_link.rs `try_mint`): a root agent's own access token, and
+/// the role asked for (absent at the cloud, which mints only the Chat Agent). 404 until [`FakeCloud::support_mint`].
+async fn mint(
+    State(f): State<Arc<FakeCloud>>,
+    headers: HeaderMap,
+    Json(body): Json<Value>,
+) -> (StatusCode, Json<Value>) {
+    let bearer = headers
+        .get(AUTHORIZATION)
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or_default()
+        .to_string();
+    f.mint_bearers.lock().unwrap().push(bearer);
+    f.mints.lock().unwrap().push(body);
+    if !*f.mint_supported.lock().unwrap() {
+        return (StatusCode::NOT_FOUND, Json(json!({ "error": "not_found" })));
+    }
+    (
+        StatusCode::OK,
+        Json(json!({
+            "access_token": "MINTED-ACCESS-1",
+            "token_type": "Bearer",
+            "expires_in": 900,
+            "refresh_token": MINTED_REFRESH,
+            "agent_id": 42,
+        })),
+    )
+}
+
 /// Starts one on a free loopback port.
 pub async fn spawn() -> Arc<FakeCloud> {
     let fake = Arc::new(FakeCloud::default());
     let app = Router::new()
         .route("/api/device/code", post(code))
         .route("/api/device/token", post(token))
+        .route("/api/device/mint", post(mint))
         .route("/v1/device/code", post(code))
         .route("/v1/device/token", post(token))
+        .route("/v1/device/mint", post(mint))
         .with_state(fake.clone());
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     *fake.base.lock().unwrap() = format!("http://{}", listener.local_addr().unwrap());

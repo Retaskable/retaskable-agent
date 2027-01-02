@@ -70,10 +70,14 @@ pub(super) async fn step(ctx: Ctx, request: StepRequest) -> StepDone {
     {
         done.run = run;
         let names: Vec<String> = missing.iter().map(|p| format!("`{p}`")).collect();
-        done.notes.push(format!(
-            "Held: {} isn't installed on this computer; the checks run again once it is",
-            names.join(", ")
-        ));
+        done.notes.push(if names.is_empty() {
+            "Held: this computer couldn't run the checks; they run again shortly".into()
+        } else {
+            format!(
+                "Held: {} isn't installed on this computer; the checks run again once it is",
+                names.join(", ")
+            )
+        });
         return done;
     }
     // How long main's results are waited for is the store's number; unknown, the item stays and the loop asks again.
@@ -148,14 +152,14 @@ pub(super) async fn step(ctx: Ctx, request: StepRequest) -> StepDone {
         return done;
     };
     done.notes.push(marks(&evidence));
-    // A program this computer lacks says nothing of the change: the item stays in checking (unjudged, not sent back)
-    // and the loop asks again, so installing the program carries it on.
+    // What this computer lacks says nothing of the change: the item stays in checking (unjudged, not sent back)
+    // and the loop asks again, so putting it right carries it on.
     let unrunnable = evidence.unrunnable();
     if !unrunnable.is_empty() {
         crate::program_hold::hold(
             &project.id_or_derived(),
             &item_id,
-            unrunnable.iter().map(|(_, program)| program.clone()).collect(),
+            unrunnable.iter().filter_map(|c| c.missing_program()).collect(),
         );
         done.run = run;
         done.notes.push(unrunnable_note(&unrunnable));

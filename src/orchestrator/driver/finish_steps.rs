@@ -76,9 +76,7 @@ impl FinishHost for GitFinishHost {
     }
 
     fn close_change(&self, repo: PathBuf, branch: String, comment: String) -> BoxFuture<'static, Result<bool>> {
-        let gh = crate::env::Env::from_process()
-            .get("RETASKABLE_GH")
-            .map_or_else(|| "gh".into(), PathBuf::from);
+        let gh = crate::env::Env::from_process().gh();
         async move {
             tokio::task::spawn_blocking(move || {
                 crate::implementer::publish::close_change(&gh, &repo, &branch, &comment)

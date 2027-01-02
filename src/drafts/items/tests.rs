@@ -37,6 +37,30 @@ fn keeps_good_items_and_drops_bad_ids_repeats_the_revised_item_and_untitled_ones
 }
 
 #[test]
+fn item_problems_is_empty_when_everything_checks_out_and_explains_each_one_that_does_not() {
+    assert!(item_problems(&raw(json!([{ "id": "a-b", "title": "A" }])), None).is_empty());
+    let problems = item_problems(
+        &raw(json!([
+            { "id": "Not A Slug", "title": "x" },
+            { "id": "no-title", "title": "  " },
+            { "id": "revised", "title": "The revised item" },
+            { "id": "a-b", "title": "A" },
+            { "id": "a-b", "title": "A again" },
+        ])),
+        Some("revised"),
+    );
+    assert_eq!(
+        problems,
+        [
+            "`Not A Slug`: its id isn't a readable slug",
+            "`no-title`: it has no title",
+            "`revised`: it is the item the plan revises",
+            "`a-b`: its id repeats an earlier item",
+        ]
+    );
+}
+
+#[test]
 fn with_derive_an_item_with_no_checking_call_stays_without_one() {
     let raw = raw(
         json!([{ "id": "a-b", "title": "A" }, { "id": "c-d", "title": "C", "checking": "auto" }, { "id": "e-f", "title": "E", "checking": "manual", "checkingWhy": "A new screen" }]),

@@ -1,5 +1,5 @@
 //! Unlink this project (`driver/unlink.rs`): refused while anything runs, otherwise answered first, the store's `leave` run, and
-//! the project taken out of the config with its marker and lanes.
+//! the project taken out of the config with its lanes.
 use super::super::asks::{Listed, ops_named, store_failing};
 use super::*;
 use crate::view::{ProjectCommand, Reply};
@@ -31,8 +31,6 @@ async fn unlinking(remove_lanes: bool) -> (Unlinking, Listed) {
         .to_string(),
     )
     .unwrap();
-    crate::start_paused::hold(data.path(), "p0").unwrap();
-    crate::start_paused::hold(data.path(), "p1").unwrap();
     rig.lp(0).data_dir = Some(data.path().to_path_buf());
     let lp = rig.lp(0);
     for project in [&mut lp.project, &mut lp.file_project] {
@@ -78,8 +76,6 @@ async fn an_idle_project_is_acked_first_gives_back_its_items_and_leaves_the_conf
     assert_eq!(left.len(), 1);
     assert_eq!(left[0]["why"], format!("unlinked on {}", u.rig.machine.links.machine));
     assert_eq!(config_ids(u.data.path()), ["p1"]);
-    let marker = std::fs::read_to_string(u.data.path().join("start-paused.json")).unwrap();
-    assert!(!marker.contains("p0") && marker.contains("p1"), "{marker}");
     assert!(!u.data.path().join("worktrees-p0").exists(), "lanes removed");
     // No new work starts in a project on its way out.
     assert_eq!(u.rig.lp(0).mode, OrchestratorMode::Off);

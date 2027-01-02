@@ -51,7 +51,6 @@ pub(super) fn done_facts() -> Facts {
             on_computer: vec![ProjectRow {
                 id: "p".into(),
                 repo: "o/p".into(),
-                paused: None,
             }],
             ..ProjectFacts::default()
         },
@@ -215,29 +214,21 @@ fn projects_need_one_on_this_computer_and_report_an_add_under_way_or_failed() {
 }
 
 #[test]
-fn projects_summary_counts_names_the_first_three_and_says_which_are_working() {
-    let row = |repo: &str, paused: bool| ProjectRow {
+fn projects_summary_counts_and_names_the_first_three() {
+    let row = |repo: &str| ProjectRow {
         id: repo.into(),
         repo: repo.into(),
-        paused: paused.then(|| "paused".to_string()),
     };
     let mut f = done_facts();
-    // One working project: the repo name without its owner.
-    assert_eq!(state_of(&f, "projects").1.summary, "1 \u{2014} p (working on: p)");
-    // Every one paused.
-    f.projects.on_computer = vec![row("o/a", true), row("o/b", true)];
+    // One project: the repo name without its owner.
+    assert_eq!(state_of(&f, "projects").1.summary, "1 \u{2014} p");
+    f.projects.on_computer = vec![row("o/a"), row("o/b"), row("o/c"), row("o/d")];
     let (_, step) = state_of(&f, "projects");
-    assert_eq!(step.summary, "2 \u{2014} a, b (all paused)");
-    assert!(step.detail.contains("Every one is paused"), "{}", step.detail);
-    // Some paused: only the first three are named, with an ellipsis, and only the working ones listed.
-    f.projects.on_computer = vec![row("o/a", true), row("o/b", false), row("o/c", true), row("o/d", false)];
-    let (_, step) = state_of(&f, "projects");
-    assert_eq!(step.summary, "4 \u{2014} a, b, c, \u{2026} (working on: b, d)");
-    assert!(step.detail.contains(" 2 paused: press Start"), "{}", step.detail);
-    assert!(!step.detail.contains("Every one"), "{}", step.detail);
+    // Only the first three are named, with an ellipsis.
+    assert_eq!(step.summary, "4 \u{2014} a, b, c, \u{2026}");
     // Exactly three get no ellipsis.
     f.projects.on_computer.truncate(3);
-    assert_eq!(state_of(&f, "projects").1.summary, "3 \u{2014} a, b, c (working on: b)");
+    assert_eq!(state_of(&f, "projects").1.summary, "3 \u{2014} a, b, c");
 }
 
 #[test]
@@ -287,28 +278,12 @@ fn ci_checks_the_runner_its_link_its_token_and_docker_and_can_be_off() {
 }
 
 #[test]
-fn done_says_plainly_when_every_project_is_still_paused() {
-    let mut f = done_facts();
+fn done_says_plainly_when_setup_is_finished() {
+    let f = done_facts();
     assert!(
         state_of(&f, "done").1.detail.contains("is set up"),
         "working: the plain done"
     );
-    assert!(!state_of(&f, "done").1.detail.contains("paused"));
-    f.projects.on_computer[0].paused = Some("Paused when it was added".into());
-    let (state, done) = state_of(&f, "done");
-    assert_eq!(state, State::Done, "setup is done, it just isn't working yet");
-    assert!(done.detail.contains("every project is paused"), "{}", done.detail);
-    assert_eq!(done.data["allPaused"], true);
-    let (_, projects) = state_of(&f, "projects");
-    assert!(projects.detail.contains("Start working on it"), "{}", projects.detail);
-    assert_eq!(projects.data["onComputer"][0]["paused"], "Paused when it was added");
-    // One working project is enough.
-    f.projects.on_computer.push(ProjectRow {
-        id: "q".into(),
-        repo: "o/q".into(),
-        paused: None,
-    });
-    assert!(!state_of(&f, "done").1.detail.contains("every project is paused"));
 }
 
 #[test]

@@ -23,7 +23,7 @@ mod manifest_scan;
 mod on_branch;
 mod play_checkout;
 mod processes;
-mod save_work;
+pub(crate) mod save_work;
 pub use build_output::clear_build_output;
 pub(crate) use folders::forget;
 pub use folders::kept_lanes;
@@ -485,6 +485,30 @@ fn run(cmd: &mut Command) -> Result<()> {
         bail!("git failed: {}", String::from_utf8_lossy(&output.stderr).trim());
     }
     Ok(())
+}
+
+/// Adds each of `lines` not already there to the checkout's `info/exclude`, so a session never
+/// commits them. Nothing is done outside a git checkout.
+pub(crate) fn exclude_from_git(cwd: &Path, lines: &[&str]) -> Result<()> {
+    let Ok(rel) = git_output_in_worktree(cwd, &["rev-parse", "--git-path", "info/exclude"]) else {
+        return Ok(());
+    };
+    let file = cwd.join(rel.trim());
+    if let Some(parent) = file.parent() {
+        std::fs::create_dir_all(parent).with_context(|| format!("creating {}", parent.display()))?;
+    }
+    let mut have = std::fs::read_to_string(&file).unwrap_or_default();
+    for line in lines {
+        if have.lines().any(|l| l == *line) {
+            continue;
+        }
+        if !have.is_empty() && !have.ends_with('\n') {
+            have.push('\n');
+        }
+        have.push_str(line);
+        have.push('\n');
+    }
+    std::fs::write(&file, have).with_context(|| format!("writing {}", file.display()))
 }
 
 /// A git call inside a lane whose output the caller wants back, e.g. stage 1's `diff --stat`

@@ -1,14 +1,16 @@
 //! **Add project** on the settings page (agent-settings.md section 4.7): a person picks one of their GitHub repos (or
 //! pastes `owner/repo`), and this clones it and adds it to `config.json` so nobody edits that file by hand. It is a
 //! settings change, not a command: it runs behind the page's session, CSRF, Origin, Host and this-computer checks
-//! (`settings_server::project_routes`), one at a time, and the project starts paused.
+//! (`settings_server::project_routes`), one at a time, and the project starts working: nothing pauses it
+//! (`start_paused.rs`, **[Revised 2027-01-01, the owner]**). The same flow, reused one stub at a time with no person
+//! at the page, is how `src/eligible/clone.rs` picks up every eligible project by itself.
 //!
 //! What it does, in order: finds a checkout of the repo already on this computer or clones it (`gh repo clone`, with
 //! the token already in the process environment) into the default folder; reads its default branch from GitHub (the
 //! base branch), its backlog file, CI and checks from the checkout as the TypeScript agent's Link project does
-//! (`linkPlanned`, `configFromScan`); marks the project to start paused (`start_paused::hold`); writes the entry into
-//! `config.json` atomically; and restarts the agent, because every part of it (the orchestrator, the connectors, the
-//! store sockets) is built from the project list once at start and can't take one more live.
+//! (`linkPlanned`, `configFromScan`); writes the entry into `config.json` atomically; and restarts the agent, because
+//! every part of it (the orchestrator, the connectors, the store sockets) is built from the project list once at
+//! start and can't take one more live.
 //!
 //! Where clones go (`cloneDir` in `agent/src/github.ts`): beside the most recently added project's repo, else the
 //! Docker image's `/work` volume when there is one, else the home folder. A token never leaves in a status, an error
@@ -352,15 +354,13 @@ impl AddProject {
         if let Some(slug) = organisation.slug {
             entry["organisationSlug"] = json!(slug);
         }
-        // Marked before it exists, so a crash between the two can't leave a project that starts unpaused.
-        crate::start_paused::hold(&self.dir, &id).context("Couldn't mark the project to start paused")?;
+        // Added with no pause of any kind (start_paused.rs, [Revised 2027-01-01, the owner]): it starts working.
         if let Err(e) = config::save_machine_settings(&self.dir, |obj| {
             let projects = obj.entry("projects").or_insert_with(|| json!([]));
             if let Value::Array(list) = projects {
                 list.push(entry);
             }
         }) {
-            crate::start_paused::release(&self.dir, &id);
             bail!("Couldn't save config.json: {e:#}");
         }
         Ok(id)

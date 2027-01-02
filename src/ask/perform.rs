@@ -1,5 +1,5 @@
 //! Carries out the assistant's checked actions (spec 06.6) through the same code, with the same checks, as the
-//! command a person could send: [`crate::commands`]'s `play_lane`, `pause_computer`, `retry_item` and `skip_item`.
+//! command a person could send: [`crate::commands`]'s `play_lane`, `retry_item` and `skip_item`.
 //! A `draft_spec` is refused, not carried out ([`NOT_FILED`]). Each action's result goes back with the answer.
 use serde_json::{Value, json};
 
@@ -60,14 +60,6 @@ async fn run(action: &Action, cx: &Perform<'_>) -> (&'static str, Result<Option<
             "stop",
             plain(commands::play_lane(view, project, false, Some(i64::from(*lane)))),
         ),
-        Action::Pause => {
-            commands::pause_computer(view, project, "the chat");
-            ("pause", Ok(None))
-        }
-        Action::Resume => {
-            commands::resume_computer(view, project);
-            ("resume", Ok(None))
-        }
         Action::Retry { id } => ("retry", plain(commands::retry_item(view, project, id))),
         Action::Skip { id } => ("skip", plain(commands::skip_item(view, project, id))),
         // The assistant answers and acts; it files nothing. A request is filed on the board by the Chat Agent, never from here.

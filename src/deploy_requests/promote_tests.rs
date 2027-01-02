@@ -42,7 +42,7 @@ async fn over(fx: &Fx, base: &str, served: &str) -> Live {
 }
 
 #[tokio::test]
-async fn a_promote_is_claimed_only_with_both_branches_merges_to_staging_and_a_project_that_is_not_paused() {
+async fn a_promote_is_claimed_only_with_both_branches_and_merges_to_staging() {
     let fx = Fx::new();
     let (base, _) = crate::backlog::tests::store(200, json!({ "value": [] })).await;
     let ok = over(&fx, &base, &fx.c3).await;
@@ -60,15 +60,6 @@ async fn a_promote_is_claimed_only_with_both_branches_merges_to_staging_and_a_pr
     let mut straight = over(&fx, &base, &fx.c3).await;
     straight.project.deploy.merges_to = Some("production".into());
     assert!(!straight.can(&r).await);
-
-    let paused = over(&fx, &base, &fx.c3).await;
-    paused.paused.set("proj", Some("limit".into()));
-    assert!(!paused.can(&r).await);
-    paused.paused.set("proj", None);
-    paused
-        .store_paused
-        .set("proj", crate::view::StorePause::Paused("holiday".into()));
-    assert!(!paused.can(&r).await);
 
     // No link to the store: left to a computer that has one.
     let mut unlinked = over(&fx, &base, &fx.c3).await;

@@ -10,6 +10,7 @@ use std::path::{Path, PathBuf};
 use anyhow::{Context, Result};
 use serde_json::{Map, Value};
 
+use super::parse_object;
 use crate::engines::EngineId;
 use crate::fs_util::write_json_atomic;
 
@@ -87,6 +88,44 @@ pub struct RunRecord {
 
 fn flow_is_empty(flow: &super::FlowRecord) -> bool {
     *flow == super::FlowRecord::default()
+}
+
+/// A runs-mode `build` or `fix` run's checkpoint, by piece id (`state.piece_run_checkpoints`): pieces.md section 2
+/// ("No session is ever resumed across runs", `[Decided]` 2027-01-01) changed that decision so a restart picks a
+/// piece's run back up instead of starting it over from the base. Written as soon as a session's id is known
+/// (`orchestrator::piece_runs::session`) and refreshed, with its lane's work committed and pushed, just before a
+/// stop cuts the run (`orchestrator::driver::runs`); read when a piece's run starts, and dropped once a run ends on
+/// its own, since nothing is then left to resume.
+#[derive(Debug, Clone, Default, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PieceRunCheckpoint {
+    /// The lane (worktree) the run was in, so the next run on this piece reuses it instead of claiming another.
+    pub lane: u32,
+    /// The branch the lane was on: what the checkpoint's commit was pushed to.
+    pub branch: String,
+    /// The engine the session started on: a session resumes only on the engine it started on (as `RunRecord`'s
+    /// `impl_session_engine` does for claim mode).
+    #[serde(default)]
+    pub engine: EngineId,
+    /// The implementer session's id, to resume it where the engine supports a restart's resume (Claude, Cursor);
+    /// Codex and pi only hold their resume handle in the process that started them, so a restart starts them fresh.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub session_id: String,
+    /// A short `git log` of the branch past its base, shown to a fresh session that can't resume so it carries on
+    /// instead of starting over blind. `None` until a stop has one to save.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub note: Option<String>,
+    /// When this checkpoint was last written (RFC 3339).
+    pub saved_at: String,
+}
+
+impl PieceRunCheckpoint {
+    /// Whether `session_id` can be resumed by a fresh process on this engine (pieces.md section 2): only Claude and
+    /// Cursor keep a session id that a later process can reopen; Codex and pi's resume handle lives only in the
+    /// process that started them, so a restart can't use it.
+    pub fn engine_resumes(&self) -> bool {
+        !self.session_id.is_empty() && matches!(self.engine, EngineId::Claude | EngineId::Cursor)
+    }
 }
 
 impl RunRecord {
@@ -407,6 +446,22 @@ impl Store {
         self.data.insert("runs".to_string(), serde_json::json!(runs));
     }
 
+    /// Runs-mode `build`/`fix` checkpoints by piece id (`state.piece_run_checkpoints`, [`PieceRunCheckpoint`]): a
+    /// restart resumes a piece's run from here instead of starting over from the base (pieces.md section 2).
+    /// Empty when missing or unreadable.
+    pub fn piece_run_checkpoints(&self) -> std::collections::BTreeMap<String, PieceRunCheckpoint> {
+        self.data
+            .get("piece_run_checkpoints")
+            .and_then(|v| serde_json::from_value(v.clone()).ok())
+            .unwrap_or_default()
+    }
+
+    /// Replaces `state.piece_run_checkpoints`. Doesn't save on its own; call `save` after.
+    pub fn set_piece_run_checkpoints(&mut self, checkpoints: &std::collections::BTreeMap<String, PieceRunCheckpoint>) {
+        self.data
+            .insert("piece_run_checkpoints".to_string(), serde_json::json!(checkpoints));
+    }
+
     /// `state.ownFailures`: each item's own failures in a row (a session that wouldn't start, or a hand-back),
     /// kept past the item's lease since a hand-back drops its run record.
     pub fn own_failures(&self) -> std::collections::BTreeMap<String, u32> {
@@ -419,13 +474,6 @@ impl Store {
     /// Replaces `state.ownFailures`. Doesn't save on its own; call `save` after.
     pub fn set_own_failures(&mut self, failures: &std::collections::BTreeMap<String, u32>) {
         self.data.insert("ownFailures".to_string(), serde_json::json!(failures));
-    }
-}
-
-fn parse_object(text: &str) -> Result<Map<String, Value>> {
-    match serde_json::from_str(text)? {
-        Value::Object(map) => Ok(map),
-        _ => Ok(Map::new()),
     }
 }
 

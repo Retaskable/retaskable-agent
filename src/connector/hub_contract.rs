@@ -588,7 +588,10 @@ fn state(v: &Value, patch: bool) -> Check {
         one_of(
             required(o, "status")?,
             "orchestrator.status",
-            &["setup", "running", "paused", "waiting_for_limit"],
+            // "paused" is retired with the removed computer pause (07-orchestrator-loop.md's `[Decided]` 2027-01-01
+            // note): `view::orchestrator` now reports no work yet as "starting" instead. Change the site's schema
+            // first, then this mirror.
+            &["setup", "running", "starting", "waiting_for_limit"],
         )?;
     }
     if let Some(u) = need("usage")? {

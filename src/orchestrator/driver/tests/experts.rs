@@ -400,6 +400,19 @@ impl Ex {
         panic!("never: {what}");
     }
 
+    /// `until` on a computer in runs mode: each pass is a runs pass.
+    async fn until_runs(&mut self, what: &str, ok: impl Fn(&mut Ex) -> bool) {
+        for _ in 0..300 {
+            self.rig.runs_pass().await;
+            self.drain();
+            if ok(self) {
+                return;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        panic!("never: {what}");
+    }
+
     async fn quiet(&mut self) {
         for _ in 0..8 {
             self.rig.machine.pass().await;
@@ -457,6 +470,13 @@ mod specs;
 mod steer;
 mod wake;
 mod work;
+
+/// The notes the item's history got, in order.
+fn notes(x: &Ex) -> Vec<String> {
+    (x.st.args("report").iter())
+        .filter_map(|n| n["note"].as_str().map(String::from))
+        .collect()
+}
 
 /// Starts "Fix it" and waits for its first turn to be taken in.
 async fn started(x: &mut Ex) {

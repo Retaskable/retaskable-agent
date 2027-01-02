@@ -1,7 +1,6 @@
 //! The run loop (`runs.rs`) against a fake store and a fake starter.
 use super::*;
 use crate::backlog::runs::{RunKind, RunOutcome};
-use crate::view::StorePause;
 use axum::extract::State;
 use axum::http::StatusCode;
 use std::collections::VecDeque;
@@ -423,7 +422,7 @@ async fn a_claim_project_is_left_to_the_claim_loop() {
 }
 
 #[tokio::test]
-async fn while_stopping_the_loop_takes_no_run_but_still_beats_and_keeps_nothing_in_state() {
+async fn while_stopping_the_loop_takes_no_run_and_ends_what_is_live_at_once() {
     let (mut rig, script) = setup(1).await;
     let starter = FakeRuns::new(&[RunKind::Build]);
     let t0 = Instant::now();
@@ -445,9 +444,56 @@ async fn while_stopping_the_loop_takes_no_run_but_still_beats_and_keeps_nothing_
         .await;
     let s = script.lock().unwrap();
     assert_eq!(s.args("run_take").len(), takes, "no run_take while stopping");
-    assert_eq!(s.args("run_beat"), vec![json!({ "tokens": ["a"] })]);
+    // Ended at once, the same way a beat's `stop` would, instead of left live for a beat to catch later.
+    assert!(s.args("run_beat").is_empty(), "nothing left live to beat");
+    assert_eq!(s.args("run_done")[0]["outcome"], "interrupted");
     drop(s);
+    assert_eq!(
+        rig.machine.pool.held_lanes().count(),
+        0,
+        "the lane is released at once, not left held"
+    );
     assert_no_item_keys(&rig);
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn stopping_cuts_a_live_runs_process_tree_without_waiting_for_a_beat_to_say_stop() {
+    // Reproduces the restart hang: before this, a live run was only ever cut once the store's `run_beat` answered
+    // `stop`, so a restart had to wait (docs/specs/pieces.md section 3.1's old 15-minute `WAIT_LIMIT`) for runs
+    // that might never be told to stop quickly enough. Now a stopping loop ends every live run itself, at once.
+    let (mut rig, script) = setup(1).await;
+    let starter = FakeRuns::new(&[RunKind::Build]);
+    let t0 = Instant::now();
+    script.lock().unwrap().takes = VecDeque::from([run("a", "build")]);
+    pass(&mut rig, &starter, t0).await;
+
+    let mut command = tokio::process::Command::new("sleep");
+    command.arg("60");
+    crate::process_tree::ProcessTree::prepare(&mut command);
+    let mut child = command.spawn().unwrap();
+    let tree = crate::process_tree::ProcessTree::join(&child).unwrap();
+    starter.started.lock().unwrap()[0].processes.add("a", tree.clone());
+
+    // The fake store never answers `stop` (`beat` stays its default): only `stopping` tells the loop to act.
+    let m = &mut rig.machine;
+    let shared = Shared {
+        links: &m.links,
+        own_failure: &mut None,
+        claude_signed_out_until: &mut None,
+        engine_limits: &mut Default::default(),
+        stopping: true,
+    };
+    m.projects[0]
+        .run_pass(&mut m.pool, &starter, &shared, t0 + Duration::from_secs(1))
+        .await;
+    assert!(tree.was_cut());
+    tokio::time::timeout(Duration::from_secs(10), child.wait())
+        .await
+        .expect("the process was killed")
+        .unwrap();
+    assert_eq!(script.lock().unwrap().args("run_done")[0]["outcome"], "interrupted");
+    assert_eq!(rig.machine.pool.held_lanes().count(), 0);
 }
 
 #[cfg(unix)]
@@ -780,6 +826,7 @@ fn checks_with(claude_signed_in: Option<bool>, cursor: bool) -> crate::setup_che
         opencode: None,
         smart_coder: None,
         docker: None,
+        rokit: None,
         models: Default::default(),
     }
 }
@@ -936,69 +983,40 @@ mod passes;
 mod restart;
 mod wait;
 
-/// Pauses the project the way `paused()` reads it: this computer's pause (`own`), or the store's.
-fn pause(rig: &Rig, own: bool) {
+/// Holds (`old_engine_hold`) the project the way `Machine::paused()` reads it, standing in for the removed
+/// computer/store pause these tests used to drive (docs/specs/agent/07-orchestrator-loop.md's `[Decided]` note).
+fn pause(rig: &mut Rig, on: bool) {
     let id = rig.machine.projects[0].id.clone();
-    if own {
-        rig.machine.links.paused.set(&id, Some("paused for a test".into()));
+    if on {
+        rig.machine.links.old_engine_hold.insert(id);
     } else {
-        rig.machine
-            .links
-            .store_paused
-            .set(&id, StorePause::Paused("paused for a test".into()));
+        rig.machine.links.old_engine_hold.remove(&id);
     }
 }
 
 #[tokio::test]
-async fn a_paused_project_takes_nothing_new_but_a_run_in_hand_finishes_and_resuming_takes() {
-    for own in [true, false] {
-        let starter = Arc::new(FakeRuns::new(&[RunKind::Build, RunKind::Merge]));
-        let (mut rig, script) = runs_machine(Some(starter.clone())).await;
-        script.lock().unwrap().takes = VecDeque::from([run("a", "build"), run("b", "build")]);
-        // A run in hand: taken before the pause.
-        rig.machine.run_passes().await;
-        assert_eq!(starter.started(), ["a"], "own={own}");
-
-        pause(&rig, own);
-        let before = script.lock().unwrap().log.len();
-        starter.finish("a", RunOutcome::Green);
-        rig.machine.run_passes().await;
-        rig.machine.run_passes().await;
-        let ops: Vec<String> = script.lock().unwrap().ops()[before..].to_vec();
-        assert!(
-            !ops.iter().any(|o| o == "run_take" || o == "merge_next"),
-            "own={own}: {ops:?}"
-        );
-        assert!(
-            ops.contains(&"run_done".to_string()),
-            "the run in hand finished: own={own}: {ops:?}"
-        );
-
-        let id = rig.machine.projects[0].id.clone();
-        rig.machine.links.paused.set(&id, None);
-        rig.machine.links.store_paused.set(&id, StorePause::NotPaused);
-        rig.wake();
-        rig.machine.run_passes().await;
-        assert!(starter.started().contains(&"b".to_string()), "resumed takes: own={own}");
-    }
-}
-
-#[tokio::test]
-async fn a_restart_keeps_a_paused_project_paused_so_it_sends_no_run_take() {
-    let dir = tempfile::tempdir().unwrap();
-    let file = dir.path().join("paused.json");
-    let id = {
-        let (rig, _) = runs_machine(None).await;
-        rig.machine.projects[0].id.clone()
-    };
-    crate::view::PauseState::persisted(&file).set(&id, Some("Paused at its first start".into()));
-    // The restarted machine reads the pause back before its first pass.
-    let starter = Arc::new(FakeRuns::new(&[RunKind::Build]));
+async fn a_held_project_takes_nothing_new_but_a_run_in_hand_finishes_and_resuming_takes() {
+    let starter = Arc::new(FakeRuns::new(&[RunKind::Build, RunKind::Merge]));
     let (mut rig, script) = runs_machine(Some(starter.clone())).await;
-    rig.machine.links.paused = crate::view::PauseState::persisted(&file);
-    script.lock().unwrap().takes = VecDeque::from([run("a", "build")]);
+    script.lock().unwrap().takes = VecDeque::from([run("a", "build"), run("b", "build")]);
+    // A run in hand: taken before the hold.
+    rig.machine.run_passes().await;
+    assert_eq!(starter.started(), ["a"]);
+
+    pause(&mut rig, true);
+    let before = script.lock().unwrap().log.len();
+    starter.finish("a", RunOutcome::Green);
     rig.machine.run_passes().await;
     rig.machine.run_passes().await;
-    assert!(script.lock().unwrap().args("run_take").is_empty());
-    assert!(starter.started().is_empty());
+    let ops: Vec<String> = script.lock().unwrap().ops()[before..].to_vec();
+    assert!(!ops.iter().any(|o| o == "run_take" || o == "merge_next"), "{ops:?}");
+    assert!(
+        ops.contains(&"run_done".to_string()),
+        "the run in hand finished: {ops:?}"
+    );
+
+    pause(&mut rig, false);
+    rig.wake();
+    rig.machine.run_passes().await;
+    assert!(starter.started().contains(&"b".to_string()), "resumed takes");
 }

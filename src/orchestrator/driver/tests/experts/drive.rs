@@ -481,20 +481,8 @@ async fn held_and_sent() -> (Ex, Arc<Mutex<Vec<(RunKind, String)>>>) {
         crate::orchestrator::driver::run_starters::RunStarters(vec![Arc::new(Kept(started.clone()))]);
     x.rig.machine.links.expert_only = crate::expert_only::LiveExpertOnly::from(true);
     begin(&x, "s1", "Fix it", crate::engines::EngineId::Claude);
-    until_runs(&mut x, "its run's end", |x| !ends(x).is_empty()).await;
+    x.until_runs("its run's end", |x| !ends(x).is_empty()).await;
     (x, started)
-}
-
-async fn until_runs(x: &mut Ex, what: &str, ok: impl Fn(&Ex) -> bool) {
-    for _ in 0..300 {
-        x.rig.runs_pass().await;
-        x.drain();
-        if ok(x) {
-            return;
-        }
-        tokio::time::sleep(Duration::from_millis(10)).await;
-    }
-    panic!("never: {what}");
 }
 
 fn turn_for(item: &str) -> Value {
@@ -512,14 +500,14 @@ async fn a_computer_that_takes_only_sessions_watches_and_merges_its_own_tickets_
         "nothing is asked for until something is due"
     );
     *x.st.piece.lock().unwrap() = Some(json!({ "state": "in_ci" }));
-    until_runs(&mut x, "its watch", |_| !started.lock().unwrap().is_empty()).await;
+    x.until_runs("its watch", |_| !started.lock().unwrap().is_empty()).await;
     x.rig.runs_quiet().await;
     let asked = x.st.args("run_take");
     assert_eq!(asked.len(), 1, "a watch taken isn't asked for again");
     assert!(asked[0]["piece"] == "drive-fix-it#1" && asked[0].get("kinds").is_none());
     *x.st.turn.lock().unwrap() = Some(turn_for(TICKET));
     *x.st.piece.lock().unwrap() = Some(json!({ "state": "ready", "next": { "kind": "merge" } }));
-    until_runs(&mut x, "its merge", |_| started.lock().unwrap().len() == 2).await;
+    x.until_runs("its merge", |_| started.lock().unwrap().len() == 2).await;
     assert_eq!(
         *started.lock().unwrap(),
         [
@@ -534,7 +522,7 @@ async fn a_turn_for_someone_elses_change_is_given_back() {
     let (mut x, started) = held_and_sent().await;
     *x.st.turn.lock().unwrap() = Some(turn_for("other"));
     *x.st.piece.lock().unwrap() = Some(json!({ "state": "ready", "next": { "kind": "merge" } }));
-    until_runs(&mut x, "the turn back", |x| x.st.count("merge_result") == 1).await;
+    x.until_runs("the turn back", |x| x.st.count("merge_result") == 1).await;
     x.rig.runs_quiet().await;
     assert_eq!(x.st.args("merge_result")[0]["outcome"], "released");
     assert_eq!(

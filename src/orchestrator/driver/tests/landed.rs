@@ -118,12 +118,110 @@ async fn a_plan_whose_pull_request_was_closed_is_discarded() {
     pass_until(&mut rig, "discarded", || !reports(&asked).is_empty()).await;
     let report = &reports(&asked)[0];
     assert_eq!(
-        (report["status"].as_str(), report["detail"].as_str()),
-        (Some("discarded"), Some("discarded"))
+        (
+            report["status"].as_str(),
+            report["detail"].as_str(),
+            report["summary"].as_str()
+        ),
+        (
+            Some("discarded"),
+            Some("discarded"),
+            Some("Pull request closed on the code host.")
+        )
     );
     // Already closed: it is not closed again, and nothing is fetched or revised.
     assert_eq!(host.calls(), ["remove d1"]);
     assert!(ops_named(&asked, "revise").is_empty());
+}
+
+/// The store's list entry of a plan waiting for approval whose drafter never opened a pull request: no `prUrl`,
+/// only the branch it pushed.
+fn listed_plan_no_pr(branch: &str) -> Value {
+    json!({ "id": "d1", "status": "needs_person", "detail": "awaiting_approval", "titles": ["Gradual rollout"],
+        "branch": branch, "heldBy": Value::Null })
+}
+
+#[tokio::test]
+async fn a_plan_with_no_pull_request_whose_branch_is_gone_is_discarded() {
+    let taken = merging(json!({ "remaining": "x" }));
+    let (rig, asked, listed, host, _root) = rig_draft(taken, person(), vec![]).await;
+    let mut rig = rig;
+    listed
+        .drafts
+        .lock()
+        .unwrap()
+        .push(listed_plan_no_pr("retaskable/spec-d1"));
+    *host.branch_gone.lock().unwrap() = Some(true);
+    pass_until(&mut rig, "discarded", || !reports(&asked).is_empty()).await;
+    let report = &reports(&asked)[0];
+    assert_eq!(
+        (
+            report["status"].as_str(),
+            report["detail"].as_str(),
+            report["summary"].as_str()
+        ),
+        (
+            Some("discarded"),
+            Some("discarded"),
+            Some("Branch deleted on the code host, with no pull request.")
+        )
+    );
+    assert_eq!(*host.branches_checked.lock().unwrap(), ["retaskable/spec-d1"]);
+    assert_eq!(host.calls(), ["remove d1"]);
+    assert!(ops_named(&asked, "revise").is_empty());
+    assert!(host.looked.lock().unwrap().is_empty(), "no pull request to read");
+}
+
+#[tokio::test]
+async fn a_plan_with_no_pull_request_whose_branch_still_exists_is_left_alone() {
+    let taken = merging(json!({ "remaining": "x" }));
+    let (mut rig, asked, listed, host, _root) = rig_draft(taken, person(), vec![]).await;
+    listed
+        .drafts
+        .lock()
+        .unwrap()
+        .push(listed_plan_no_pr("retaskable/spec-d1"));
+    *host.branch_gone.lock().unwrap() = Some(false);
+    pass_until(&mut rig, "checked", || {
+        !host.branches_checked.lock().unwrap().is_empty()
+    })
+    .await;
+    quiet_passes(&mut rig).await;
+    assert!(ops_named(&asked, "draft_take").is_empty() && reports(&asked).is_empty());
+}
+
+#[tokio::test]
+async fn a_host_that_cant_tell_whether_a_branch_is_gone_leaves_the_plan_for_the_next_look() {
+    let taken = merging(json!({ "remaining": "x" }));
+    let (mut rig, asked, listed, host, _root) = rig_draft(taken, person(), vec![]).await;
+    listed
+        .drafts
+        .lock()
+        .unwrap()
+        .push(listed_plan_no_pr("retaskable/spec-d1"));
+    // `host.branch_gone` stays `None`: the fake host errors, same as a `gh`/`git` failure would.
+    pass_until(&mut rig, "checked", || {
+        !host.branches_checked.lock().unwrap().is_empty()
+    })
+    .await;
+    quiet_passes(&mut rig).await;
+    assert!(ops_named(&asked, "draft_take").is_empty() && reports(&asked).is_empty());
+}
+
+#[tokio::test]
+async fn a_plan_with_no_pull_request_and_no_branch_is_left_alone() {
+    let taken = merging(json!({ "remaining": "x" }));
+    let (mut rig, asked, listed, host, _root) = rig_draft(taken, person(), vec![]).await;
+    let mut plan = listed_plan_no_pr("unused");
+    plan["branch"] = Value::Null;
+    listed.drafts.lock().unwrap().push(plan);
+    pass_until(&mut rig, "asked", || !ops_named(&asked, "drafts").is_empty()).await;
+    quiet_passes(&mut rig).await;
+    assert!(
+        host.branches_checked.lock().unwrap().is_empty(),
+        "nothing to check with neither a pull request nor a branch"
+    );
+    assert!(ops_named(&asked, "draft_take").is_empty() && reports(&asked).is_empty());
 }
 
 #[tokio::test]

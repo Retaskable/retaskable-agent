@@ -44,6 +44,7 @@ Only the specs whose subject is the computer itself:
 - [idea-sort.md](idea-sort.md): sorting what the plus box sent (idea, bug or unsure, visible, split).
 - [testflight-restart-wait.md](testflight-restart-wait.md): a restart waits for a TestFlight build.
 - [small-agent-jobs.md](small-agent-jobs.md): usage recheck, keep awake, native app facts, no half emoji.
+- [agent/roblox-projects.md](agent/roblox-projects.md): Roblox projects: the scan, Rokit and Wally installs, the five checks and local Play with `rojo serve`.
 - [pools.md](pools.md): polling the pool for tasks (an item's whole chain) and reporting them.
 - [restart-and-self-update.md](restart-and-self-update.md): restart and self-update.
 

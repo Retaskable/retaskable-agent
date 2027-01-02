@@ -18,6 +18,34 @@ pub struct Cmd {
     pub code: i32,
     pub out: String,
     pub timed_out: bool,
+    /// Set when this computer's own side broke rather than the command running and the site answering: it never
+    /// spawned, the task that ran it panicked or was cancelled, or (`run_beating`) its dependencies couldn't be
+    /// installed. `act` reads this to tag the result `fault: "runner"` instead of a genuine failure
+    /// (docs/specs/rollout-on-server.md section 2, 2027-01-01).
+    pub runner_fault: Option<String>,
+}
+
+impl Cmd {
+    /// The command ran and told its own exit code and output: whatever that says, the site was asked.
+    pub(crate) fn ran(code: i32, out: String, timed_out: bool) -> Self {
+        Self {
+            code,
+            out,
+            timed_out,
+            runner_fault: None,
+        }
+    }
+
+    /// The command never ran, or never finished running: this computer's own fault, not the site's.
+    pub(crate) fn runner_failed(why: impl Into<String>) -> Self {
+        let why = why.into();
+        Self {
+            code: 1,
+            out: why.clone(),
+            timed_out: false,
+            runner_fault: Some(why),
+        }
+    }
 }
 
 pub trait Deps: Send + Sync {
@@ -102,21 +130,7 @@ impl Live {
     }
 
     async fn ready(&self) -> Result<(u64, String), String> {
-        let token = match access::current(&*self.access).await {
-            Ok(Some(t)) => t,
-            Ok(None) => return Err("this computer holds no link to the backlog store".into()),
-            Err(e) => return Err(format!("reading the backlog link: {e:#}")),
-        };
-        let mut cached = self.repo_id.lock().await;
-        if cached.is_none() {
-            *cached = Some(
-                crate::repo_id::lookup(&self.project.github_repo)
-                    .await
-                    .map_err(|u| u.why)?,
-            );
-        }
-        let repo = cached.ok_or_else(|| format!("gh couldn't say the id of {}", self.project.github_repo))?;
-        Ok((repo, token))
+        access::repo_and_token(&*self.access, &self.repo_id, &self.project.github_repo).await
     }
 
     fn repo(&self) -> PathBuf {
@@ -149,17 +163,12 @@ impl Deps for Live {
         let cwd = self.repo();
         let done = tokio::task::spawn_blocking(move || crate::proc::run_command_with_timeout(&command, &cwd, timeout));
         match done.await {
-            Ok(Ok((code, out, timed_out))) => Cmd { code, out, timed_out },
-            Ok(Err(e)) => Cmd {
-                code: -1,
-                out: format!("{e:#}"),
-                timed_out: false,
-            },
-            Err(e) => Cmd {
-                code: -1,
-                out: e.to_string(),
-                timed_out: false,
-            },
+            Ok(Ok((code, out, timed_out))) => Cmd::ran(code, out, timed_out),
+            // The command never spawned: this computer's own problem (a missing program or a bad shell), not the
+            // site's.
+            Ok(Err(e)) => Cmd::runner_failed(format!("{e:#}")),
+            // The blocking task panicked or was cancelled before the command could even run.
+            Err(e) => Cmd::runner_failed(e.to_string()),
         }
     }
 
@@ -167,19 +176,18 @@ impl Deps for Live {
         let cwd = self.repo();
         tokio::task::spawn_blocking(move || {
             use crate::proc;
-            if !proc::needs_npm_install(&cwd) {
-                return Ok(());
-            }
-            let install = proc::npm_install_command(&cwd);
-            match proc::run_command_with_timeout(install, &cwd, proc::NPM_INSTALL_TIMEOUT) {
-                Ok((_, _, true)) => Err(format!("`{install}` timed out")),
-                Ok((0, _, false)) => Ok(()),
-                Ok((code, out, false)) => {
-                    let line = proc::tail_lines(&out, 1);
-                    Err(format!("`{install}` failed ({code}): {}", line.trim()))
+            for install in proc::install_commands(&cwd) {
+                match proc::run_command_with_timeout(install, &cwd, proc::NPM_INSTALL_TIMEOUT) {
+                    Ok((_, _, true)) => return Err(format!("`{install}` timed out")),
+                    Ok((0, _, false)) => {}
+                    Ok((code, out, false)) => {
+                        let line = proc::tail_lines(&out, 1);
+                        return Err(format!("`{install}` failed ({code}): {}", line.trim()));
+                    }
+                    Err(e) => return Err(format!("`{install}`: {e:#}")),
                 }
-                Err(e) => Err(format!("`{install}`: {e:#}")),
             }
+            Ok(())
         })
         .await
         .map_err(|e| e.to_string())?

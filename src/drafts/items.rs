@@ -109,6 +109,35 @@ pub fn checked_items(raw: &[RawItem], revises: Option<&str>, derive: bool) -> Ve
     out
 }
 
+/// Why each of the drafter's `items` didn't check out, in order (mirrors [`checked_items`]'s reasons): its id isn't a
+/// readable slug, it has no title, it is the item the plan revises, or its id repeats an earlier item's. Empty when
+/// every item checked out. Used to tell the drafter, and a person, why a plan that named items got none of them kept.
+pub fn item_problems(raw: &[RawItem], revises: Option<&str>) -> Vec<String> {
+    let mut seen: Vec<&str> = Vec::new();
+    let mut out = Vec::new();
+    for (n, r) in raw.iter().enumerate() {
+        let id = r.id.as_deref().unwrap_or("").trim();
+        let title = r.title.as_deref().unwrap_or("").trim();
+        let label = if id.is_empty() {
+            format!("item {}", n + 1)
+        } else {
+            format!("`{id}`")
+        };
+        if !is_item_id(id) {
+            out.push(format!("{label}: its id isn't a readable slug"));
+        } else if title.is_empty() {
+            out.push(format!("{label}: it has no title"));
+        } else if Some(id) == revises {
+            out.push(format!("{label}: it is the item the plan revises"));
+        } else if seen.contains(&id) {
+            out.push(format!("{label}: its id repeats an earlier item"));
+        } else {
+            seen.push(id);
+        }
+    }
+    out
+}
+
 /// `withDerivedChecking` (shared/changeTier.ts): the plan's tier as a default for each item the drafter left without a `checking`
 /// call. `tryfirst` and `needsyou` are `manual` (a person's Looks good before it merges), with the tier's reasons as the why
 /// (at most 200 characters); `routine` leaves it unset, so the project's `playtests` setting governs. An item the drafter did

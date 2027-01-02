@@ -321,6 +321,9 @@ pub struct ProjectLoop {
     pub(super) owed_wait: std::time::Duration,
     /// The stopped items a triager is looking into or about to (`claudeOnIt`), in memory only.
     pub(super) triaging: std::collections::BTreeSet<String>,
+    /// The stopped items whose triage job has ended, with its task, until the store has taken the job's end (it has
+    /// applied the answer by then): they stay `claudeOnIt` so no report shows them stopped in between.
+    pub(super) triage_ended: std::collections::BTreeMap<String, String>,
     /// Items whose entry in `continuing` or `starting_over` is Claude's decision, not a person's (06.9 bullet 17).
     pub(super) claude_pending: std::collections::BTreeSet<String>,
     /// The chat's asks, waiting and running (`asks.rs`).
@@ -462,6 +465,7 @@ impl ProjectLoop {
             landing: super::land::Landing::with_revisions(revisions),
             triaging: Default::default(),
             claude_pending: Default::default(),
+            triage_ended: Default::default(),
             asks: Default::default(),
             take_overs: Default::default(),
             own_items: Default::default(),
@@ -726,6 +730,23 @@ impl ProjectLoop {
                 ..Default::default()
             }),
         );
+    }
+
+    /// Keeps `status` (by id) fresh from the latest backlog read, for every item the store lists, not only a
+    /// leased one: [`Self::stop_held_pieces`] needs a run's item looked up by id to see `held` the same pass
+    /// the store reports it, not only at the lifecycle points (`take_lease` and the like) that already write
+    /// one in. Only `status` is copied over: a tracked item can carry fields (`pr_url` and the like) this
+    /// pass's backlog read doesn't echo back yet, and those stay as this computer already has them. An item
+    /// not yet tracked is inserted whole, since there's nothing of its own to keep.
+    pub(super) fn refresh_items(&mut self, items: &[Item]) {
+        for item in items {
+            match self.items.get_mut(&item.id) {
+                Some(tracked) => tracked.status = item.status,
+                None => {
+                    self.items.insert(item.id.clone(), item.clone());
+                }
+            }
+        }
     }
 
     /// Writes the item's run into its record: its state now, `lane`, its branch and slice, `session` and

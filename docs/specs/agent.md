@@ -31,6 +31,8 @@ This spec is split: each section below is its own file in [agent/](agent/). Read
 
 - [agent/04-architecture.md](agent/04-architecture.md): 4.1 Lanes: parallel work without the disk cost · 4.2 Sandbox: agents in, game runs out
 
+- [agent/roblox-projects.md](agent/roblox-projects.md): Roblox projects: scan, install before checks, the five checks, local Play
+
 ## 5. Item lifecycle
 
 - [agent/05-item-lifecycle.md](agent/05-item-lifecycle.md)

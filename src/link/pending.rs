@@ -7,6 +7,8 @@ use std::time::Duration;
 
 use tokio::sync::watch;
 
+use serde_json::json;
+
 use super::{BACKLOG_TARGET, CLOUD_TARGET, DeviceCode, Link, LinkTarget, TokenStore, machine_info};
 use crate::env::Env;
 
@@ -169,7 +171,12 @@ impl Links {
     }
 
     /// [`start`](Self::start) for retaskable.com or, with `BACKLOG_TARGET`, the shared backlog store (which the tray
-    /// also shows under "Waiting for you"). With `then_backlog`, a link that succeeds goes on to the store's.
+    /// also shows under "Waiting for you"). With `then_backlog` naming a store not yet linked, a `CLOUD_TARGET` link
+    /// asks it for its own code first and folds it into retaskable.com's own code request as `backlogUserCode`
+    /// (installers/04-every-agent-on-the-shared-backlog-shared.md section 4.2, "one press"): approving the one
+    /// retaskable.com page links the store too, with no second page. Only when the store can't be asked for a code
+    /// at all, or its half isn't approved once retaskable.com's is, does this fall back to the old, separate flow
+    /// and page for the store, started once retaskable.com's link succeeds.
     pub fn start_flow(&self, url: &str, target: LinkTarget, opts: StartOpts) -> bool {
         let backlog = target.device_path == BACKLOG_TARGET.device_path;
         {
@@ -183,65 +190,191 @@ impl Links {
             state.done.remove(url);
         }
         self.notify();
+        let one_press = (!backlog)
+            .then(|| opts.then_backlog.clone())
+            .flatten()
+            .filter(|next| !matches!(self.0.store.get(next), Ok(Some(_))));
         let (links, url) = (self.clone(), url.to_string());
         tokio::spawn(async move {
-            let flow = Link {
-                http: links.0.http.clone(),
-                store: links.0.store.as_ref(),
-                machine: links.0.machine.clone(),
-                target,
-                second: links.0.second,
-            };
-            let shown = |code: &DeviceCode| {
-                let waiting = Waiting {
-                    user_code: code.user_code.clone(),
-                    page_url: code.verification_uri_complete.clone(),
-                };
-                links.0.state.lock().unwrap().clouds.insert(url.clone(), Some(waiting));
-                if backlog {
-                    links.0.state.lock().unwrap().backlog =
-                        Some(BacklogWaiting::approve(&code.verification_uri_complete));
-                }
-                links.notify();
-                if !opts.open_browser {
-                    return;
-                }
-                if let Err(e) = (links.0.opener)(&code.verification_uri_complete) {
-                    tracing::warn!("couldn't open the link page for {url}: {e:#}");
-                }
-            };
-            let result = flow.run(&url, shown).await;
-            let outcome = match &result {
-                Ok(id) => {
-                    tracing::info!("Linked to {url} as agent {id}.");
-                    Outcome::Linked
-                }
-                Err(e) => {
-                    tracing::warn!("Couldn't link to {url}: {e:#}");
-                    Outcome::Failed(format!("{e:#}"))
-                }
-            };
-            {
-                let mut state = links.0.state.lock().unwrap();
-                state.clouds.remove(&url);
-                state.done.insert(url.clone(), outcome);
-                if backlog {
-                    state.backlog = None;
-                }
+            if let Some(backlog_url) = one_press {
+                run_one_press(links, url, backlog_url, opts).await;
+                return;
             }
-            links.notify();
-            if let (true, Some(next)) = (result.is_ok(), opts.then_backlog.as_deref()) {
-                crate::backlog::clear_unlinked_on_site();
-                if !matches!(links.0.store.get(next), Ok(Some(_))) {
-                    let then = StartOpts {
-                        then_backlog: None,
-                        ..opts
-                    };
-                    links.start_flow(next, BACKLOG_TARGET, then);
-                }
-            }
+            run_single(links, url, target, opts, backlog).await;
         });
         true
+    }
+}
+
+/// The plain, single-target flow ([`Links::start_flow`] without a one-press combination): shows and, when asked,
+/// opens its own page, then polls until it is approved, denied or expires. On success with `then_backlog` naming a
+/// store not yet linked, starts that store's own flow next (the old, separate two-page behaviour, also how a
+/// one-press attempt falls back when the store's half doesn't come through).
+async fn run_single(links: Links, url: String, target: LinkTarget, opts: StartOpts, backlog: bool) {
+    let flow = Link {
+        http: links.0.http.clone(),
+        store: links.0.store.as_ref(),
+        machine: links.0.machine.clone(),
+        target,
+        second: links.0.second,
+    };
+    let shown = |code: &DeviceCode| show_code(&links, &url, backlog, opts.open_browser, code);
+    let result = flow.run(&url, shown).await;
+    finish(&links, &url, backlog, result, opts);
+}
+
+/// One press (installers/04 section 4.2): asks the backlog store for its own code, folds it into retaskable.com's
+/// own code request, shows only retaskable.com's page, and polls both at once. The backlog's `user_code` is never
+/// carried on the approval page or a query string — only in this one direct, outbound request, so nothing a
+/// browser shows or a crafted link could carry is ever trusted for which machine's backlog code a press approves.
+async fn run_one_press(links: Links, cloud_url: String, backlog_url: String, opts: StartOpts) {
+    // Reserves the store's own row too (the settings page's separate "Link to backlog" button reads it the same
+    // way as a standalone flow's), so a press of that button can't race this request with one of its own.
+    if !reserve_row(&links, &backlog_url) {
+        run_single(links, cloud_url, CLOUD_TARGET, opts, false).await;
+        return;
+    }
+    links.notify();
+    let release_backlog_row = |links: &Links| {
+        links.0.state.lock().unwrap().clouds.remove(&backlog_url);
+        links.notify();
+    };
+    let backlog_flow = Link {
+        http: links.0.http.clone(),
+        store: links.0.store.as_ref(),
+        machine: links.0.machine.clone(),
+        target: BACKLOG_TARGET,
+        second: links.0.second,
+    };
+    // The store can't be asked for a code at all: a plain, cloud-only flow, same as without one-press.
+    let Ok((backlog_device_code, backlog_interval, backlog_code)) =
+        backlog_flow.request_code(&backlog_url, &links.0.machine).await
+    else {
+        release_backlog_row(&links);
+        run_single(links, cloud_url, CLOUD_TARGET, opts, false).await;
+        return;
+    };
+    let mut cloud_body = links.0.machine.clone();
+    if let Some(body) = cloud_body.as_object_mut() {
+        body.insert("backlogUserCode".into(), json!(backlog_code.user_code));
+    }
+    let cloud_flow = Link {
+        http: links.0.http.clone(),
+        store: links.0.store.as_ref(),
+        machine: cloud_body.clone(),
+        target: CLOUD_TARGET,
+        second: links.0.second,
+    };
+    let (cloud_device_code, cloud_interval, cloud_code) = match cloud_flow.request_code(&cloud_url, &cloud_body).await {
+        Ok(v) => v,
+        Err(e) => {
+            release_backlog_row(&links);
+            finish(&links, &cloud_url, false, Err(e), opts);
+            return;
+        }
+    };
+    show_code(&links, &cloud_url, false, opts.open_browser, &cloud_code);
+    // Polled side by side, each shown the moment its own result is known: retaskable.com's own Custom row must not
+    // wait on the backlog's poll (never shown, and so possibly still pending indefinitely) before saying denied or
+    // expired, nor the other way around. Only the fallback below waits for both.
+    let cloud_poll = cloud_flow.poll(&cloud_url, &cloud_device_code, cloud_interval);
+    let backlog_poll = backlog_flow.poll(&backlog_url, &backlog_device_code, backlog_interval);
+    tokio::pin!(cloud_poll, backlog_poll);
+    let (mut cloud_ok, mut backlog_result) = (None, None);
+    while cloud_ok.is_none() || backlog_result.is_none() {
+        tokio::select! {
+            result = &mut cloud_poll, if cloud_ok.is_none() => {
+                cloud_ok = Some(result.is_ok());
+                finish(&links, &cloud_url, false, result, StartOpts::default());
+            }
+            result = &mut backlog_poll, if backlog_result.is_none() => {
+                release_backlog_row(&links);
+                backlog_result = Some(result);
+            }
+        }
+    }
+    // Only once retaskable.com's own approval is known to have gone through does a denied or expired backlog half
+    // fall back to the old, separate flow and page for it — never on a press that was itself denied or left to
+    // expire, which falls back to nothing at all.
+    if let (Some(true), Some(Err(e))) = (cloud_ok, backlog_result) {
+        tracing::warn!("One press didn't link the shared backlog: {e:#}");
+        links.start_flow(
+            &backlog_url,
+            BACKLOG_TARGET,
+            StartOpts {
+                open_browser: opts.open_browser,
+                then_backlog: None,
+            },
+        );
+    }
+}
+
+/// Claims `url`'s row for a flow not yet under [`Links::start_flow`] itself (one-press's own backlog request):
+/// false when one is already under way there.
+fn reserve_row(links: &Links, url: &str) -> bool {
+    let mut state = links.0.state.lock().unwrap();
+    if state.clouds.contains_key(url) {
+        return false;
+    }
+    state.clouds.insert(url.to_string(), None);
+    true
+}
+
+/// Records a waiting code, as `on_code` did inline before [`run_single`]/[`run_one_press`] split it out.
+fn show_code(links: &Links, url: &str, backlog: bool, open_browser: bool, code: &DeviceCode) {
+    let waiting = Waiting {
+        user_code: code.user_code.clone(),
+        page_url: code.verification_uri_complete.clone(),
+    };
+    links
+        .0
+        .state
+        .lock()
+        .unwrap()
+        .clouds
+        .insert(url.to_string(), Some(waiting));
+    if backlog {
+        links.0.state.lock().unwrap().backlog = Some(BacklogWaiting::approve(&code.verification_uri_complete));
+    }
+    links.notify();
+    if !open_browser {
+        return;
+    }
+    if let Err(e) = (links.0.opener)(&code.verification_uri_complete) {
+        tracing::warn!("couldn't open the link page for {url}: {e:#}");
+    }
+}
+
+/// Records how a flow to `url` ended, as the tail of [`Links::start_flow`] did before the one-press split.
+fn finish(links: &Links, url: &str, backlog: bool, result: anyhow::Result<u64>, opts: StartOpts) {
+    let outcome = match &result {
+        Ok(id) => {
+            tracing::info!("Linked to {url} as agent {id}.");
+            Outcome::Linked
+        }
+        Err(e) => {
+            tracing::warn!("Couldn't link to {url}: {e:#}");
+            Outcome::Failed(format!("{e:#}"))
+        }
+    };
+    {
+        let mut state = links.0.state.lock().unwrap();
+        state.clouds.remove(url);
+        state.done.insert(url.to_string(), outcome);
+        if backlog {
+            state.backlog = None;
+        }
+    }
+    links.notify();
+    if let (true, Some(next)) = (result.is_ok(), opts.then_backlog.as_deref()) {
+        crate::backlog::clear_unlinked_on_site();
+        if !matches!(links.0.store.get(next), Ok(Some(_))) {
+            let then = StartOpts {
+                then_backlog: None,
+                ..opts
+            };
+            links.start_flow(next, BACKLOG_TARGET, then);
+        }
     }
 }
 

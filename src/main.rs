@@ -390,17 +390,13 @@ async fn serve(args: ServeArgs<'_>, env: &Env) -> Result<()> {
             move |project| work.wake(project),
         );
     }
-    // docs/specs/docker.md section 8: a new computer comes up paused, until someone resumes it.
-    let ids: Vec<String> = view.projects.iter().map(|p| p.id.clone()).collect();
-    retaskable_agent::start_paused::apply(dir, env, &ids, |project, why| {
-        view.paused.set(project, Some(why.to_string()));
-    });
+    // A project is added, and a computer comes up, working: nothing pauses it (docs/specs/agent-settings.md section 3.4).
     let old_local: Vec<(String, bool)> = cfg
         .projects
         .iter()
         .map(|p| (p.id_or_derived(), config::was_local(dir, env, p.engines.as_ref())))
         .collect();
-    retaskable_agent::start_paused::hold_old_local(&old_local, &view.paused);
+    let old_engine_hold = retaskable_agent::start_paused::old_local_holds(&old_local);
     let http = retaskable_agent::http_client::build(Duration::from_secs(30));
     let cloud_urls = link::cloud_urls(cfg, env, build);
     let updater_slot = runtime::UpdaterSlot::default();
@@ -440,6 +436,18 @@ async fn serve(args: ServeArgs<'_>, env: &Env) -> Result<()> {
     if let Ok(own) = link::cloud_url(cfg, env, build) {
         view.item_commands.organisations.set_primary(&own);
     }
+    // Every store call carries a short-lived access token, swapped for the refresh token (link.ts `DeviceTokens`).
+    // Built and set as the STORE slot's primary here, before `link_clouds` runs: programs.md "One approval mints
+    // every program's sibling link" reuses this same live token through `view.item_commands.store.get()` to mint
+    // the Chat Agent's and CI runner's own sibling links, and must never race it with a second, independent
+    // refresher of the same rotating refresh token.
+    let store_tokens = Arc::new(link::DeviceTokens::new(
+        backlog::url(env),
+        link::BACKLOG_TARGET,
+        keychain.clone(),
+        retaskable_agent::http_client::build(Duration::from_secs(30)),
+    ));
+    view.item_commands.store.set_primary(store_tokens.clone());
     let connectors = link_clouds(&cloud_urls, &keychain, &http, &view, &exit, dir, version, env, &links);
     // Every one of the owner's projects is a stub here until it is cloned (eligible.rs).
     retaskable_agent::eligible::spawn(
@@ -481,14 +489,6 @@ async fn serve(args: ServeArgs<'_>, env: &Env) -> Result<()> {
         })
         .collect();
     let bug_version = connector::bug_link::bug_version(build, version, &std::env::current_dir().unwrap_or_default());
-    // Every store call carries a short-lived access token, swapped for the refresh token (link.ts `DeviceTokens`).
-    let store_tokens = Arc::new(link::DeviceTokens::new(
-        backlog::url(env),
-        link::BACKLOG_TARGET,
-        keychain.clone(),
-        retaskable_agent::http_client::build(Duration::from_secs(30)),
-    ));
-    view.item_commands.store.set_primary(store_tokens.clone());
     let access: Arc<dyn backlog::access::AccessTokens> = store_tokens.clone();
     let mode = orchestrator::driver::OrchestratorMode::read_and_log(env, is_release);
     let mode = orchestrator::driver::effective_mode(mode, &guard).await;
@@ -511,8 +511,6 @@ async fn serve(args: ServeArgs<'_>, env: &Env) -> Result<()> {
         poll_every: std::time::Duration::from_secs(config::poll_interval_sec(cfg, env).into()),
         backlog_url: &backlog::url(env),
         access: &access,
-        paused: &view.paused,
-        store_paused: &view.store_paused,
         item_commands: &view.item_commands,
         work: &view.work,
         live: &live,
@@ -526,6 +524,7 @@ async fn serve(args: ServeArgs<'_>, env: &Env) -> Result<()> {
             .unwrap_or_default(),
         tags: tag_list.clone(),
         expert_only: expert_only.clone(),
+        old_engine_hold: old_engine_hold.clone(),
         env: env.clone(),
         engine_choice: config::engine_choice(cfg, env),
         cursor_models: config::cursor_models(cfg, env),
@@ -603,7 +602,6 @@ async fn serve(args: ServeArgs<'_>, env: &Env) -> Result<()> {
                 env.clone(),
                 config::cursor_models(cfg, env),
                 cfg.machine.budget.daily_usd,
-                view.clone(),
             ) as Arc<dyn orchestrator::driver::AskHost>
         }),
         experts: acts.then(|| {
@@ -633,12 +631,11 @@ async fn serve(args: ServeArgs<'_>, env: &Env) -> Result<()> {
         projects: &cfg.projects,
         backlog_url: &backlog::url(env),
         access: &access,
-        paused: &view.paused,
-        store_paused: &view.store_paused,
         item_commands: &view.item_commands,
         machine: link::machine_name(env),
         runners: &runners,
         expert_only: &expert_only,
+        env,
     });
     // deploy-requests.md section 3.2: starts only for a kind this computer can run.
     retaskable_agent::deploy_requests::spawn_all(retaskable_agent::deploy_requests::SpawnArgs {
@@ -646,8 +643,6 @@ async fn serve(args: ServeArgs<'_>, env: &Env) -> Result<()> {
         projects: &cfg.projects,
         backlog_url: &backlog::url(env),
         access: &access,
-        paused: &view.paused,
-        store_paused: &view.store_paused,
         machine: link::machine_name(env),
         wakes: &view.work,
     });

@@ -14,8 +14,6 @@ pub enum Action {
     Stop {
         lane: u32,
     },
-    Pause,
-    Resume,
     Retry {
         id: String,
     },
@@ -49,7 +47,7 @@ pub fn assistant_result_schema() -> Value {
             "actions": { "type": "array", "items": {
                 "type": "object",
                 "properties": {
-                    "type": { "enum": ["play", "stop", "pause", "resume", "retry", "skip", "draft_spec"] },
+                    "type": { "enum": ["play", "stop", "retry", "skip", "draft_spec"] },
                     "lane": { "type": "integer", "minimum": 0 },
                     "itemId": { "type": "string" },
                     "request": { "type": "string" },
@@ -86,8 +84,6 @@ pub fn to_action(v: &Value) -> Result<Action, String> {
     match name {
         "play" => Ok(Action::Play { lane: lane()? }),
         "stop" => Ok(Action::Stop { lane: lane()? }),
-        "pause" => Ok(Action::Pause),
-        "resume" => Ok(Action::Resume),
         "retry" => Ok(Action::Retry { id: id()? }),
         "skip" => Ok(Action::Skip { id: id()? }),
         "draft_spec" => {
@@ -148,8 +144,6 @@ mod tests {
     fn simple_actions() {
         assert_eq!(ok(json!({ "type": "play", "lane": 0 })), Action::Play { lane: 0 });
         assert_eq!(ok(json!({ "type": "stop", "lane": 2 })), Action::Stop { lane: 2 });
-        assert_eq!(ok(json!({ "type": "pause" })), Action::Pause);
-        assert_eq!(ok(json!({ "type": "resume" })), Action::Resume);
         assert_eq!(
             ok(json!({ "type": "retry", "itemId": "a" })),
             Action::Retry { id: "a".into() }
@@ -174,6 +168,14 @@ mod tests {
         assert!(why(json!({ "type": "deploy" })).contains("deploy"));
         assert!(why(json!({ "lane": 1 })).contains("type"));
         assert!(why(json!("play")).contains("type"));
+    }
+
+    /// There is no pause any more (docs/specs/agent/07-orchestrator-loop.md's `[Decided]` note): the assistant can
+    /// no longer tell the agent to pause or resume a project, and a `pause`/`resume` action is just unknown now.
+    #[test]
+    fn pause_and_resume_are_no_longer_actions() {
+        assert!(why(json!({ "type": "pause" })).contains("pause"));
+        assert!(why(json!({ "type": "resume" })).contains("resume"));
     }
 
     fn draft(extra: Value) -> Action {
@@ -277,8 +279,9 @@ mod tests {
         );
         let r = parse_assistant_result(&raw).unwrap();
         assert_eq!(r.answer, "On it.");
-        assert_eq!(r.actions.len(), 2);
-        assert_eq!(r.dropped.len(), 1);
+        // "pause" is not a known action any more (the computer pause is gone): it drops like "dance".
+        assert_eq!(r.actions.len(), 1);
+        assert_eq!(r.dropped.len(), 2);
         assert!(parse_assistant_result(&json!({ "actions": [] })).is_none());
     }
 }

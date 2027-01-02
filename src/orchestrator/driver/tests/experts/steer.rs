@@ -1,12 +1,6 @@
 //! A message sent while a turn runs: written to its open input and taken as it works, or left for the next turn.
 use super::*;
 
-fn notes(x: &Ex) -> Vec<String> {
-    (x.st.args("report").iter())
-        .filter_map(|n| n["note"].as_str().map(String::from))
-        .collect()
-}
-
 fn queued(x: &Ex) -> usize {
     x.expert(ID)
         .and_then(|e| e["queue"].as_array().map(Vec::len))

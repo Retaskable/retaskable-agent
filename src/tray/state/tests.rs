@@ -13,7 +13,6 @@ fn cloud(name: &str, link: LinkState) -> CloudInput {
 pub(crate) fn input(clouds: Vec<CloudInput>) -> TrayInput {
     TrayInput {
         clouds,
-        all_paused: false,
         sessions: 0,
         has_project: true,
         exit: Exit::None,
@@ -24,7 +23,6 @@ pub(crate) fn input(clouds: Vec<CloudInput>) -> TrayInput {
         signing_in: None,
         attention: None,
         spend: None,
-        resumes_in: None,
         work: vec![],
     }
 }
@@ -93,11 +91,6 @@ fn tooltip_forms() {
         tooltip(&i),
         "Retaskable · Production: connected · Local: waiting: WXYZ-2345"
     );
-    i.all_paused = true;
-    assert_eq!(
-        tooltip(&i),
-        "Retaskable · Production: connected · Local: waiting: WXYZ-2345 · Paused"
-    );
     i.backlog = Some(BacklogWait {
         host: "store.example".into(),
         link_page: None,
@@ -105,7 +98,7 @@ fn tooltip_forms() {
     });
     assert_eq!(
         tooltip(&i),
-        "Retaskable · Production: connected · Local: waiting: WXYZ-2345 · Paused · 1 waiting for you"
+        "Retaskable · Production: connected · Local: waiting: WXYZ-2345 · 1 waiting for you"
     );
 }
 
@@ -134,8 +127,6 @@ fn status_line_variants() {
     i.sessions = 2;
     assert_eq!(status_line(&i), "Retaskable · working on 2 things");
     i.sessions = 0;
-    i.all_paused = true;
-    assert_eq!(status_line(&i), "Retaskable · paused");
     i.has_project = false;
     assert_eq!(status_line(&i), "Retaskable · no project set up yet");
     i.sessions = 2;
@@ -168,10 +159,9 @@ fn restarted_ends_the_line_for_ten_minutes() {
     i.sessions = 2;
     assert_eq!(status_line(&i), "Retaskable · working on 2 things · restarted at 14:05");
     i.sessions = 0;
-    i.all_paused = true;
-    assert_eq!(status_line(&i), "Retaskable · paused · restarted at 14:05");
+    assert_eq!(status_line(&i), "Retaskable · idle · restarted at 14:05");
     i.exit = at(600);
-    assert_eq!(status_line(&i), "Retaskable · paused");
+    assert_eq!(status_line(&i), "Retaskable · idle");
 }
 
 #[test]
@@ -221,18 +211,6 @@ fn attention_turns_the_icon_offline_and_shows_in_the_tooltip_and_status_line() {
         status_line(&i),
         "Retaskable · needs attention: Can't reach the shared backlog right now"
     );
-}
-
-#[test]
-fn a_timed_pause_says_when_work_comes_back() {
-    let mut i = input(vec![]);
-    i.all_paused = true;
-    i.resumes_in = Some(Duration::from_secs(42 * 60 - 10));
-    assert_eq!(status_line(&i), "Retaskable · paused · back in 42 min");
-    i.resumes_in = Some(Duration::from_secs(3600));
-    assert_eq!(status_line(&i), "Retaskable · paused · back in 1 h");
-    assert_eq!(duration_words(Duration::from_secs(3900)), "1 h 5 min");
-    assert_eq!(duration_words(Duration::ZERO), "1 min");
 }
 
 #[test]

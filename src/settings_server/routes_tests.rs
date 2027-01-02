@@ -10,11 +10,11 @@ use std::path::{Path, PathBuf};
 /// page, saves a token, as a saved setting does. They run no program and send it nothing. The `/api/projects`
 /// routes (agent-settings.md section 4.7, **[Decided 2026-11-16]**) are **Add project**: three reads (the projects
 /// added and where an add is, the person's GitHub owners, an owner's repos) and one POST that is a settings change, not
-/// a command: it clones a repo this person picked, writes its entry into `config.json` and starts it paused. Behind the
+/// a command: it clones a repo this person picked, writes its entry into `config.json` and starts it working. Behind the
 /// session, CSRF, Origin, Host and this-computer checks; it runs no program and sends none anything. A fifth,
-/// `POST /api/projects/{id}/paused` `{ paused }`, is **Pause / Resume** of this computer's work on a project: a setting
-/// (this computer's pause, as the site's `pause`/`resume` with `computer: true` set it), named as one, with the same
-/// checks. It starts no work and stops none directly: the next pass reads the pause.
+/// `POST /api/projects/{id}/start`, is **Start** (agent-settings.md section 4.9, **[Decided]**, docs/specs/agent/07-orchestrator-loop.md):
+/// cloning a project that is still only a stub, the same setting kind, with the same checks. There is no pause any
+/// more: un-approving the item on retaskable.com is how work on it is held.
 ///
 /// The setup wizard's routes (docs/specs/setup-wizard.md section 3): `GET /api/wizard` reads, `POST /api/wizard/github` and
 /// `/claude` save a token (a secret, as `POST /api/settings` does, then check it), `POST /api/wizard/ci` is the CI
@@ -51,7 +51,7 @@ const ALLOWED: [&str; 37] = [
     "GET /api/projects/owners",
     "GET /api/projects/repos",
     "GET /api/testflight",
-    "POST /api/projects/{id}/paused",
+    "POST /api/projects/{id}/start",
     "GET /api/wizard",
     "GET /api/wizard/backlog",
     "GET /api/wizard/projects",
@@ -80,6 +80,12 @@ const CI_ALLOWED: [&str; 6] = [
 /// The one route that makes the code agent itself do something: it exits so its supervisor starts it again, to apply a
 /// saved port. It acts on the process serving the page and on nothing else, and it is not new. No route may do more.
 const SELF_RESTART: &str = "POST /api/settings/restart";
+
+/// Start (agent-settings.md section 4.9, docs/specs/agent/07-orchestrator-loop.md): clones a project that is still
+/// only a stub and begins it working, the same settings-change kind as Add project. Its path has "start" in it for
+/// the person reading the button, not because it carries a command: nothing here tells an already-running session
+/// what to do.
+const PROJECT_START: &str = "POST /api/projects/{id}/start";
 
 /// Words in a path that mean "do this", not "this setting".
 const COMMAND_WORDS: [&str; 12] = [
@@ -195,7 +201,11 @@ fn the_ci_runners_port_serves_only_its_page_sign_in_the_programs_panel_and_healt
 
 #[test]
 fn no_route_is_named_like_a_command() {
-    for route in ALLOWED.iter().chain(&CI_ALLOWED).filter(|r| **r != SELF_RESTART) {
+    for route in ALLOWED
+        .iter()
+        .chain(&CI_ALLOWED)
+        .filter(|r| **r != SELF_RESTART && **r != PROJECT_START)
+    {
         let path = route.split_once(' ').unwrap().1;
         for word in COMMAND_WORDS {
             assert!(

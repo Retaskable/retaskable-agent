@@ -4,7 +4,7 @@
 //! sleeps: a hook on origin's upload-pack moves the dev branch after the restart's `ls-remote` and before its push.
 use super::*;
 use crate::backlog::ItemStatus;
-use crate::test_support::{git, repo_with_origin, run as run_git, write_executable};
+use crate::test_support::{commit_file, git, repo_with_origin, run as run_git, write_executable};
 use std::path::PathBuf;
 
 /// Both halves, as the driver runs them with the merge turn held between: the warning, or none.
@@ -28,12 +28,6 @@ struct Fx {
     dev: String,
     main: String,
     spare: String,
-}
-
-fn commit(repo: &Path, name: &str) {
-    std::fs::write(repo.join(name), name).unwrap();
-    run_git(git(repo).args(["add", name]));
-    run_git(git(repo).args(["commit", "--quiet", "-m", name]));
 }
 
 fn sha_in(dir: &Path, rev: &str) -> String {
@@ -99,14 +93,14 @@ fn fx() -> Fx {
     let root = tempfile::tempdir().unwrap();
     let repo = repo_with_origin(root.path());
     run_git(git(&repo).args(["checkout", "--quiet", "-b", "dev"]));
-    commit(&repo, "a.txt");
-    commit(&repo, "b.txt");
+    commit_file(&repo, "a.txt", "a.txt");
+    commit_file(&repo, "b.txt", "b.txt");
     run_git(git(&repo).args(["push", "--quiet", "origin", "dev"]));
-    commit(&repo, "late.txt");
+    commit_file(&repo, "late.txt", "late.txt");
     run_git(git(&repo).args(["push", "--quiet", "origin", "dev:spare"]));
     run_git(git(&repo).args(["reset", "--quiet", "--hard", "HEAD~1"]));
     run_git(git(&repo).args(["checkout", "--quiet", "main"]));
-    commit(&repo, "m.txt");
+    commit_file(&repo, "m.txt", "m.txt");
     run_git(git(&repo).args(["push", "--quiet", "origin", "main"]));
     let origin = root.path().join("origin.git");
     let (dev, main, spare) = (

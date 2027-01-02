@@ -54,7 +54,6 @@ pub struct StateSummary {
     pub lanes: Vec<StateLane>,
     pub drafts: Vec<StateDraft>,
     pub status: String,
-    pub paused_reason: Option<String>,
     pub spent_today_usd: f64,
     pub daily_usd: f64,
 }
@@ -171,11 +170,10 @@ fn state_text(s: &StateSummary) -> String {
         Some(id) => format!("Where it was asked: on the page of item {id}"),
         None => "Where it was asked: the main chat".to_string(),
     };
-    let paused = s.paused_reason.as_ref().map_or(String::new(), |r| format!(" ({r})"));
     [
         asked,
         format!(
-            "Status: {}{paused}. Spent today: ${:.2} of ${}.",
+            "Status: {}. Spent today: ${:.2} of ${}.",
             s.status, s.spent_today_usd, s.daily_usd
         ),
         format!("Items:\n{}", if items.is_empty() { "(none yet)" } else { &items }),

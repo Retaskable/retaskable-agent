@@ -112,7 +112,10 @@ impl Drop for WorkGuard {
 /// say-so (`intentCan`). The default holds nothing back, for a kind that starts no work.
 #[derive(Clone, Default)]
 pub struct Gates {
-    /// This computer's or the store's pause on the project.
+    /// This computer holds all its work on the project for now (expert-only, or an old `local` engine with none
+    /// picked since; [`crate::orchestrator::driver::Machine::paused`]). Not the removed computer pause: that is gone,
+    /// and a held item or an unapproved draft is simply never claimed, with no gate here. Never reported to
+    /// `intent_seen` ([`Gates::block`]): the site's `INTENT_BLOCKS` has no word for it.
     pub paused: bool,
     /// Claude Code was found signed out here.
     pub signed_out: bool,
@@ -149,15 +152,12 @@ impl Gates {
         (starts_work && (self.paused || self.work.running() >= MAX_WORK_ROWS)) || (runs_session && self.signed_out)
     }
 
-    /// Why this computer takes no work: paused, then signed out of Claude, then out of Claude time; nothing when free
-    /// (`intentBlock` in the TS agent).
+    /// Why this computer takes no work: signed out of Claude, then out of Claude time; nothing when free, and nothing
+    /// for a held computer either (`intentBlock` in the TS agent once kept `paused`; the site's `INTENT_BLOCKS` no
+    /// longer has it, so a computer that holds all its work for now, `Gates::paused`, simply says nothing here, the
+    /// same as free. The hold itself still leaves the row unclaimed, in [`Gates::holds`]).
     pub fn block(&self) -> Block {
-        if self.paused {
-            Block {
-                why: Some("paused"),
-                until_ms: None,
-            }
-        } else if self.signed_out {
+        if self.signed_out {
             Block {
                 why: Some("signed_out"),
                 until_ms: None,

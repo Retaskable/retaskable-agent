@@ -62,24 +62,14 @@ fn parse_numstat(numstat: &str) -> Vec<FileLines> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::test_support::{git, repo_with_origin, run as run_git};
-
-    fn commit(repo: &Path, file: &str, contents: &str) {
-        let path = repo.join(file);
-        if let Some(parent) = path.parent() {
-            std::fs::create_dir_all(parent).unwrap();
-        }
-        std::fs::write(&path, contents).unwrap();
-        run_git(git(repo).args(["add", file]));
-        run_git(git(repo).args(["commit", "--quiet", "-m", file]));
-    }
+    use crate::test_support::{commit_file, repo_with_origin};
 
     #[test]
     fn diff_info_counts_each_files_added_and_deleted_lines_and_flags_the_backlog() {
         let root = tempfile::tempdir().unwrap();
         let repo = repo_with_origin(root.path());
-        commit(&repo, "docs/backlog.md", "a\nb\nc");
-        commit(&repo, "src/new.rs", "fn new() {}\nfn more() {}");
+        commit_file(&repo, "docs/backlog.md", "a\nb\nc");
+        commit_file(&repo, "src/new.rs", "fn new() {}\nfn more() {}");
 
         let diff = diff_info(&repo, "main", "docs/backlog.md").unwrap();
 

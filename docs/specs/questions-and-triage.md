@@ -1,6 +1,6 @@
 # Questions with no options, triage tasks and bugs typed as ideas — Spec
 
-Status: v0.1, draft (2026-11-11). Backlog: `questions-and-triage`. Copies the TypeScript agent's `optionsFill.ts` (#3316, #3388), `triageTask.ts`, `classify.ts`, `ideaBugSort.ts` and #3305 (https://github.com/Retaskable/Retaskable.com/tree/main/docs/specs: simple-flow.md sections 3.2 and 3.5, jobs-on-server section 6.7, chat-classifier.md, the Bugs spec section 5, chat-reference-buttons.md section 7). Builds on [agent/06.9-triage-claude-looks-at-needs-you-first.md](agent/06.9-triage-claude-looks-at-needs-you-first.md) and [agent/09.3.1-ideas.md](agent/09.3.1-ideas.md).
+Status: v0.2, draft (2027-01-01; v0.1 2026-11-11). Backlog: `questions-and-triage`. Copies the TypeScript agent's `optionsFill.ts` (#3316, #3388), `triageTask.ts`, `classify.ts`, `ideaBugSort.ts` and #3305 (https://github.com/Retaskable/Retaskable.com/tree/main/docs/specs: simple-flow.md sections 3.2 and 3.5, jobs-on-server section 6.7, chat-classifier.md, the Bugs spec section 5, chat-reference-buttons.md section 7). Builds on [agent/06.9-triage-claude-looks-at-needs-you-first.md](agent/06.9-triage-claude-looks-at-needs-you-first.md) and [agent/09.3.1-ideas.md](agent/09.3.1-ideas.md), [idea-sort.md](idea-sort.md) and [one-tap-or-none.md](one-tap-or-none.md).
 
 Theme: Orchestration
 
@@ -21,19 +21,87 @@ Four read-only jobs the computer does on a model, each deciding nothing the stor
 - **[Decided]** **Chat messages name the item.** A Retaskable chat message about one item (`building:`, `needs:`, `merged:`, `built:`) carries that item's id as `itemId`; the draft-level ones carry none.
 - **[Decided]** The Rust names: `src/triage/task.rs` (`run` answers `{ triage }` or `{ check }`, or a failure with `noRetry` and the limit), `src/ask/classify.rs`, `src/ideas/bug_sort.rs` (`sort`, with the pure `should_sort` and `first_claim`; `idea_mark_bug` is `Ideas::mark_bug`). Each takes the session as a closure over `run_session`, so the caller picks the engine, tier and place.
 
-## 3. Behavior, in build order
+### 2.1 As built, where it differs from the lines above
 
-1. **Classify** (`classify`, pure parts tested; the session through the engine layer).
-2. **Options fill** (TypeScript agent only, see above), with the marks, tries and fixed choices of section 2; saved on the item's record (reported to the store with its details) or the draft's.
-3. **Triage task**: a `triage` job handler that runs the session and answers `{ triage }` or `{ check }`; the prompts are `prompts/triage.md` and the check's.
-4. **Bug typed as an idea**, called when a draft is claimed from the store's queue; `should_sort` is pure.
-5. **`itemId`** on the chat messages that are about one item.
-6. **Tests:** options saved for the questions that lacked them, fixed choices after 2 failures, a limit not counted, answered-meanwhile left alone; the triage task's answers and failures; classify's confidence and unavailable cases; a confident bug moved, an idea, a picture-bearing idea and a re-claim left alone; `itemId` present and absent. Ends with `cargo fmt`, `cargo clippy --all-targets -- -D warnings`, `cargo test`.
+Read from the code on 2027-01-01. The lines above are unchanged; where they and this list differ, this list says what the code does.
+
+- **Options fill.** Still not built. What the agent does instead is section 3.1.
+- **Triage task.** It is in `src/jobs/triage.rs` (`triage_job`), with its session set up in `src/orchestrator/job_host.rs` and `src/jobs/run.rs`, not `src/triage/task.rs`. `src/triage/` holds the bug report.
+- **Classify.** The chat sorts with `src/chat/classify.rs` (`route_ask`, prompt `prompts/chat/classify.md`), a different rule from the **Classify** line above (section 3.3). `src/ask/classify.rs` and `prompts/classify.md` have no caller.
+- **Bug typed as an idea.** Replaced by [idea-sort.md](idea-sort.md): `ideas::bug_sort::sort_raw`. `sort`, `should_sort`, `first_claim` and `mark_bug` are gone.
+- **`itemId` on chat messages.** The agent posts no `building:`, `needs:`, `merged:` or `built:` message, so it has nothing to add the id to.
+
+### 2.2 What is left for `questions-and-triage`
+
+- **[Proposal]** No new behaviour. Do not build options fill, a second classifier or per-item chat messages in the agent. The item's one slice checks section 4 against the code and adds a test for any line there that has none.
+- **[Proposal]** Leave `src/ask/classify.rs` where it is. Removing it is a separate tidy-up, since [idea-sort.md](idea-sort.md) still names it.
+- **[Proposal]** No release flag: nothing a person sees changes, and the agent reads none ([no-agent-flags.md](no-agent-flags.md)). It ships with the next agent release, after the project's checks pass.
+
+## 3. Behavior
+
+### 3.1 Questions and their options
+
+The rule is plain code (`src/obvious.rs`), for the drafter and for a piece's run.
+
+- A session that asks a question with fewer than 2 options (blank ones don't count) is sent back **once**: "Every question needs 2–4 options with the recommended first; if the brief or spec already answers it, follow that and don't ask."
+- After that, options are trimmed and cut to **4**. A question with none gets the one option **Follow the brief**; a question with one keeps it.
+- A piece's questions are answered with their first options without asking, when every question has 2 or more and none is marked `person`, at most **3** times for a piece. Which pieces are always left to a person is [agent/06.2-implementer.md](agent/06.2-implementer.md) "One tap, or none".
+- **What the person sees:** a question with buttons, the recommended first; never a blank box. An answer given for them shows on the timeline as "Claude went with <answer>: <why>".
+
+### 3.2 The triage task
+
+The agent runs one read-only session and answers. The store decides everything else ([agent/06.9](agent/06.9-triage-claude-looks-at-needs-you-first.md)).
+
+| | First look | Check (`look: "check"`) |
+|---|---|---|
+| Model | Sonnet | Opus |
+| Prompt | `prompts/job-triage.md` | `prompts/job-triage-check.md` |
+| Answers | `{ triage }` | `{ check }` |
+| Budget | `budget.reviewerUsd` | `budget.reviewerUsd` |
+| May report a Retaskable bug | yes | no |
+
+- **Engine:** the project's triager engine.
+- **Queue:** a project runs one job at a time, in the order the tasks arrived. A triage job also needs a free session slot; while it waits at the front, the jobs behind it wait too. A paused or stopping project starts none, and a running one finishes. The queue is held in memory only.
+- **Missing facts** in the task's `args` take defaults: slice 0, at most 2 automatic decisions, failed in "unknown", "(no reason recorded)", and "(none)" for the specs, branch, pull request, history, checks and known bugs.
+
+How it can end:
+
+| Case | `task_end` |
+|---|---|
+| No checkout on this computer | `ok: false`, `refused`: "This computer has no checkout of the project to look in." |
+| No session could be set up | `ok: false` with a note |
+| The prompt or the run fails | `ok: false`, note "it couldn't look into it (…)" |
+| The session stops on its budget | `ok: false`, `noRetry: true` |
+| Usage limit | `ok: false`, `limitHit { engine, until }`: the five-hour reset, never sooner than 10 minutes from now |
+| An answer | `ok: true` with `triage` or `check` |
+
+- **The bug report** is scrubbed and sent on its own, so the task's end does not wait for the hub. It is sent only with the hub's consent ([agent/06.9](agent/06.9-triage-claude-looks-at-needs-you-first.md)).
+- **What the person sees:** the item reads as Claude's (`claudeOnIt`) from the moment the task is queued until the store has taken the job's end. Then it moves on by itself, or shows as needing them, with the suggested button first.
+
+### 3.3 The chat's classifier
+
+- One Haiku turn with no tools, in a scratch directory, for a plain message. A reply is always a question. Pictures are not seen: the session is told how many came.
+- Kinds: `bug`, `idea`, `question`, `code`, `other`.
+- A `bug`, `idea` or `code` is acted on only at or above the store's `chatConfidencePct`; below it, and for `question` and `other`, the message is answered as a question. Without the store's numbers nothing is sorted or filed.
+- **20 seconds** at most. It never guesses: signed out, over the limit, too slow, unreadable or no Claude here files and answers nothing.
+- **What the person sees:** the filed bug or idea, the answer, or one plain line saying nothing was filed and what to do (`unavailable_text`).
+- The session itself has no dollar cap.
+
+### 3.4 What the plus box sent
+
+All of it is [idea-sort.md](idea-sort.md): at most 3 ideas read a pass, none twice within 10 minutes, and the person sees "Sorting later" or "Needs a quick look" when it can't be read.
 
 ## 4. Acceptance
 
-- No question reaches a person with fewer than 2 options; nothing waits for ever.
-- Only the question whose session runs reads Being evaluated.
+- No question reaches a person with no option; one with fewer than 2 was sent back to its session once first.
+- A question marked `person` is never answered for them, and a piece is answered for at most 3 times.
 - A triage task never changes an item itself; it only answers.
-- A bug typed as an idea moves to Bugs once, on a confident read; a failed classifier leaves it.
-- An item's chat messages carry its id.
+- Each row of section 3.2's table ends the task as written.
+- A paused project starts no triage job.
+- A chat message the classifier can't read files nothing and says why.
+- A bug typed as an idea is sorted as [idea-sort.md](idea-sort.md) section 4 says.
+- `cargo fmt`, `cargo clippy --all-targets -- -D warnings` and `cargo test` pass.
+
+System Design impact: none from this write-up; the item adds tests only, in `src`, and no part passes its size limit.
+
+Quality rules touched: none.

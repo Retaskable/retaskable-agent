@@ -64,7 +64,6 @@ pub struct BacklogWait {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TrayInput {
     pub clouds: Vec<CloudInput>,
-    pub all_paused: bool,
     pub sessions: usize,
     pub has_project: bool,
     pub exit: Exit,
@@ -82,8 +81,6 @@ pub struct TrayInput {
     pub attention: Option<String>,
     /// What this computer has spent today and its daily limit (0 = none set); `None` before anything is known.
     pub spend: Option<Spend>,
-    /// While a timed pause is on: how long until work resumes by itself.
-    pub resumes_in: Option<Duration>,
     /// What this computer is working on now, the ones that need the person first (agent-and-app-apart.md section 3).
     pub work: Vec<WorkRow>,
 }
@@ -189,13 +186,8 @@ pub(super) fn link_text(link: &LinkState) -> String {
     }
 }
 
-fn paused(input: &TrayInput) -> bool {
-    input.has_project && input.all_paused
-}
-
 /// Section 4.6, following `trayTooltip`: "Retaskable · Production: connected · Local: offline", clouds not linked
-/// left out (the first one shown when none is linked), " · Paused" while every project is, " · 1 waiting for you"
-/// while the backlog waits.
+/// left out (the first one shown when none is linked), " · 1 waiting for you" while the backlog waits.
 pub fn tooltip(input: &TrayInput) -> String {
     let linked: Vec<&CloudInput> = input.clouds.iter().filter(|c| c.link != LinkState::NotLinked).collect();
     let shown = if linked.is_empty() {
@@ -205,9 +197,6 @@ pub fn tooltip(input: &TrayInput) -> String {
     };
     let mut parts = vec!["Retaskable".to_string()];
     parts.extend(shown.iter().map(|c| format!("{}: {}", c.name, link_text(&c.link))));
-    if paused(input) {
-        parts.push("Paused".into());
-    }
     if input.backlog.is_some() {
         parts.push("1 waiting for you".into());
     }
@@ -221,8 +210,8 @@ pub fn tooltip(input: &TrayInput) -> String {
     parts.join(" · ")
 }
 
-/// The menu's first line (disabled), following `statusLine`; "restarted at 14:05" ends the running, paused and
-/// idle lines for 10 minutes after a restart.
+/// The menu's first line (disabled), following `statusLine`; "restarted at 14:05" ends the running and idle lines
+/// for 10 minutes after a restart.
 fn status_what(input: &TrayInput) -> String {
     let s = input.sessions;
     let sessions = format!("{s} thing{}", if s == 1 { "" } else { "s" });
@@ -243,11 +232,6 @@ fn status_what(input: &TrayInput) -> String {
         "no project set up yet".into()
     } else if s > 0 {
         format!("working on {s} thing{}{restarted}", if s == 1 { "" } else { "s" })
-    } else if paused(input) {
-        match input.resumes_in {
-            Some(left) => format!("paused · back in {}{restarted}", duration_words(left)),
-            None => format!("paused{restarted}"),
-        }
     } else {
         format!("idle{restarted}")
     }
@@ -273,18 +257,6 @@ pub fn header_line(input: &TrayInput) -> String {
     match spend_words(input) {
         Some(spend) => format!("{what} · {spend}"),
         None => what,
-    }
-}
-
-/// "42 min" or "1 h 5 min": how long, rounded up to a minute.
-pub fn duration_words(d: Duration) -> String {
-    let mins = d.as_secs().div_ceil(60).max(1);
-    if mins < 60 {
-        format!("{mins} min")
-    } else if mins.is_multiple_of(60) {
-        format!("{} h", mins / 60)
-    } else {
-        format!("{} h {} min", mins / 60, mins % 60)
     }
 }
 

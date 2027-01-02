@@ -6,6 +6,7 @@ use std::sync::atomic::Ordering;
 
 use anyhow::{Result, anyhow};
 use futures_util::future::BoxFuture;
+use tokio::sync::Mutex;
 
 use crate::link::{DeviceTokens, TokenAnswer};
 
@@ -44,6 +45,30 @@ pub async fn current(access: &dyn AccessTokens) -> Result<Option<String>> {
         TokenAnswer::Idle => Ok(None),
         TokenAnswer::Unreachable => Err(anyhow!("the backlog store couldn't be reached to get an access token")),
     }
+}
+
+/// What a project's store call needs first: its repo's id (kept in `repo_id` once learned) and a token. Why not, in
+/// words, when either can't be had.
+pub async fn repo_and_token(
+    access: &dyn AccessTokens,
+    repo_id: &Mutex<Option<u64>>,
+    github_repo: &str,
+) -> Result<(u64, String), String> {
+    let token = match current(access).await {
+        Ok(Some(t)) => t,
+        Ok(None) => return Err("this computer holds no link to the backlog store".into()),
+        Err(e) => return Err(format!("reading the backlog link: {e:#}")),
+    };
+    let mut cached = repo_id.lock().await;
+    let repo = match *cached {
+        Some(id) => id,
+        None => {
+            let id = crate::repo_id::lookup(github_repo).await.map_err(|u| u.why)?;
+            *cached = Some(id);
+            id
+        }
+    };
+    Ok((repo, token))
 }
 
 /// The stored token handed out as the access token, for tests whose fake store takes any bearer.

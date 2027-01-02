@@ -220,3 +220,38 @@ async fn claude_is_on_a_stopped_item_only_while_its_triage_job_waits_or_runs_or_
     assert!(!lp.claude_on_it("a"), "not a stopped item");
     assert!(!lp.claude_on_it("missing"));
 }
+
+#[tokio::test]
+async fn a_stopped_item_stays_claudes_from_entering_needs_human_until_the_store_takes_the_jobs_end() {
+    let (base, _) = claim_stub(json!([]), Some(Value::Null)).await;
+    let (mut rig, _) = checking(&base).await;
+    let lp = rig.lp(0);
+    // The job is queued before the item stops, and the loop has loaded no decisions for it.
+    lp.triaging.insert("a".into());
+    lp.decisions.remove("a");
+    lp.runs.get_mut("a").unwrap().state = ItemState::NeedsHuman;
+    lp.records.get_mut("a").unwrap().state = "needs_human".into();
+    lp.records.get_mut("a").unwrap().needs_human_reason = Some("stuck".into());
+    let p = lp.progress_of("a").unwrap();
+    assert_eq!((p.status.as_str(), p.claude_on_it), ("needs_person", Some(true)));
+    // The job ends: still Claude's until the store has the end.
+    lp.triaging.remove("a");
+    lp.triage_ended.insert("a".into(), "t1".into());
+    assert_eq!(lp.progress_of("a").unwrap().claude_on_it, Some(true));
+    // A decision waiting for a lane keeps it too.
+    lp.claude_pending.insert("a".into());
+    lp.triage_answered("t1");
+    assert_eq!(lp.progress_of("a").unwrap().claude_on_it, Some(true));
+    assert!(lp.triage_ended.is_empty());
+    assert!(
+        lp.told.unsent.contains("a"),
+        "the report is sent again with the answer's state"
+    );
+    // Another task's end changes nothing.
+    lp.claude_pending.clear();
+    lp.triage_ended.insert("a".into(), "t2".into());
+    lp.triage_answered("t1");
+    assert_eq!(lp.progress_of("a").unwrap().claude_on_it, Some(true));
+    lp.triage_answered("t2");
+    assert_eq!(lp.progress_of("a").unwrap().claude_on_it, Some(false));
+}

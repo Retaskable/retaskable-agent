@@ -275,11 +275,10 @@ async fn a_bad_sha_never_reaches_the_promote() {
 #[tokio::test(start_paused = true)]
 async fn health_sends_its_last_line_and_is_rate_limited() {
     let f = Fake::default();
-    f.0.lock().unwrap().outs.push_back(Cmd {
-        code: 0,
-        out: "x\nall well\n\n".into(),
-        timed_out: false,
-    });
+    f.0.lock()
+        .unwrap()
+        .outs
+        .push_back(Cmd::ran(0, "x\nall well\n\n".into(), false));
     let mut r = rollout(&f);
     tell(&f, order("a", "health", SHA, None));
     r.step().await;
@@ -308,27 +307,20 @@ async fn health_sends_its_last_line_and_is_rate_limited() {
 async fn a_failure_says_the_last_line_or_the_exit_code() {
     let f = Fake::default();
     f.0.lock().unwrap().outs.extend([
-        Cmd {
-            code: 2,
-            out: "boom\n".into(),
-            timed_out: false,
-        },
-        Cmd {
-            code: 3,
-            out: String::new(),
-            timed_out: false,
-        },
-        Cmd {
-            code: -1,
-            out: String::new(),
-            timed_out: true,
-        },
+        Cmd::ran(2, "boom\n".into(), false),
+        Cmd::ran(3, String::new(), false),
+        Cmd::ran(-1, String::new(), true),
     ]);
     let mut r = rollout(&f);
     for (id, why) in [("a", "boom"), ("b", "exit 3"), ("c", "timed out")] {
         tell(&f, order(id, "traffic", SHA, Some(0)));
         r.step().await;
-        assert_eq!(r.kept.as_ref().unwrap().1["why"], why);
+        let kept = &r.kept.as_ref().unwrap().1;
+        assert_eq!(kept["why"], why);
+        assert!(
+            kept.get("fault").is_none(),
+            "a genuine failure is never a runner fault: {kept}"
+        );
     }
 }
 
@@ -656,11 +648,168 @@ async fn a_failed_install_is_the_steps_failure_and_the_command_never_runs() {
     let mut r = rollout(&f);
     tell(&f, order("a", "traffic", SHA, Some(25)));
     r.step().await;
+    // This computer's own dependencies, not the site: 2027-01-01, tagged so the store releases its lease instead of
+    // counting it toward "couldn't be read N times" (a computer without `npm ci`'s prerequisites must not stop the
+    // rollout for everyone).
     assert_eq!(
         r.kept.as_ref().unwrap().1,
-        json!({ "id": "a", "ok": false, "why": "`npm ci` failed (1): ENOTFOUND" })
+        json!({ "id": "a", "ok": false, "why": "`npm ci` failed (1): ENOTFOUND", "fault": "runner" })
     );
     assert!(f.0.lock().unwrap().ran.is_empty());
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_spawn_failure_is_tagged_as_this_computers_own_fault() {
+    // `deps::Live::run` builds this from a command that never spawned, or whose task panicked or was cancelled
+    // (`Cmd::runner_failed`): this computer's own side broke, the site was never asked.
+    let f = Fake::default();
+    f.0.lock()
+        .unwrap()
+        .outs
+        .push_back(Cmd::runner_failed("program not found: ENOENT"));
+    let mut r = rollout(&f);
+    tell(&f, order("a", "health", SHA, None));
+    r.step().await;
+    assert_eq!(
+        r.kept.as_ref().unwrap().1,
+        json!({ "id": "a", "ok": false, "why": "program not found: ENOENT", "fault": "runner" })
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_missing_program_reported_as_a_plain_exit_is_still_this_computers_fault() {
+    // Some shells report a missing program as an ordinary nonzero exit with their own words, not a spawn error
+    // `deps::Live::run` can catch itself (Windows' cmd.exe is one): the exit code alone can't tell that from the
+    // site answering unhealthy, so `act` reads the words (`crashed_before_asking`).
+    let f = Fake::default();
+    f.0.lock().unwrap().outs.push_back(Cmd::ran(
+        1,
+        "'tsx' is not recognized as an internal or external command,\noperable program or batch file.\n".into(),
+        false,
+    ));
+    let mut r = rollout(&f);
+    tell(&f, order("a", "traffic", SHA, Some(10)));
+    r.step().await;
+    assert_eq!(
+        r.kept.as_ref().unwrap().1,
+        json!({
+            "id": "a",
+            "ok": false,
+            "why": "operable program or batch file.",
+            "fault": "runner",
+        })
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn cloudflare_refusing_the_token_is_this_computers_own_fault() {
+    // `cloud/scripts/rollout.ts`'s own wording for Cloudflare's Workers API refusing the call: this computer's
+    // credentials, not the site being unhealthy (2027-01-02).
+    let f = Fake::default();
+    f.0.lock().unwrap().outs.push_back(Cmd::ran(
+        1,
+        "rollout: Cloudflare answered 401: Authentication error\n".into(),
+        false,
+    ));
+    let mut r = rollout(&f);
+    tell(&f, order("a", "health", SHA, None));
+    r.step().await;
+    assert_eq!(
+        r.kept.as_ref().unwrap().1,
+        json!({
+            "id": "a",
+            "ok": false,
+            "why": "rollout: Cloudflare answered 401: Authentication error",
+            "fault": "runner",
+        })
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn cloudflare_refusing_the_tokens_permission_is_also_this_computers_own_fault() {
+    let f = Fake::default();
+    f.0.lock().unwrap().outs.push_back(Cmd::ran(
+        1,
+        "Cloudflare answered 403: Invalid API Token\n".into(),
+        false,
+    ));
+    let mut r = rollout(&f);
+    tell(&f, order("a", "traffic", SHA, Some(10)));
+    r.step().await;
+    assert_eq!(
+        r.kept.as_ref().unwrap().1,
+        json!({ "id": "a", "ok": false, "why": "Cloudflare answered 403: Invalid API Token", "fault": "runner" })
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_missing_cloudflare_token_is_this_computers_own_fault() {
+    // `rollout.ts`'s `apiFromEnv`: the command never reaches Cloudflare at all because the token isn't set.
+    let f = Fake::default();
+    f.0.lock().unwrap().outs.push_back(Cmd::ran(
+        1,
+        "Set CLOUDFLARE_ACCOUNT_ID and CLOUDFLARE_API_TOKEN in this machine's environment.\n".into(),
+        false,
+    ));
+    let mut r = rollout(&f);
+    tell(&f, order("a", "health", SHA, None));
+    r.step().await;
+    assert_eq!(r.kept.as_ref().unwrap().1["fault"], json!("runner"));
+}
+
+#[tokio::test(start_paused = true)]
+async fn wranglers_own_not_authenticated_preflight_is_this_computers_own_fault() {
+    let f = Fake::default();
+    f.0.lock().unwrap().outs.push_back(Cmd::ran(
+        1,
+        "You are not authenticated. Please run `wrangler login`.\n".into(),
+        false,
+    ));
+    let mut r = rollout(&f);
+    tell(&f, order("a", "traffic", SHA, Some(10)));
+    r.step().await;
+    assert_eq!(r.kept.as_ref().unwrap().1["fault"], json!("runner"));
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_genuine_5xx_from_the_site_is_never_a_runner_fault() {
+    // Matched precisely, not broadly: a server error answering the health or traffic command itself (not Cloudflare
+    // refusing the call) is a genuine failure and still stops the rollout as before.
+    let f = Fake::default();
+    f.0.lock().unwrap().outs.push_back(Cmd::ran(
+        1,
+        "Error: request failed with status code 503\n".into(),
+        false,
+    ));
+    let mut r = rollout(&f);
+    tell(&f, order("a", "health", SHA, None));
+    r.step().await;
+    let kept = &r.kept.as_ref().unwrap().1;
+    assert_eq!(kept["why"], "Error: request failed with status code 503");
+    assert!(
+        kept.get("fault").is_none(),
+        "a site-side 5xx is never a runner fault: {kept}"
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn an_unrelated_cloudflare_error_is_never_a_runner_fault() {
+    // A genuine Cloudflare-side problem (rate limited, an internal error) is not about this computer's credentials,
+    // so it still stops the rollout as a real failure.
+    let f = Fake::default();
+    f.0.lock().unwrap().outs.push_back(Cmd::ran(
+        1,
+        "Cloudflare answered 500: Internal Server Error\n".into(),
+        false,
+    ));
+    let mut r = rollout(&f);
+    tell(&f, order("a", "traffic", SHA, Some(10)));
+    r.step().await;
+    let kept = &r.kept.as_ref().unwrap().1;
+    assert!(
+        kept.get("fault").is_none(),
+        "a non-auth Cloudflare error is never a runner fault: {kept}"
+    );
 }
 
 #[test]

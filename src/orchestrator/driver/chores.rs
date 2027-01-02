@@ -116,11 +116,7 @@ impl ProjectLoop {
             return false;
         }
         let worktree = Path::new(&self.project.worktrees_dir).join(super::main_sync::WORKTREE);
-        let gh = shared
-            .links
-            .env
-            .get("RETASKABLE_GH")
-            .map_or_else(|| PathBuf::from("gh"), PathBuf::from);
+        let gh = shared.links.env.gh();
         let (repo_path, b, m) = (PathBuf::from(&self.project.repo_path), base.clone(), main.clone());
         let merged = tokio::task::spawn_blocking(move || sync(&repo_path, &worktree, &gh, &b, &m)).await;
         let done = match merged {

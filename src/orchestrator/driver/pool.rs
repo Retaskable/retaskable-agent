@@ -440,12 +440,14 @@ impl ProjectLoop {
         for owed in self.pool.owed.clone() {
             match self.client.task_end(repo, Some(token), &owed.end).await {
                 Ok(answer) => {
+                    self.triage_answered(&owed.end.id);
                     if !answer.held {
                         tracing::info!("{}: the store had let go of task {} already", self.id, owed.end.id);
                     }
                 }
                 Err(e) if e.is_refusal() => {
                     tracing::warn!("{}: the store refused the end of task {}: {e}", self.id, owed.end.id);
+                    self.triage_answered(&owed.end.id);
                 }
                 Err(e) => {
                     self.store_error("task_end", &e);

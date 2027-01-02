@@ -119,6 +119,53 @@ fn failed(id: &Value, why: &str) -> Value {
     result(id, false, Some(why.to_string()), None)
 }
 
+/// As [`failed`], tagged `fault: "runner"`: this computer's own side broke, not the site
+/// (docs/specs/rollout-on-server.md section 2, 2027-01-01). The store reads the tag to release this computer's
+/// lease to another one instead of counting the result toward its "couldn't be read N times" stop.
+fn failed_runner(id: &Value, why: &str) -> Value {
+    let mut r = failed(id, why);
+    r["fault"] = json!("runner");
+    r
+}
+
+/// Whether `out`, a failed traffic or health command's combined output, shows this computer's own side, not the
+/// site's: either the shell or Node crashed before the command could ever reach the site (a missing program or
+/// module), or it reached Cloudflare and was refused over this computer's own credentials (a bad or missing
+/// `CLOUDFLARE_API_TOKEN`), rather than the site genuinely answering unhealthy or refusing. Conservative on purpose:
+/// anything not matched here still stops the rollout as a genuine failure, as it always did (the gate in `live.rs`
+/// is the first line of defense; this is the second, for a failure that slips past it, e.g. a shell that reports a
+/// missing program as a plain nonzero exit rather than a spawn error `deps::Live::run` can catch itself).
+fn crashed_before_asking(out: &str) -> bool {
+    const SIGNS: &[&str] = &[
+        "is not recognized as an internal or external command", // cmd.exe: the program isn't installed
+        "command not found",                                    // a POSIX shell: the same
+        "MODULE_NOT_FOUND",                                     // Node couldn't resolve a required module
+        "Cannot find module",                                   // tsx's/ts-node's own wording for the same
+    ];
+    // Cloudflare answering about this computer's own credentials, not the site: Retaskable.com's own
+    // `cloud/scripts/rollout.ts` prints exactly `Cloudflare answered <status>: <message>` when Cloudflare's API
+    // itself refuses the call (401 the token is rejected, 403 it lacks the permission), and a missing token never
+    // reaches Cloudflare at all (`Set CLOUDFLARE_ACCOUNT_ID and CLOUDFLARE_API_TOKEN in this machine's
+    // environment.`). `Authentication error` (Cloudflare code 10000) and `Invalid API Token`/`Invalid access token`
+    // (9106/9109) are Cloudflare's own message text for the same; wrangler's preflight for a command set up to call
+    // it directly prints `You are not authenticated` instead. None of these can be a genuinely unhealthy site: a
+    // real outage shows up as error counts in the health JSON or a `5xx`/timeout, never as this computer's request
+    // to Cloudflare's management API being refused.
+    const CLOUDFLARE_CREDENTIAL_SIGNS: &[&str] = &[
+        "Cloudflare answered 401",
+        "Cloudflare answered 403",
+        "Authentication error",
+        "Invalid API Token",
+        "Invalid access token",
+        "Unauthorized",
+        "CLOUDFLARE_API_TOKEN",
+        "not authenticated",
+    ];
+    SIGNS.iter().any(|s| out.contains(s))
+        || CLOUDFLARE_CREDENTIAL_SIGNS.iter().any(|s| out.contains(s))
+        || (out.contains("spawn") && out.contains("ENOENT"))
+}
+
 /// What an instruction runs: the project's own command, or the promote.
 enum Job {
     Command(String, Duration),
@@ -370,7 +417,11 @@ impl<D: Deps> Rollout<D> {
             result(&i.id, true, None, line)
         } else {
             let why = last_line(&out.out, WHY_MAX).unwrap_or_else(|| format!("exit {}", out.code));
-            failed(&i.id, &why)
+            if out.runner_fault.is_some() || crashed_before_asking(&out.out) {
+                failed_runner(&i.id, &why)
+            } else {
+                failed(&i.id, &why)
+            }
         };
         self.finish(i, r)
     }
@@ -397,21 +448,15 @@ impl<D: Deps> Rollout<D> {
                 match job {
                     Job::Command(command, timeout) => match self.deps.install_deps().await {
                         Ok(()) => self.deps.run(command, timeout).await,
-                        // The install's own failure is the step's: plain words, the command never starts.
-                        Err(why) => Cmd {
-                            code: 1,
-                            out: why,
-                            timed_out: false,
-                        },
+                        // The install's own failure is this computer's, not the site's: plain words, the command
+                        // never starts.
+                        Err(why) => Cmd::runner_failed(why),
                     },
-                    // A promote that stopped is code 1 with its words; the push itself is never cut by this.
+                    // A promote that stopped is code 1 with its words; the push itself is never cut by this, and it
+                    // is never a runner fault (`act` never tags a promote).
                     Job::Promote(sha, by) => match self.deps.promote(sha, by).await {
                         Ok(()) => Cmd::default(),
-                        Err(why) => Cmd {
-                            code: 1,
-                            out: why,
-                            timed_out: false,
-                        },
+                        Err(why) => Cmd::ran(1, why, false),
                     },
                 }
             };

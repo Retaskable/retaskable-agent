@@ -2,6 +2,7 @@
 //! function a fake environment and nothing but `main` ever touches the process's own.
 
 use std::collections::HashMap;
+use std::path::PathBuf;
 use std::sync::Arc;
 
 type Lookup = dyn Fn(&str) -> Option<String> + Send + Sync;
@@ -45,6 +46,11 @@ impl Env {
     pub fn get(&self, name: &str) -> Option<String> {
         (self.0)(name)
     }
+
+    /// The `gh` program to run: `RETASKABLE_GH`, else `gh` on PATH.
+    pub fn gh(&self) -> PathBuf {
+        self.get("RETASKABLE_GH").map_or_else(|| "gh".into(), PathBuf::from)
+    }
 }
 
 impl std::fmt::Debug for Env {
@@ -70,6 +76,13 @@ mod tests {
         let copy = env.clone();
         assert_eq!(env.get("A").as_deref(), Some("1"));
         assert_eq!(copy.get("A").as_deref(), Some("1"));
+    }
+
+    #[test]
+    fn gh_is_the_named_program_else_gh() {
+        let env = Env::from_pairs([("RETASKABLE_GH", "/tools/gh")]);
+        assert_eq!(env.gh(), PathBuf::from("/tools/gh"));
+        assert_eq!(Env::empty().gh(), PathBuf::from("gh"));
     }
 
     #[test]

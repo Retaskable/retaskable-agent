@@ -180,13 +180,9 @@ async fn session(
     }
     let t = cloud.timing;
     let mut alive = tokio::time::interval_at(tokio::time::Instant::now() + t.idle, t.idle);
-    // The snapshot just sent has the sizes and pause as they are now; a later change sends it again.
+    // The snapshot just sent has the sizes as they are now; a later change sends it again.
     let mut sizes = view.lane_sizes.subscribe();
     sizes.mark_unchanged();
-    let mut paused = view.paused.subscribe();
-    paused.mark_unchanged();
-    let mut store_paused = view.store_paused.subscribe();
-    store_paused.mark_unchanged();
     let mut restart = view.restart.subscribe();
     restart.mark_unchanged();
     let mut settings_saved = view.settings.subscribe();
@@ -280,9 +276,7 @@ async fn session(
                 live.mark_unchanged();
                 Some(view.snapshot(project, &cloud.dir))
             },
-            Ok(()) = paused.changed() => Some(view.snapshot(project, &cloud.dir)),
             Ok(()) = phone_changed.changed() => Some(view.snapshot(project, &cloud.dir)),
-            Ok(()) = store_paused.changed() => Some(view.snapshot(project, &cloud.dir)),
             Ok(()) = commands_changed.changed() => {
                 let now = view.commands_waiting_json(project);
                 if now != commands_sent {

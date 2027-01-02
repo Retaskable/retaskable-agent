@@ -82,10 +82,6 @@ impl ClaudeCiWatch {
         })
     }
 
-    fn gh(&self) -> PathBuf {
-        self.env.get("RETASKABLE_GH").map_or_else(|| "gh".into(), PathBuf::from)
-    }
-
     async fn judge_session(
         &self,
         project: &ProjectConfig,
@@ -187,7 +183,7 @@ impl ClaudeCiWatch {
 
 impl CiWatchHost for ClaudeCiWatch {
     fn code_host(&self, project: &ProjectConfig) -> Arc<dyn CiHost> {
-        host_for(project, self.gh())
+        host_for(project, self.env.gh())
     }
 
     fn judge(

@@ -166,12 +166,11 @@ fn an_add_clones_beside_the_last_project_and_writes_the_entry_with_its_defaults(
 }
 
 #[test]
-fn the_new_project_is_picked_up_by_the_next_start_already_paused_with_the_variable_unset() {
+fn the_new_project_is_added_working_with_no_pause_of_any_kind() {
     let rig = Rig::new(false);
     rig.seed_first();
     rig.add.start("Org/app").unwrap();
     rig.run();
-    // What the next start does: load the projects, then apply the start-paused record.
     let ids: Vec<String> = config::load(&rig.data())
         .unwrap()
         .projects
@@ -179,12 +178,9 @@ fn the_new_project_is_picked_up_by_the_next_start_already_paused_with_the_variab
         .map(|p| p.id_or_derived())
         .collect();
     assert_eq!(ids, ["first", "app"]);
-    let paused = crate::start_paused::apply(&rig.data(), &Env::empty(), &ids, |_, _| {});
-    assert_eq!(
-        paused,
-        ["app"],
-        "only the new one, and with RETASKABLE_START_PAUSED unset"
-    );
+    // There is no pause any more: nothing writes a start-paused or paused record for the new project.
+    assert!(!rig.data().join("start-paused.json").exists());
+    assert!(!rig.data().join("paused.json").exists());
 }
 
 #[test]

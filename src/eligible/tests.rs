@@ -50,7 +50,7 @@ const NOT_FOUND: &str = "gh: Not Found (HTTP 404)";
 fn a_reachable_github_project_becomes_a_stub_with_the_id_its_folder_will_have() {
     let (run, asked) = gh(&[("acme/Retaskable.com", 7), ("acme/game", 8)], NOT_FOUND);
     let listed = [project("acme/Retaskable.com", Some(7)), project("acme/game", None)];
-    let (stubs, cant) = check(&listed, &[], &[], &run);
+    let (stubs, cant) = check(&listed, &[], &[], &[], &run);
     assert!(cant.is_empty());
     assert_eq!(
         stubs
@@ -70,7 +70,7 @@ fn a_reachable_github_project_becomes_a_stub_with_the_id_its_folder_will_have() 
 #[test]
 fn a_repo_whose_id_is_not_the_stores_is_refused() {
     let (run, _) = gh(&[("acme/app", 99)], NOT_FOUND);
-    let (stubs, cant) = check(&[project("acme/app", Some(7))], &[], &[], &run);
+    let (stubs, cant) = check(&[project("acme/app", Some(7))], &[], &[], &[], &run);
     assert!(stubs.is_empty());
     assert_eq!(cant.len(), 1);
     assert!(cant[0].why.contains("isn't the repository"), "{}", cant[0].why);
@@ -80,14 +80,14 @@ fn a_repo_whose_id_is_not_the_stores_is_refused() {
 fn a_project_already_on_this_computer_is_not_a_stub_and_gh_is_not_asked() {
     let (run, asked) = gh(&[("acme/app", 1)], NOT_FOUND);
     let have = [("app".to_string(), "Acme/App".to_string())];
-    let (stubs, cant) = check(&[project("acme/app", None)], &have, &[], &run);
+    let (stubs, cant) = check(&[project("acme/app", None)], &have, &[], &[], &run);
     assert!((stubs.is_empty() && cant.is_empty()) && asked.lock().unwrap().is_empty());
 }
 
 #[test]
 fn an_unreachable_project_is_listed_with_the_reason() {
     let (run, _) = gh(&[], NOT_FOUND);
-    let (stubs, cant) = check(&[project("acme/private", None)], &[], &[], &run);
+    let (stubs, cant) = check(&[project("acme/private", None)], &[], &[], &[], &run);
     assert!(stubs.is_empty());
     assert_eq!(cant[0].repo, "acme/private");
     assert!(cant[0].why.contains("can't see acme/private"), "{}", cant[0].why);
@@ -104,10 +104,21 @@ fn a_gh_that_cannot_answer_keeps_a_stub_it_had_and_lists_a_new_one_as_unreachabl
         base_branch: None,
     };
     let listed = [project("acme/old", None), project("acme/new", None)];
-    let (stubs, cant) = check(&listed, &[], std::slice::from_ref(&had), &run);
+    let (stubs, cant) = check(&listed, &[], std::slice::from_ref(&had), &[], &run);
     assert_eq!(stubs.iter().map(|s| s.id.as_str()).collect::<Vec<_>>(), ["old"]);
     assert_eq!(cant.len(), 1);
     assert_eq!(cant[0].repo, "acme/new");
+}
+
+#[test]
+fn a_repo_unlinked_by_hand_is_left_out_of_both_ready_and_cant() {
+    let (run, asked) = gh(&[("acme/app", 1), ("acme/gone", 2)], NOT_FOUND);
+    let listed = [project("acme/app", None), project("acme/gone", None)];
+    let (stubs, cant) = check(&listed, &[], &[], &["Acme/App".to_string()], &run);
+    // Compared without regard to case, and gh isn't even asked about it.
+    assert_eq!(stubs.iter().map(|s| s.repo.as_str()).collect::<Vec<_>>(), ["acme/gone"]);
+    assert!(cant.is_empty());
+    assert_eq!(*asked.lock().unwrap(), ["api repos/acme/gone --jq .id"]);
 }
 
 #[test]
@@ -116,7 +127,13 @@ fn other_hosts_are_skipped_and_ids_stay_different() {
     let mut gitlab = project("g/y", None);
     gitlab.code_host = "gitlab".into();
     let have = [("x".to_string(), "c/x".to_string())];
-    let (stubs, cant) = check(&[gitlab, project("a/x", None), project("b/x", None)], &have, &[], &run);
+    let (stubs, cant) = check(
+        &[gitlab, project("a/x", None), project("b/x", None)],
+        &have,
+        &[],
+        &[],
+        &run,
+    );
     assert!(cant.is_empty());
     assert_eq!(stubs.iter().map(|s| s.id.as_str()).collect::<Vec<_>>(), ["x-2", "x-3"]);
 }
@@ -158,6 +175,25 @@ async fn a_look_keeps_the_stubs_and_a_later_list_without_one_drops_it() {
     assert!(!run_once(&view, &source, &run).await);
     assert_eq!(view.stubs.list().len(), 1);
     assert_eq!(view.stubs.note().as_deref(), Some("down"));
+}
+
+#[tokio::test]
+async fn a_repo_checked_out_again_forgets_its_unlinked_mark() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("stubs.json");
+    let stubs = Stubs::persisted(&file);
+    stubs.mark_unlinked("acme/back");
+    let mut v = crate::view::AgentView::blank();
+    v.stubs = stubs;
+    v.projects = vec![configured("acme/back", None, None)];
+    let view = Arc::new(v);
+    let (run, _) = gh(&[], NOT_FOUND);
+    let listed = Listed::Projects(vec![]);
+    let source: Source = Arc::new(move || Some(Arc::new(Fixed(listed.clone())) as Arc<dyn ProjectSource>));
+    assert!(run_once(&view, &source, &run).await);
+    // It's already back (in `have`), so the mark is forgotten and doesn't linger.
+    assert!(!view.stubs.is_unlinked("acme/back"));
+    assert!(!Stubs::persisted(&file).is_unlinked("acme/back"));
 }
 
 #[tokio::test]
