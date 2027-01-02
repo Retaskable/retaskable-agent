@@ -139,18 +139,24 @@ pub fn spawn_captured(
         }
     };
     let output: Output = Arc::new(Mutex::new(Vec::new()));
+    let mut drains = Vec::new();
     if let Some(stdout) = child.stdout.take() {
         let out = output.clone();
-        std::thread::spawn(move || drain(stdout, out));
+        drains.push(std::thread::spawn(move || drain(stdout, out)));
     }
     if let Some(stderr) = child.stderr.take() {
         let out = output.clone();
-        std::thread::spawn(move || drain(stderr, out));
+        drains.push(std::thread::spawn(move || drain(stderr, out)));
     }
     let done = Arc::new(AtomicBool::new(false));
     let flag = done.clone();
     std::thread::spawn(move || {
         let _ = child.wait();
+        // Join the drain threads before flagging done: monitor reports the captured
+        // output when it sees `done`, so it must only see it at EOF on both streams.
+        for drain in drains {
+            let _ = drain.join();
+        }
         flag.store(true, Ordering::SeqCst);
     });
     Ok((tree, done, output))
@@ -262,10 +268,35 @@ pub fn studio_connected(port: u16) -> bool {
     }
 }
 
-pub fn start_monitor(port: u16, tree: Arc<ProcessTree>, done: Arc<AtomicBool>, output: Output, command: String) {
+pub fn start_monitor(
+    port: u16,
+    tree: Arc<ProcessTree>,
+    done: Arc<AtomicBool>,
+    output: Output,
+    command: String,
+    events: Option<(std::path::PathBuf, String)>,
+) {
     std::thread::spawn(move || {
         let started = Instant::now();
-        let mut say = |line: &str| eprintln!("{line}");
+        // "Say" (4.7) is the agent's log and, when a project is known, its event log.
+        let mut log = events.as_ref().map(|(dir, _project)| {
+            let mut log = crate::telemetry::EventLog::new();
+            log.open(dir);
+            log
+        });
+        let mut say = |line: &str| {
+            tracing::info!("{line}");
+            if let (Some(log), Some((_dir, project))) = (&mut log, &events) {
+                log.add_in(
+                    project,
+                    crate::telemetry::Event::Error(crate::telemetry::event::Error {
+                        r#where: Some("play".to_string()),
+                        error: Some(line.to_string()),
+                        ..Default::default()
+                    }),
+                );
+            }
+        };
         say(&format!(
             "Running `{}` on port {port}. Connect from Studio.",
             effective_command(&command, port)
@@ -384,6 +415,34 @@ mod tests {
             ]
         );
         let _ = done;
+        let _ = tree.kill_and_wait(crate::play::STOP_LIMIT);
+    }
+
+    #[test]
+    fn real_spawn_reports_all_output_after_quick_exit() {
+        // A fast-exiting command: `done` must not be set until stdout/stderr are drained.
+        let (tree, done, output) =
+            spawn_captured(&std::env::temp_dir(), "echo out1; echo err1 >&2; echo out2", "play").unwrap();
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while !done.load(Ordering::SeqCst) {
+            assert!(Instant::now() < deadline, "spawn did not finish");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        let mut said = Vec::new();
+        let end = monitor(
+            34872,
+            &done,
+            &output,
+            &tree,
+            &|| false,
+            &|| Duration::from_secs(0),
+            &|_| {},
+            &mut |line| said.push(line.to_string()),
+        );
+        assert_eq!(end, MonitorEnd::Exited);
+        let mut sorted = said.clone();
+        sorted.sort();
+        assert_eq!(sorted, vec!["err1", "out1", "out2"]);
         let _ = tree.kill_and_wait(crate::play::STOP_LIMIT);
     }
 

@@ -58,7 +58,7 @@ pub fn start(project: &str, p: &ProjectView) -> Result<(), String> {
     let hold = crate::base_hold::hold_base(project, "Play main")?;
     let dir = lanes::prepare_base_checkout(&p.repo_path, &p.worktrees_dir, &p.base_branch)
         .map_err(|e| format!("Couldn't prepare the base checkout: {e:#}"))?;
-    let (tree, done, _port) = spawn_play(&dir, &p.play_command, "play", project)?;
+    let (tree, done, _port) = spawn_play(&dir, &p.play_command, "play", project, Some(&p.id))?;
     lock(&RUNNING).insert(project.to_string(), tree);
     let project = project.to_string();
     std::thread::spawn(move || {
@@ -116,7 +116,7 @@ pub fn start_in_lane(dir: &Path, command: &str, lane: u32) -> Result<LaneGame, S
     } else {
         lane.to_string()
     };
-    let (tree, done, _port) = spawn_play(dir, command, &lane_name, &lane_name)?;
+    let (tree, done, _port) = spawn_play(dir, command, &lane_name, &lane_name, None)?;
     // A restart or Quit closes it with everything else (TS `shutdown` kills the games), not leaving it running on Linux and macOS.
     ProcessTree::register(&tree);
     Ok(LaneGame { tree, done })
@@ -127,7 +127,7 @@ type PlayHandle = (Arc<ProcessTree>, Arc<AtomicBool>, Option<u16>);
 /// Starts `command` in `dir`: a `rojo serve` in a Roblox checkout gets the 4.7 preflight,
 /// captured output and Studio-connection watch; anything else runs as before. Returns the
 /// port claimed, if any.
-fn spawn_play(dir: &Path, command: &str, lane: &str, key: &str) -> Result<PlayHandle, String> {
+fn spawn_play(dir: &Path, command: &str, lane: &str, key: &str, project: Option<&str>) -> Result<PlayHandle, String> {
     if crate::roblox::play::is_rojo_serve(command) && crate::roblox::is_roblox(dir) {
         let port = crate::roblox::play::resolve_port(command, dir);
         crate::roblox::play::preflight(command, dir, port, &rojo_ports())?;
@@ -135,7 +135,24 @@ fn spawn_play(dir: &Path, command: &str, lane: &str, key: &str) -> Result<PlayHa
         let effective = crate::roblox::play::effective_command(command, port);
         match crate::roblox::play::spawn_captured(dir, &effective, lane) {
             Ok((tree, done, output)) => {
-                crate::roblox::play::start_monitor(port, tree.clone(), done.clone(), output, command.to_string());
+                let events = project.map(|id| {
+                    (
+                        crate::paths::project_dir(
+                            &crate::paths::current_data_dir(&crate::env::Env::from_process()),
+                            id,
+                        )
+                        .join("events"),
+                        id.to_string(),
+                    )
+                });
+                crate::roblox::play::start_monitor(
+                    port,
+                    tree.clone(),
+                    done.clone(),
+                    output,
+                    command.to_string(),
+                    events,
+                );
                 let released = (port, key.to_string());
                 let flag = done.clone();
                 std::thread::spawn(move || {
