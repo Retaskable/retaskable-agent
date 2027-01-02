@@ -7,6 +7,7 @@ use std::sync::LazyLock;
 use chrono::{DateTime, Utc};
 use regex::Regex;
 
+use super::inputs::token_name;
 use super::probes::{ProbeResponse, ProbeTarget, TlsAnswer, TlsVersion};
 
 /// A check's result, lowest first (`ASVS_STATUSES`).
@@ -513,7 +514,10 @@ fn error_leak(s: &Seen) -> Verdict {
 fn signed_in_no_store(s: &Seen) -> Verdict {
     static NO_STORE: LazyLock<Regex> = LazyLock::new(|| rx(r"(?i)(^|,)\s*no-store\s*(,|$)"));
     if s.target.token.is_none() {
-        return unknown("Not checked automatically: needs a staging test token (npm run scan-token)");
+        let name = token_name(&s.target.url).unwrap_or_else(|| "SCAN_TOKEN_<HOST>".to_string());
+        return unknown(format!(
+            "Not checked automatically: needs a staging test token (run retaskable secret set {name} on this computer, then restart the agent)"
+        ));
     }
     if s.target.signed_in_paths.is_empty() {
         return unknown("Not checked automatically: needs signed-in paths (scan.signedInPaths)");

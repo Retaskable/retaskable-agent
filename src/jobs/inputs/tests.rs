@@ -13,6 +13,10 @@ fn a_token_is_saved_per_origin_under_a_plain_name() {
         Some("SCAN_TOKEN_127_0_0_1_8080")
     );
     assert_eq!(token_name("not a url"), None);
+    for origin in ["https://staging.retaskable.com", "http://127.0.0.1:8080"] {
+        let name = token_name(origin).unwrap();
+        assert_eq!(crate::secrets::names::check_name(&name), Ok(()), "{name}");
+    }
 }
 
 #[test]

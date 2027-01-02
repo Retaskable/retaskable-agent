@@ -466,11 +466,9 @@ fn error_answers_must_not_leak() {
 #[test]
 fn signed_in_answers_must_not_be_cached() {
     let mut t = target(false);
-    assert!(
-        run("signed-in-no-store", &seen(&t, vec![]))
-            .detail
-            .contains("needs a staging test token")
-    );
+    let detail = run("signed-in-no-store", &seen(&t, vec![])).detail;
+    let name = crate::jobs::inputs::token_name(&t.url).unwrap();
+    assert!(detail.contains(&format!("retaskable secret set {name}")), "{detail}");
     t.token = Some("tok".into());
     assert!(
         run("signed-in-no-store", &seen(&t, vec![]))

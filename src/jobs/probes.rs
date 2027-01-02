@@ -299,7 +299,7 @@ pub struct ProbesInput<'a> {
     pub job: &'a JobSpec,
     pub settings: &'a ScanSettings,
     /// The staging origin's saved test token (`stagingToken`): read at the run, `None` when it isn't set or the
-    /// credential store can't be read.
+    /// saved one can't be read.
     pub token_for: &'a (dyn Fn(&str) -> Option<String> + Sync),
     /// An old agent's own record of the findings it wrote up.
     pub known: BTreeMap<String, String>,
