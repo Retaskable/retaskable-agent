@@ -186,7 +186,6 @@ impl ChatReply {
             "question": crate::text::truncate_utf16(website_question(&row.kind, args).unwrap_or_default(), crate::chat::report::QUESTION_MAX),
             "outcomes": [],
             "at": chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true),
-            "from": "retaskable",
         });
         let o = ask.as_object_mut().expect("an object");
         if let Some(by) = row.issued_by.as_deref().filter(|b| !b.is_empty() && *b != "system") {
