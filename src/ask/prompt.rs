@@ -79,6 +79,26 @@ pub struct AssistantInput<'a> {
     pub asks: &'a [Exchange],
     pub reply_to: Option<&'a str>,
     pub question: &'a str,
+    /// The message came straight from the website's chat, with no classifier before it: a request is the assistant's
+    /// to act on with a `draft_spec` (06.6). Otherwise requests were filed before they reached it.
+    pub website: bool,
+}
+
+/// The words the template takes for where a message came from: (`sorted`, `requestRule`, `draftAction`).
+fn request_words(website: bool) -> [&'static str; 3] {
+    if website {
+        [
+            "**A message here comes straight from the person's chat on the website**, often about one item of the backlog (named before the message). So:",
+            "- **A request to build, change or fix something** (\"flesh it out\", \"make it do X\") is yours to act on. Look at what it is about: the item's details below, what the state says about it, and the code, to see what is done and what is missing. Work out what it needs, then return one `draft_spec` that says it fully and plainly (`revises` the item's id when it changes that item), and tell the person in a sentence what will happen. Only when it is truly unclear what they want, ask one short question instead, with no actions.",
+            "- `{\"type\": \"draft_spec\", \"request\": \"…\", \"titles\": [\"…\"], \"themes\": [], \"audience\": null, \"revises\": \"an item's id, or null\"}`: have Retaskable write the plan for a piece of work, which the person then approves. `request` says fully what to build; `titles` names each part; `revises` is the item it changes.\n",
+        ]
+    } else {
+        [
+            "**A message that gets to you is a question or an action.** Requests to build or fix something are sorted and filed on the board before they reach you, so you never write specs or draft anything. So:",
+            "- **Anything that reads as a request to build, change or fix something** is not yours to file: say in one sentence that it looks like a request and to send it again as an idea (\"Add …\"), with no actions. Never return a `draft_spec`.",
+            "",
+        ]
+    }
 }
 
 /// The exchanges the prompt shows, oldest first: for a new ask the last five asks (cleared ones count); for a
@@ -189,6 +209,7 @@ fn state_text(s: &StateSummary) -> String {
 /// Fills the assistant's template.
 pub fn build_prompt(template: &str, input: &AssistantInput) -> Result<String> {
     let words = project_words(input.project_type);
+    let [sorted, request_rule, draft_action] = request_words(input.website);
     render_prompt(
         template,
         &[
@@ -202,6 +223,9 @@ pub fn build_prompt(template: &str, input: &AssistantInput) -> Result<String> {
             ("state", state_text(input.state)),
             ("history", exchanges_text(&select_exchanges(input.asks, input.reply_to))),
             ("question", input.question.to_string()),
+            ("sorted", sorted.to_string()),
+            ("requestRule", request_rule.to_string()),
+            ("draftAction", draft_action.to_string()),
         ],
     )
 }

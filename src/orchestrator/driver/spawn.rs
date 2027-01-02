@@ -99,10 +99,12 @@ pub fn spawn_all(args: SpawnArgs) {
     );
     // The start removed every lane past the count but those it kept (`lanes::ensure`).
     for project in args.projects {
-        let found = crate::lanes::existing_lane_numbers(Path::new(&project.worktrees_dir)).unwrap_or_default();
+        let worktrees = Path::new(&project.worktrees_dir);
+        let found = crate::lanes::existing_lane_numbers(worktrees).unwrap_or_default();
         machine
             .pool
             .keep(found.into_iter().filter(|lane| *lane > args.lane_count));
+        machine.pool.keep(crate::lanes::kept_lanes(worktrees));
     }
     machine = machine.with_disk(crate::disk_keeper::Keeper::from_env(
         args.dir.to_path_buf(),
