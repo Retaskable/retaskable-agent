@@ -1,8 +1,8 @@
-//! Startup helpers for the binary: the log filter, the settings it logs at launch, and the shutdown wait.
+//! Startup helpers for the binary: the log, the settings it logs at launch, and the shutdown wait.
 use std::sync::Arc;
 
 use retaskable_agent::env::Env;
-use retaskable_agent::{config, store, tags};
+use retaskable_agent::{config, release, store, tags};
 
 pub(crate) fn log_tags(tag_list: &[String]) {
     tracing::info!(
@@ -50,7 +50,52 @@ pub(crate) fn log_runtime_settings(
     tag_list.into()
 }
 
-pub(crate) fn filter() -> tracing_subscriber::EnvFilter {
+/// installers/03-the-bundle-agent-bundle.md section 3.7: a release build has no terminal, so
+/// `console.log`/`info`/`debug`/`warn`/`error` go to `retaskable.log` in its log folder
+/// instead, rotated at 10 MB with 3 old ones kept; a checkout logs to its terminal as before.
+/// The first line names the build, and an uncaught panic is logged with its stack.
+pub(crate) fn init_logging(build: Option<&release::Build>, env: &Env) {
+    match build {
+        Some(b) => {
+            let logs_dir = release::logs_dir(b, env);
+            match release::RotatingLog::open(&logs_dir) {
+                Ok(log) => tracing_subscriber::fmt()
+                    .with_env_filter(filter())
+                    .with_ansi(false)
+                    .with_writer(log)
+                    .init(),
+                Err(e) => {
+                    log_to_console();
+                    tracing::warn!("couldn't open {}: {e}", logs_dir.join("retaskable.log").display());
+                }
+            }
+            tracing::info!("{}", release::build_line(b));
+            std::panic::set_hook(Box::new(|info| {
+                tracing::error!(
+                    "Retaskable crashed: {info}\n{}",
+                    std::backtrace::Backtrace::force_capture()
+                );
+                // A panic that takes the start down before the tray is up is seen in a dialog too.
+                if std::thread::current().name() == Some("main") {
+                    retaskable_agent::crash_dialog::on_failure(&info.to_string());
+                }
+            }));
+        }
+        None => log_to_console(),
+    }
+}
+
+/// The terminal menu keeps the console's lines in its log pane while it is up.
+fn log_to_console() {
+    tracing_subscriber::fmt()
+        .with_env_filter(filter())
+        .with_writer(retaskable_agent::terminal_menu::console::ConsoleWriter(
+            retaskable_agent::terminal_menu::console::ConsoleCapture::console(),
+        ))
+        .init();
+}
+
+fn filter() -> tracing_subscriber::EnvFilter {
     tracing_subscriber::EnvFilter::try_from_env("RETASKABLE_LOG").unwrap_or_else(|_| "info".into())
 }
 

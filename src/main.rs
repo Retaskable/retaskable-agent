@@ -1,7 +1,5 @@
-//! The Retaskable agent's binary: wires `retaskable_agent`'s pieces together. (Harmless test comment.)
-//! So far it
-//! answers `GET /api/health` on 127.0.0.1 and keeps its outbound link to each cloud.
-//! (Harmless test comment, added on a retry.)
+//! The Retaskable agent's binary: wires `retaskable_agent`'s pieces together. It serves `GET /api/health` and the
+//! settings page on this computer, keeps its outbound link to each cloud and runs each project's work.
 use std::net::SocketAddr;
 use std::path::Path;
 use std::sync::Arc;
@@ -13,17 +11,18 @@ use retaskable_agent::program_status::{Linked, Report, StatusWriter};
 use retaskable_agent::settings_server::{SettingsServer, StatusSource};
 use retaskable_agent::{
     api, backlog, config, connector, hello_settings, link, network, orchestrator, paths, program_status, release,
-    runtime, setup_check, spec_split, store, tags, telemetry, tray,
+    runtime, store, tags, telemetry, tray,
 };
 
 mod agent_view;
 mod link_clouds;
 mod link_command;
 mod startup;
+mod terminal_commands;
 use agent_view::agent_view;
 use link_clouds::link_clouds;
 use link_command::{auto_link_backlog, link_command};
-use startup::{filter, log_runtime_settings, log_tags, shutdown};
+use startup::{log_runtime_settings, log_tags, shutdown};
 
 const VERSION: &str = env!("CARGO_PKG_VERSION");
 
@@ -68,171 +67,26 @@ async fn run() -> Result<()> {
         .as_ref()
         .map(|b| b.version.clone())
         .unwrap_or_else(|| VERSION.to_string());
-    // `retaskable --version` (release.ts): a release build's own version, else this crate's.
-    if std::env::args().nth(1).as_deref() == Some("--version") {
-        println!("{version}");
-        return Ok(());
-    }
-    // `retaskable check` (first-run-check.md section 3.1, `npm run check`): print the setup
-    // checks and exit without starting the server.
-    if std::env::args().nth(1).as_deref() == Some("check") {
-        let checks = setup_check::run_setup_checks(env).await;
-        println!("{}", setup_check::setup_check_report(&checks));
-        std::process::exit(if setup_check::setup_checks_pass(&checks) { 0 } else { 1 });
-    }
-    // `retaskable map [--json] [--svg <file>] [--repo <dir>]` (docs/specs/app-map.md): the Map's builder by hand.
-    if std::env::args().nth(1).as_deref() == Some("map") {
-        let args: Vec<String> = std::env::args().skip(2).collect();
-        std::process::exit(retaskable_agent::map::cli::run(&args));
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    if let Some(code) = terminal_commands::run_without_data_dir(&args, env, &version).await {
+        std::process::exit(code);
     }
     // installers/03-the-bundle-agent-bundle.md section 3.3: a release build keeps its files in
     // the OS's own place, not the `.retaskable` a checkout uses, unless `RETASKABLE_DATA_DIR`
     // says otherwise.
     let dir = paths::data_dir(env, build.as_ref());
-    // agent-telemetry.md section 5: the three commands for reading the event log and the session
-    // transcripts back. Each reads straight from the data dir (a release build's own,
-    // section 3.3 of the bundle spec) and exits without starting the server.
-    if std::env::args().nth(1).as_deref() == Some("why") {
-        let args: Vec<String> = std::env::args().skip(2).collect();
-        let Some(item) = telemetry::find_item(&args) else {
-            eprintln!("Usage: retaskable why -- <item id> [--since <ISO time | 90m | 6h | 2d>] [--project <id>]");
-            std::process::exit(2);
-        };
-        let since = match telemetry::flag(&args, "since") {
-            Some(text) => match telemetry::parse_since(&text, telemetry::now_ms()) {
-                Some(ms) => ms,
-                None => {
-                    eprintln!("--since {text}: give an ISO time or a span such as 90m, 6h or 2d.");
-                    std::process::exit(2);
-                }
-            },
-            None => 0,
-        };
-        let events = telemetry::read_all(&dir, since, i64::MAX, telemetry::flag(&args, "project").as_deref());
-        println!("{}", telemetry::why_text(&events, &item));
-        std::process::exit(0);
+    if let Some(code) = terminal_commands::run_with_data_dir(&args, env, &dir) {
+        std::process::exit(code);
     }
-    if std::env::args().nth(1).as_deref() == Some("agent-report") {
-        let args: Vec<String> = std::env::args().skip(2).collect();
-        let hours = match telemetry::flag(&args, "hours") {
-            Some(text) => text.parse::<f64>().ok(),
-            None => Some(24.0),
-        };
-        let Some(hours) = hours.filter(|h| *h > 0.0) else {
-            eprintln!("Usage: retaskable agent-report -- [--hours 24] [--project <id>]");
-            std::process::exit(2);
-        };
-        let to = telemetry::now_ms();
-        let from = to - (hours * 3_600_000.0) as i64;
-        let events = telemetry::read_all(&dir, from, to, telemetry::flag(&args, "project").as_deref());
-        println!("{}", telemetry::report_text(&events, from, to));
-        std::process::exit(0);
-    }
-    // docs/specs/agent/06.10-spec-layout.md "Splitting one".
-    if std::env::args().nth(1).as_deref() == Some("split-spec") {
-        let args: Vec<String> = std::env::args().skip(2).filter(|a| a != "--").collect();
-        let max = telemetry::flag(&args, "max");
-        let limit = max
-            .as_deref()
-            .map_or(Some(40_000), |m| m.parse::<usize>().ok().filter(|n| *n > 0));
-        let path = args.iter().find(|a| !a.starts_with("--") && Some(*a) != max.as_ref());
-        let (Some(path), Some(limit)) = (path, limit) else {
-            eprintln!("Usage: retaskable split-spec -- docs/specs/<name>.md [--max 40000]");
-            std::process::exit(2);
-        };
-        match spec_split::split_spec(Path::new("."), Path::new(path), limit) {
-            Ok(spec_split::Outcome::Split(files)) => {
-                for f in files {
-                    println!("wrote {}", f.display());
-                }
-            }
-            Ok(spec_split::Outcome::AlreadySplit) => println!("{path} is already split: skipped."),
-            Ok(spec_split::Outcome::Fits) => println!("{path} is within {limit} characters: nothing to split."),
-            Err(e) => {
-                eprintln!("{e}");
-                std::process::exit(1);
-            }
-        }
-        std::process::exit(0);
-    }
-    if std::env::args().nth(1).as_deref() == Some("start-report") {
-        let args: Vec<String> = std::env::args().skip(2).collect();
-        let sessions = match telemetry::flag(&args, "sessions") {
-            Some(text) => text.parse::<f64>().ok(),
-            None => Some(20.0),
-        };
-        let Some(sessions) = sessions.filter(|s| *s > 0.0) else {
-            eprintln!("Usage: retaskable start-report -- [--sessions 20] [--project <id>]");
-            std::process::exit(2);
-        };
-        let stats = telemetry::read_start_stats(&dir, sessions as usize, telemetry::flag(&args, "project").as_deref());
-        println!("{}", telemetry::start_stats_text(&stats));
-        std::process::exit(0);
-    }
-    // agent-settings.md section 3.3: `retaskable secret set <NAME>` / `secret reset <NAME>` / `secret list`, then exit.
-    if std::env::args().nth(1).as_deref() == Some("secret") {
-        let args: Vec<String> = std::env::args().skip(2).collect();
-        match retaskable_agent::secrets::cli::run(retaskable_agent::secrets::Owner::CodeAgent, &dir, env, &args) {
-            Ok(text) => println!("{text}"),
-            Err(e) => {
-                eprintln!("{e:#}");
-                std::process::exit(1);
-            }
-        }
-        std::process::exit(0);
-    }
-    // installers/03-the-bundle-agent-bundle.md section 3.7: a release build has no terminal, so
-    // `console.log`/`info`/`debug`/`warn`/`error` go to `retaskable.log` in its log folder
-    // instead, rotated at 10 MB with 3 old ones kept; a checkout logs to its terminal as before.
-    // The first line names the build, and an uncaught panic is logged with its stack.
-    match &build {
-        Some(b) => {
-            let logs_dir = release::logs_dir(b, env);
-            match release::RotatingLog::open(&logs_dir) {
-                Ok(log) => tracing_subscriber::fmt()
-                    .with_env_filter(filter())
-                    .with_ansi(false)
-                    .with_writer(log)
-                    .init(),
-                Err(e) => {
-                    tracing_subscriber::fmt()
-                        .with_env_filter(filter())
-                        .with_writer(retaskable_agent::terminal_menu::console::ConsoleWriter(
-                            retaskable_agent::terminal_menu::console::ConsoleCapture::console(),
-                        ))
-                        .init();
-                    tracing::warn!("couldn't open {}: {e}", logs_dir.join("retaskable.log").display());
-                }
-            }
-            tracing::info!("{}", release::build_line(b));
-            std::panic::set_hook(Box::new(|info| {
-                tracing::error!(
-                    "Retaskable crashed: {info}\n{}",
-                    std::backtrace::Backtrace::force_capture()
-                );
-                // A panic that takes the start down before the tray is up is seen in a dialog too.
-                if std::thread::current().name() == Some("main") {
-                    retaskable_agent::crash_dialog::on_failure(&info.to_string());
-                }
-            }));
-        }
-        // The terminal menu keeps the console's lines in its log pane while it is up.
-        None => tracing_subscriber::fmt()
-            .with_env_filter(filter())
-            .with_writer(retaskable_agent::terminal_menu::console::ConsoleWriter(
-                retaskable_agent::terminal_menu::console::ConsoleCapture::console(),
-            ))
-            .init(),
-    }
+    startup::init_logging(build.as_ref(), env);
     let mut cfg = config::load(&dir)?;
     // A project with no `baseBranch` uses its repo's default branch, found once here.
     config::resolve_base_branches(&mut cfg, config::checkout_default_branch);
     let cfg = cfg;
     // `retaskable link [production|staging|local]` (cli.ts `link`): link this computer to a
     // cloud in the terminal, then exit. A running agent picks the token up within a minute.
-    if std::env::args().nth(1).as_deref() == Some("link") {
-        let args: Vec<String> = std::env::args().skip(2).collect();
-        std::process::exit(link_command(&args, &cfg, &dir, env, &version, build.as_ref()).await);
+    if args.first().map(String::as_str) == Some("link") {
+        std::process::exit(link_command(&args[1..], &cfg, &dir, env, &version, build.as_ref()).await);
     }
     // agent-settings.md section 3.3: the saved tokens, put in this process's environment before
     // anything below spawns a session, a check or a script.
