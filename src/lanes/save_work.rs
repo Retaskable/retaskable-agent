@@ -19,7 +19,9 @@ pub(crate) fn save_work(dir: &Path) -> Result<()> {
     let git = |args: &[&str]| git_output_in_worktree(dir, args).map(|out| out.trim().to_string());
     // The branch has moved on from another lane (the session carried on there): a commit on it here would undo what came
     // since, so this lane's work goes on a branch of its own.
-    if let Ok(was_at) = git(&["rev-parse", "--verify", "--quiet", "HEAD@{0}"])
+    // Read from the reflog itself: `rev-parse HEAD@{0}` answers the branch's new commit from git 2.54 on.
+    if let Ok(was_at) = git(&["log", "-g", "-1", "--no-show-signature", "--format=%H", "HEAD"])
+        && !was_at.is_empty()
         && was_at != git(&["rev-parse", "HEAD"])?
     {
         git(&["update-ref", "--no-deref", "HEAD", &was_at])?;
