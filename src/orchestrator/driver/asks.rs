@@ -143,15 +143,38 @@ impl Handler<AskCx> for AskHandler {
         let website = job.website.is_some();
         let hub = cx.hub.clone();
         async move {
-            // A website question is answered into the asker's chat: with no hub connection to say it on, the row is
-            // left for the store to open again.
+            // A website question is answered into the asker's chat. The hub's connection cycles for a fresh token
+            // every so often and reconnects at once (connector/session.rs), so a "thinking" report that misses it
+            // is retried briefly before the row gives up on it: only a restart genuinely under way abandons the
+            // row quietly for the store to reopen; any other reason fails it in words, so a row already marked
+            // running is never left claimed with nothing ever said about it (docs/specs/agent/06.6-ask-claude.md,
+            // "A website question's hub gap").
             let chat = website.then(|| ChatReply::new(&row));
-            if let Some(chat) = &chat
-                && !hub
-                    .as_ref()
-                    .is_some_and(|hub| hub.send_raw(chat.report("thinking", None)))
-            {
-                return Outcome::Abandoned;
+            if let Some(chat) = &chat {
+                let mut sent = false;
+                for attempt in 0..THINKING_RETRIES {
+                    if hub
+                        .as_ref()
+                        .is_some_and(|hub| hub.send_raw(chat.report("thinking", None)))
+                    {
+                        sent = true;
+                        break;
+                    }
+                    if attempt + 1 < THINKING_RETRIES {
+                        tokio::time::sleep(THINKING_RETRY_WAIT).await;
+                    }
+                }
+                if !sent {
+                    if crate::process_tree::stopping() || crate::runs::winding_down() {
+                        return Outcome::Abandoned;
+                    }
+                    let why = format!(
+                        "{}: this computer's connection to retaskable.com was down too long to say it was thinking about this question",
+                        row.id
+                    );
+                    tracing::warn!("{why}");
+                    return Outcome::Failed(why);
+                }
             }
             let ids = pictures::ids_of(&row.args);
             let store = &job.store;
@@ -236,6 +259,13 @@ fn reply(chat: Option<ChatReply>, hub: Option<&crate::connector::bug_link::BugLi
 
 /// How often the store is asked for new questions (docs/specs/intent-rows.md section 3.3).
 const POLL_EVERY: std::time::Duration = std::time::Duration::from_secs(60);
+
+/// How many times a website question's "thinking" report is tried before its row is given up on, and how long it
+/// waits between tries: long enough to ride out the hub's routine reconnect (connector/session.rs's token refresh
+/// reconnects at once), short enough that a genuinely down hub still fails the row quickly
+/// (docs/specs/agent/06.6-ask-claude.md, "A website question's hub gap").
+const THINKING_RETRIES: u32 = 4;
+const THINKING_RETRY_WAIT: std::time::Duration = std::time::Duration::from_millis(150);
 
 /// A project's asks: the puller, built the first time a pass has a host.
 pub(super) struct Asks {

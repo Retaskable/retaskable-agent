@@ -374,15 +374,52 @@ async fn a_question_is_answered_once_though_the_store_keeps_listing_the_row() {
 }
 
 #[tokio::test]
-async fn a_website_question_with_no_hub_connection_runs_no_session() {
-    let (mut rig, host, _asked, listed) = rig_with_host().await;
+async fn a_website_question_with_no_hub_connection_is_failed_not_abandoned() {
+    // 2027-01-02: this used to return `Abandoned` the moment the hub wasn't connected, which writes nothing to the
+    // store (`Outcome::Abandoned => return` in `intents::run_row`), so the row sat "claimed" until the store's own
+    // stale-claim timeout, not the 5-minute unclaimed one: the hub cycles its connection for a fresh token every 15
+    // minutes or so (routine, not a restart), and any row claimed in that window was stranded with no trace in
+    // either computer's log. Now a hub that's down the whole retry window fails the row in words instead.
+    let (mut rig, host, asked, listed) = rig_with_host().await;
     push(
         &listed,
         json!({ "id": "in-1", "kind": "ask", "status": "requested", "args": { "question": "hi" } }),
     );
-    quiet_passes(&mut rig).await;
-    // Nothing to say the answer on: the row is left for the store to open again.
+    let sent = until(&mut rig, &asked, 1).await;
+    assert_eq!(sent[0]["status"], "failed");
+    assert!(
+        sent[0]["why"].as_str().unwrap_or_default().contains("retaskable.com"),
+        "{sent:?}"
+    );
+    // No hub to say "thinking" on, so no session ever ran for it.
     assert!(host.jobs.lock().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn a_website_question_rides_out_a_brief_hub_reconnect() {
+    // The hub isn't connected the moment the row is claimed (as it routinely isn't, mid the token refresh's
+    // reconnect: connector/session.rs), but connects again well inside the retry window: the row must still be
+    // answered, not given up on.
+    let (mut rig, host, asked, listed) = rig_with_host().await;
+    let hub = Arc::new(crate::connector::bug_link::BugLink::new(Duration::from_secs(5)));
+    rig.machine.links.bugs.insert("p0".to_string(), hub.clone());
+    push(
+        &listed,
+        json!({ "id": "in-1", "kind": "ask", "status": "requested", "issuedBy": "ana", "args": { "question": "hi" } }),
+    );
+    let (tx, rx) = tokio::sync::mpsc::unbounded_channel();
+    let _rx = rx; // kept alive so the hub's sends succeed for the rest of the test
+    tokio::spawn(async move {
+        tokio::time::sleep(Duration::from_millis(60)).await;
+        hub.opened(tx);
+    });
+    let sent = until(&mut rig, &asked, 1).await;
+    assert_eq!(sent[0]["status"], "done", "{sent:?}");
+    assert_eq!(
+        host.jobs.lock().unwrap().len(),
+        1,
+        "the session ran once the hub came back"
+    );
 }
 
 #[tokio::test]
