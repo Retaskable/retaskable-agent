@@ -19,9 +19,13 @@ use crate::item_lifecycle::CheckOutcome;
 use crate::lanes;
 use crate::orchestrator::steps::CheckTime;
 use crate::proc;
+use crate::roblox;
 
 /// How much of a check's output stage 1 keeps (06.3-review.md: "the last ~200 lines").
 const TAIL_LINES: usize = 200;
+
+/// What a Rokit install refused for an untrusted tool ends with (roblox-projects.md 4.4).
+const UNTRUSTED: &str = "Run `rokit install` once in a terminal on this computer and say yes to the tools.";
 
 /// One command's result: a configured `checks` entry, or the npm install itself when it fails
 /// (counted as "a failed blocking check named after the command", section 06.3-review.md).
@@ -66,6 +70,21 @@ impl CheckRun {
             (self.exit_code == 1 && !program.is_empty()).then(|| program.to_string())
         })
     }
+
+    /// Why this computer, rather than the code, failed this run, when it did: a missing program, a tool Rokit isn't
+    /// trusted to run, or Roblox's type definitions that couldn't be fetched. Such a run holds the item.
+    pub fn computer_fault(&self) -> Option<String> {
+        if self.passed() {
+            return None;
+        }
+        if let Some(program) = self.missing_program() {
+            return Some(format!("`{program}` isn't installed here"));
+        }
+        [UNTRUSTED, roblox::definitions::NOT_FETCHED]
+            .into_iter()
+            .find(|said| self.output_tail.ends_with(said))
+            .map(|said| said.trim_end_matches('.').to_string())
+    }
 }
 
 /// Stage 1's full evidence for a lane at its current head.
@@ -92,19 +111,18 @@ impl StageOneResult {
     }
 
     /// The blocking checks that didn't pass, in the order they ran, except those that fail on main too and those
-    /// that could not run here because a program is missing ([`Self::unrunnable`]).
+    /// that could not run on this computer ([`Self::unrunnable`]).
     pub fn blocking_failures(&self) -> Vec<&CheckRun> {
         self.checks
             .iter()
-            .filter(|c| c.blocking && !c.passed() && !c.preexisting && c.missing_program().is_none())
+            .filter(|c| c.blocking && !c.passed() && !c.preexisting && c.computer_fault().is_none())
             .collect()
     }
 
-    /// The blocking checks this computer can't run, each with the program it lacks.
-    pub fn unrunnable(&self) -> Vec<(&CheckRun, String)> {
+    /// The blocking checks this computer can't run ([`CheckRun::computer_fault`]).
+    pub fn unrunnable(&self) -> Vec<&CheckRun> {
         (self.checks.iter())
-            .filter(|c| c.blocking)
-            .filter_map(|c| c.missing_program().map(|p| (c, p)))
+            .filter(|c| c.blocking && c.computer_fault().is_some())
             .collect()
     }
 
@@ -157,37 +175,71 @@ fn run_with(
 }
 
 /// The install when `dir` needs one, then every configured check. A failed install stops there,
-/// as the only run. Also what the baseline runs on the base checkout.
+/// as the only run. In a Roblox checkout the type definitions are put in place first and a failed
+/// blocking check stops the rest. Also what the baseline runs on the base checkout.
 pub(crate) fn run_all(
     dir: &Path,
     checks: &[CheckConfig],
     runner: &impl Fn(&str, &Path, Duration) -> Result<(i32, String, bool)>,
 ) -> Vec<CheckRun> {
+    run_all_with(dir, checks, runner, &roblox::definitions::provide)
+}
+
+/// [`run_all`] with the Roblox definitions' provider injected, so tests fetch nothing.
+fn run_all_with(
+    dir: &Path,
+    checks: &[CheckConfig],
+    runner: &impl Fn(&str, &Path, Duration) -> Result<(i32, String, bool)>,
+    definitions: &impl Fn(&Path) -> Result<()>,
+) -> Vec<CheckRun> {
+    let is_roblox = roblox::is_roblox(dir);
+    if is_roblox {
+        roblox::definitions::exclude_outputs(dir);
+    }
     let mut runs = Vec::new();
     for command in proc::install_commands(dir) {
         let mut install = run_timed(dir, runner, command, command, true, proc::NPM_INSTALL_TIMEOUT);
         if !install.passed() {
             // An untrusted tool holds the item the same way, with the one-terminal fix
             // (roblox-projects.md 4.4).
-            if install.output_tail.to_lowercase().contains("trust") {
-                install
-                    .output_tail
-                    .push_str("\nRun `rokit install` once in a terminal on this computer and say yes to the tools.");
+            if command == "rokit install" && install.output_tail.to_lowercase().contains("trust") {
+                install.output_tail = format!("{}\n{UNTRUSTED}", install.output_tail);
             }
             runs.push(install);
             return runs;
         }
         runs.push(install);
     }
+    if is_roblox
+        && !checks.is_empty()
+        && let Err(e) = definitions(dir)
+    {
+        runs.push(CheckRun {
+            name: "Roblox type definitions".into(),
+            command: "fetch globalTypes.d.luau".into(),
+            blocking: true,
+            exit_code: 1,
+            timed_out: false,
+            output_tail: format!("{e:#}\n{}", roblox::definitions::NOT_FETCHED),
+            preexisting: false,
+            seconds: 0.0,
+        });
+        return runs;
+    }
     for check in checks {
-        runs.push(run_timed(
+        let run = run_timed(
             dir,
             runner,
             &check.name,
             &check.command,
             check.blocking,
             Duration::from_secs(check.timeout_sec),
-        ));
+        );
+        let stop = is_roblox && run.blocking && !run.passed();
+        runs.push(run);
+        if stop {
+            break;
+        }
     }
     runs
 }
@@ -251,10 +303,10 @@ fn run_timed(
 }
 
 /// The note an item is held with when `unrunnable` checks can't run here.
-pub fn unrunnable_note(unrunnable: &[(&CheckRun, String)]) -> String {
+pub fn unrunnable_note(unrunnable: &[&CheckRun]) -> String {
     let parts: Vec<String> = unrunnable
         .iter()
-        .map(|(c, program)| format!("check `{}`: `{program}` isn't installed here", c.name))
+        .filter_map(|c| c.computer_fault().map(|why| format!("check `{}`: {why}", c.name)))
         .collect();
     format!(
         "This computer can't run {}. The item is held, not sent back: that is about this computer, not the change",
@@ -406,7 +458,12 @@ mod tests {
             calls.borrow_mut().push(command.to_string());
             Ok((0, String::new(), false))
         };
-        let runs = run_all(dir.path(), &[check("test", "lune run test", true)], &runner);
+        let runs = run_all_with(
+            dir.path(),
+            &[check("test", "lune run test", true)],
+            &runner,
+            &|_| Ok(()),
+        );
         assert_eq!(
             calls.borrow().as_slice(),
             [
@@ -442,6 +499,56 @@ mod tests {
             "{}",
             runs[0].output_tail
         );
+        // It holds the item rather than sending it back.
+        assert!(runs[0].computer_fault().is_some());
+    }
+
+    fn roblox_dir() -> tempfile::TempDir {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("default.project.json"), "{}").unwrap();
+        std::fs::write(dir.path().join("wally.toml"), "").unwrap();
+        dir
+    }
+
+    #[test]
+    fn a_failed_blocking_check_stops_the_later_ones_in_a_roblox_checkout_only() {
+        let checks = [
+            check("stylua", "bad", false),
+            check("types", "bad", true),
+            check("test", "good", true),
+        ];
+        let runner = |command: &str, _: &Path, _: Duration| Ok((i32::from(command == "bad"), String::new(), false));
+        let names = |runs: Vec<CheckRun>| runs.into_iter().map(|r| r.name).collect::<Vec<_>>();
+        let roblox = roblox_dir();
+        assert_eq!(
+            names(run_all_with(roblox.path(), &checks, &runner, &|_| Ok(()))),
+            ["wally install", "stylua", "types"]
+        );
+        let other = tempfile::tempdir().unwrap();
+        let fetched = |_: &Path| -> Result<()> { panic!("only a Roblox checkout needs the definitions") };
+        assert_eq!(
+            names(run_all_with(other.path(), &checks, &runner, &fetched)),
+            ["stylua", "types", "test"]
+        );
+    }
+
+    #[test]
+    fn definitions_that_cannot_be_fetched_hold_the_item_and_run_no_check() {
+        let dir = roblox_dir();
+        let runner = |_: &str, _: &Path, _: Duration| Ok((0, String::new(), false));
+        let runs = run_all_with(dir.path(), &[check("test", "good", true)], &runner, &|_| {
+            anyhow::bail!("offline")
+        });
+        let result = StageOneResult {
+            checks: runs,
+            diff_stat: String::new(),
+            changed_files: vec![],
+            backlog_changed: false,
+        };
+        assert_eq!(result.checks.len(), 2);
+        assert!(result.blocking_failures().is_empty());
+        let note = unrunnable_note(&result.unrunnable());
+        assert!(note.contains("Couldn't fetch the Roblox type definitions"), "{note}");
     }
 
     #[test]
@@ -581,7 +688,7 @@ mod tests {
         let result = run_with(&repo, "main", &[], "docs/backlog.md", runner).unwrap();
 
         assert!(result.blocking_failures().is_empty());
-        assert_eq!(result.unrunnable()[0].1, "npm");
+        assert_eq!(result.unrunnable()[0].missing_program().as_deref(), Some("npm"));
         assert_eq!(result.outcome(), CheckOutcome::Passed);
     }
 

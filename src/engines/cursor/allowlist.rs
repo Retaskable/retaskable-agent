@@ -147,29 +147,7 @@ fn tracked_allowlist(cwd: &Path) -> bool {
 /// Adds session-only Cursor files to the lane's git exclude, so a writing session can't commit
 /// them.
 fn exclude(cwd: &Path) -> Result<()> {
-    let found = git_cwd(cwd)
-        .args(["rev-parse", "--git-path", "info/exclude"])
-        .output()?;
-    if !found.status.success() {
-        return Ok(());
-    }
-    let rel = String::from_utf8_lossy(&found.stdout).trim().to_string();
-    let file = cwd.join(rel);
-    if let Some(parent) = file.parent() {
-        std::fs::create_dir_all(parent).with_context(|| format!("creating {}", parent.display()))?;
-    }
-    let mut have = std::fs::read_to_string(&file).unwrap_or_default();
-    for line in [".cursor/cli.json", ".retaskable/cursor-isolate/"] {
-        if have.lines().any(|l| l == line) {
-            continue;
-        }
-        if !have.is_empty() && !have.ends_with('\n') {
-            have.push('\n');
-        }
-        have.push_str(line);
-        have.push('\n');
-    }
-    std::fs::write(&file, have).with_context(|| format!("writing {}", file.display()))
+    crate::lanes::exclude_from_git(cwd, &[".cursor/cli.json", ".retaskable/cursor-isolate/"])
 }
 
 /// Claude settings with no hooks, so Cursor cannot import a Shell-rewriting `PreToolUse` from the

@@ -21,9 +21,10 @@ struct Held {
 static HELD: LazyLock<Mutex<HashMap<(String, String), Held>>> = LazyLock::new(Mutex::default);
 
 /// Holds `item` of `project` for `programs`, looked up from now. Only bare program names can be looked up on `PATH`;
-/// with a path in one (`./gradlew`) nothing is held and the checks keep running as before.
+/// with a path in one (`./gradlew`) nothing is held and the checks keep running as before. With no program (a fault
+/// that isn't one to look up) the item is held for one interval, then the checks run again.
 pub fn hold(project: &str, item: &str, programs: Vec<String>) {
-    if programs.is_empty() || programs.iter().any(|p| p.contains(['/', '\\'])) {
+    if programs.iter().any(|p| p.contains(['/', '\\'])) {
         return;
     }
     let held = Held {
@@ -165,6 +166,16 @@ mod tests {
             still_held_on("ph-p4", "ph-b", RECHECK, Some(empty)),
             Some(vec!["other-tool".to_string()])
         );
+    }
+
+    #[test]
+    fn a_hold_with_no_program_lasts_one_interval() {
+        hold("ph-p3", "ph-i4", Vec::new());
+        assert_eq!(
+            still_held("ph-p3", "ph-i4", Duration::from_secs(3600)),
+            Some(Vec::new())
+        );
+        assert_eq!(still_held("ph-p3", "ph-i4", Duration::ZERO), None);
     }
 
     #[test]
