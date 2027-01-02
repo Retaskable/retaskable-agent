@@ -37,9 +37,11 @@ pub struct Passed {
 }
 
 impl Passed {
-    /// `{ passed: { to, retryMs } }` as an answer's object; `None` when it holds no `passed`.
+    /// `{ passed: { to, retryMs } }` as an answer's object; `None` when it holds no `passed`
+    /// object — a `null` (or any other shape) is not a pass-over answer, so callers fall back
+    /// to their own defaults rather than reading fields off a value that has none.
     pub fn of(answer: &Map<String, Value>) -> Option<Self> {
-        let p = answer.get("passed")?;
+        let p = answer.get("passed")?.as_object()?;
         Some(Self {
             to: p
                 .get("to")
