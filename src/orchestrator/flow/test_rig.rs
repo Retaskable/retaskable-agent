@@ -1,9 +1,10 @@
 //! A real repo with its origin, a lane on the item's branch and a fake `gh`, for the flow's steps.
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use super::Ctx;
 use crate::config::CheckConfig;
 use crate::env::Env;
+use crate::git_bin::run_test_git;
 use crate::item_lifecycle::{ItemRun, ItemState};
 use crate::orchestrator::session::tests::{fake_gh, project_in};
 use crate::orchestrator::steps::StepRequest;
@@ -17,6 +18,13 @@ pub(super) struct Rig {
     pub root: PathBuf,
     pub ctx: Ctx,
     pub lane: PathBuf,
+}
+
+/// Commits everything in `repo` and pushes it to `origin/main`, as the change that adds a project's CI.
+pub(super) fn push_ci_to_main(repo: &Path) {
+    run_test_git(repo, &["add", "-A"]);
+    run_test_git(repo, &["commit", "-qm", "ci"]);
+    run_test_git(repo, &["push", "-q", "origin", "main"]);
 }
 
 pub(super) fn check(name: &str, command: &str, blocking: bool) -> CheckConfig {
@@ -81,15 +89,8 @@ impl Rig {
     /// Commits `file` with `text` in the lane.
     pub fn commit(&self, file: &str, text: &str) {
         std::fs::write(self.lane.join(file), text).unwrap();
-        for args in [["add", "-A"].as_slice(), &["commit", "-qm", file]] {
-            let out = crate::spawn::command("git")
-                .current_dir(&self.lane)
-                .args(["-c", "user.name=t", "-c", "user.email=t@t"])
-                .args(args)
-                .output()
-                .unwrap();
-            assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
-        }
+        run_test_git(&self.lane, &["add", "-A"]);
+        run_test_git(&self.lane, &["commit", "-qm", file]);
     }
 
     /// The step's request for the item in `state`.
@@ -227,19 +228,7 @@ impl Rig {
             "on:\n  pull_request:\n    branches: [main]\njobs: {}\n",
         )
         .unwrap();
-        for args in [
-            ["add", "-A"].as_slice(),
-            &["commit", "-qm", "ci"],
-            &["push", "-q", "origin", "main"],
-        ] {
-            let out = crate::spawn::command("git")
-                .current_dir(&repo)
-                .args(["-c", "user.name=t", "-c", "user.email=t@t"])
-                .args(args)
-                .output()
-                .unwrap();
-            assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
-        }
+        push_ci_to_main(&repo);
         self.ctx.project.require_ci = true;
     }
 }
