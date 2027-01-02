@@ -148,7 +148,8 @@ fn crashed_before_asking(out: &str) -> bool {
     // reaches Cloudflare at all (`Set CLOUDFLARE_ACCOUNT_ID and CLOUDFLARE_API_TOKEN in this machine's
     // environment.`). `Authentication error` (Cloudflare code 10000) and `Invalid API Token`/`Invalid access token`
     // (9106/9109) are Cloudflare's own message text for the same; wrangler's preflight for a command set up to call
-    // it directly prints `You are not authenticated` instead. None of these can be a genuinely unhealthy site: a
+    // it directly prints `You are not authenticated` instead, or, where nobody can log in and no token is set, asks
+    // to `set a CLOUDFLARE_API_TOKEN environment variable`. None of these can be a genuinely unhealthy site: a
     // real outage shows up as error counts in the health JSON or a `5xx`/timeout, never as this computer's request
     // to Cloudflare's management API being refused.
     const CLOUDFLARE_CREDENTIAL_SIGNS: &[&str] = &[
@@ -158,10 +159,11 @@ fn crashed_before_asking(out: &str) -> bool {
         "Invalid API Token",
         "Invalid access token",
         "not authenticated",
+        "set a CLOUDFLARE_API_TOKEN environment variable",
     ];
     // A bare `Unauthorized` or a bare `CLOUDFLARE_API_TOKEN` is not enough: the site's own health answer can say
-    // `401 Unauthorized`, and any output can name the variable. The missing-token sign is `rollout.ts`'s own
-    // `Set CLOUDFLARE_ACCOUNT_ID and CLOUDFLARE_API_TOKEN...` line, so match that wording, not the name alone.
+    // `401 Unauthorized`, and any output can name the variable. So a missing token is matched by the words that ask
+    // for it (wrangler's above, `rollout.ts`'s `Set CLOUDFLARE_ACCOUNT_ID and ...` below), not the name alone.
     SIGNS.iter().any(|s| out.contains(s))
         || CLOUDFLARE_CREDENTIAL_SIGNS.iter().any(|s| out.contains(s))
         || out.contains("Set CLOUDFLARE_ACCOUNT_ID and CLOUDFLARE_API_TOKEN")
