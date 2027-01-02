@@ -4,15 +4,16 @@
 //! - [`session_started`] writes it as soon as an implementer session's id is known
 //!   (`orchestrator::piece_runs::session`), so the lane, branch, engine and session id a restart needs are never
 //!   more than one session-round stale.
-//! - [`checkpoint_lane`] is called just before a stop cuts a live run (`orchestrator::driver::runs`): it commits
-//!   and pushes whatever the lane hasn't, since the next run's `lanes::prepare_at` resets the branch onto its
-//!   pushed ref and would otherwise discard a commit that was only ever local, then refreshes the checkpoint's
-//!   `note` with a short log of what's on the branch.
+//! - [`checkpoint_lane`] is called just before a stop cuts a live run (`orchestrator::driver::runs`), and again by
+//!   `orchestrator::piece_runs::run` for a `limited` end (pieces.md section 3.6, "a usage limit isn't a failure"):
+//!   it commits and pushes whatever the lane hasn't, since the next run's `lanes::prepare_at` resets the branch
+//!   onto its pushed ref and would otherwise discard a commit that was only ever local, then [`stopped_with_note`]
+//!   refreshes the checkpoint's `note` with a short log of what's on the branch.
 //! - [`resume_start`] is read when a piece's run starts, to decide whether to resume the engine session
 //!   (`implementer::Start::Resume`) or start fresh in the same lane, atop the checkpoint, with a note of what's
 //!   there so a fresh session doesn't start over blind.
-//! - [`run_ended`] drops the checkpoint once a run ends on its own (any outcome): nothing is then left to resume,
-//!   since only a run a stop cut should be picked back up.
+//! - [`run_ended`] drops the checkpoint once a run ends on its own and the end isn't a stop or a `limited` (any
+//!   other outcome): nothing is then left to resume, since only those two keep the lane worth coming back to.
 use std::path::Path;
 
 use anyhow::{Context, Result};
@@ -75,8 +76,9 @@ pub fn session_started(project_dir: &Path, piece: &str, lane: u32, branch: &str,
 }
 
 /// Refreshes `piece`'s checkpoint with `note`, keeping its lane, branch, engine and session id: called after
-/// [`checkpoint_lane`] has pushed the lane's work, just before a stop cuts the run. Does nothing if the piece has
-/// no checkpoint yet (its session hadn't reached [`session_started`] when the stop came).
+/// [`checkpoint_lane`] has pushed the lane's work, just before a stop cuts the run, or once a run ends `limited`.
+/// Does nothing if the piece has no checkpoint yet (its session hadn't reached [`session_started`] when the stop
+/// or the limit came).
 pub fn stopped_with_note(project_dir: &Path, piece: &str, note: Option<String>) {
     let mut wrote = false;
     write(project_dir, piece, |existing| match existing {

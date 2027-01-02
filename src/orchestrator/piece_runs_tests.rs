@@ -809,6 +809,36 @@ async fn a_limit_ends_limited_naming_the_pieces_engine() {
     );
 }
 
+/// pieces.md section 3.6, "A usage limit isn't a failure": a `limited` end must not throw the piece's checkpoint
+/// away like a real failure does, since the session was cut short by its engine's quota, not by the work. The
+/// session here commits real work, then its engine hits its usage limit before anything is ever pushed by the
+/// normal publish path (a limited answer is never `needs_push`): the checkpoint is this piece's only record of
+/// that commit, and nothing else pushes the lane for a `limited` end, so `run()` must checkpoint the lane (as a
+/// stop's `checkpoint_lanes` would) instead of clearing it.
+#[tokio::test]
+async fn a_limit_keeps_the_piece_checkpointed_instead_of_throwing_it_away() {
+    let r = rig(
+        &[COMMIT],
+        r#"{"type":"result","subtype":"success","is_error":true,"api_error_status":429,"result":"limit","session_id":"s"}"#,
+    );
+    let mut p = piece();
+    p["engine"] = json!("claude");
+    let (req, mut s) = request(&r, RunKind::Build, p);
+    r.starter.start(req).unwrap();
+    let end = end_of(&mut s.ends).await;
+    assert!(matches!(end.outcome, RunOutcome::Limited { .. }), "{:?}", end.outcome);
+
+    let project_dir = paths::project_dir(&r.root.join("data"), "p");
+    let cp = piece_checkpoint::read(&project_dir, "pc1");
+    let cp = cp.expect("a limited run's checkpoint must not be thrown away like a failure's");
+    assert_eq!(cp.branch, BRANCH);
+    assert!(
+        origin_has(&r, BRANCH),
+        "the lane's commit, never pushed by the normal publish path, must still be pushed so the checkpoint's \
+         branch is resumable"
+    );
+}
+
 #[tokio::test]
 async fn a_chore_that_asks_questions_ends_failed_and_its_change_is_closed() {
     let q = r#","questions":[{"question":"Which?","options":["a","b"]}]"#;
