@@ -1,8 +1,7 @@
 //! The accessibility sweep itself (compliance-scan.md section 3.3; `a11yScan.ts`): axe-core against the site's routes
 //! at phone and desktop size, light and dark, through a headless Chrome. The aggregation into the store's shape
-//! ([`sweep_routes`]) is pure given a [`RouteRunner`]; [`real_sweep`] drives a [`BrowserLauncher`]'s browser. No
-//! browser driver is built in this crate yet: a driver implements [`SweepBrowser`] (axe-core run in the page, the
-//! collectors of `a11yChecks.ts` and `a11yPage.ts`) and [`BrowserLauncher`].
+//! ([`sweep_routes`]) is pure given a [`RouteRunner`]; [`real_sweep`] drives a [`BrowserLauncher`]'s browser. The
+//! real driver of [`SweepBrowser`] and [`BrowserLauncher`] is [`super::a11y_browser`].
 use std::future::Future;
 use std::sync::Mutex;
 use std::time::Instant;
