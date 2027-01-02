@@ -3,6 +3,7 @@
 use std::path::Path;
 
 pub mod definitions;
+pub mod play;
 
 use crate::config::{CheckConfig, ProjectType};
 use crate::env::Env;
