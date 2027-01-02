@@ -19,9 +19,9 @@ pub(crate) fn save_work(dir: &Path) -> Result<()> {
     let git = |args: &[&str]| git_output_in_worktree(dir, args).map(|out| out.trim().to_string());
     // The branch has moved on from another lane (the session carried on there): a commit on it here would undo what came
     // since, so this lane's work goes on a branch of its own.
-    if let Ok(was_at) = git(&["rev-parse", "--verify", "--quiet", "HEAD@{0}"])
-        && was_at != git(&["rev-parse", "HEAD"])?
-    {
+    // Read from the log itself: asked for `HEAD@{0}`, some gits (2.54) answer with where the branch is now.
+    let was_at = git(&["log", "-g", "-1", "--no-show-signature", "--format=%H", "HEAD", "--"])?;
+    if !was_at.is_empty() && was_at != git(&["rev-parse", "HEAD"])? {
         git(&["update-ref", "--no-deref", "HEAD", &was_at])?;
     }
     // Untracked files are listed even when the repo's own settings hide them.
