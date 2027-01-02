@@ -137,7 +137,8 @@ impl ProjectLoop {
                 return false;
             };
             tracing::info!("{}: {id} was tried out by {by} on the site", self.id);
-            self.playtest_answer(id, decision.result.as_deref() == Some("pass"), Some(&notes));
+            self.playtest_answer(id, decision.result.as_deref() == Some("pass"), Some(&notes), links)
+                .await;
             return true;
         }
         if self.leases.contains_key(id)

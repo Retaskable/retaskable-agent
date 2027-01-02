@@ -32,7 +32,7 @@
 //! run, frees its lane, gives the lease back with a note (`report`, `release`) and then skips the item in the store
 //! (`skip`), so no computer claims it again. Its branch and pull request are kept.
 use super::parking::Claimed;
-use super::{Abandon, Launch, ProjectLoop, SessionStarter, Shared, attached};
+use super::{Abandon, Launch, Links, ProjectLoop, SessionStarter, Shared, attached};
 use crate::item_lifecycle::{ItemState, PlaytestOutcome};
 use crate::lane_pool::{Holder, LanePool, Want};
 use crate::orchestrator::steps::state_name;
@@ -103,7 +103,7 @@ impl ProjectLoop {
                         continue;
                     };
                     if self.runs.contains_key(&id) {
-                        self.playtest_answer(&id, passed, notes.as_deref());
+                        self.playtest_answer(&id, passed, notes.as_deref(), shared.links).await;
                     } else {
                         self.owe_answer(&id, passed, notes, shared.links).await;
                     }
@@ -177,6 +177,10 @@ impl ProjectLoop {
                 self.playtest_fails.push((item, message));
             }
         }
+        for (item, passed, notes) in std::mem::take(&mut self.playtest_pending) {
+            self.playtest_answer(&item, passed, notes.as_deref(), shared.links)
+                .await;
+        }
         self.carry_on_unasked();
         self.carry_out_answers(pool, starter, &mut room, shared).await;
         self.start_lane_resumes(pool, &mut room, starter, shared).await;
@@ -242,11 +246,12 @@ impl ProjectLoop {
     /// Takes in a person's answer to the playtest of `item_id`. Only an `awaiting_playtest` item takes it; any
     /// other, or an unknown one, has the command dropped and logged. A pass moves the item on at once; a fail past
     /// `max_review_rounds` stops it (`needs_human`); any other fail waits for a lane to resume the implementer.
-    pub(super) fn playtest_answer(&mut self, item_id: &str, passed: bool, notes: Option<&str>) {
-        let Some(run) = self
+    pub(super) async fn playtest_answer(&mut self, item_id: &str, passed: bool, notes: Option<&str>, links: &Links) {
+        let Some(review_rounds) = self
             .runs
-            .get_mut(item_id)
+            .get(item_id)
             .filter(|r| r.state == ItemState::AwaitingPlaytest)
+            .map(|r| r.review_rounds)
         else {
             tracing::info!(
                 "{}: dropped a playtest answer for {item_id}: it isn't awaiting a playtest here",
@@ -267,7 +272,7 @@ impl ProjectLoop {
         } else {
             (PlaytestOutcome::Failed, "found a problem")
         };
-        if !passed && run.review_rounds < self.project.max_review_rounds {
+        if !passed && review_rounds < self.project.max_review_rounds {
             let notes = notes.and_then(crate::text::non_blank);
             let mut message = match notes {
                 Some(n) => format!("A person played this build and found a problem. Their notes:\n\n{n}"),
@@ -283,6 +288,25 @@ impl ProjectLoop {
             self.playtest_fails.push((item_id.to_string(), Some(message)));
             return;
         }
+        // An item parked for its try-out is claimed back by name before its state is written here, the same as a
+        // failure resumed past a lane wait (`resume_after_playtest`). Without this, a restart between the state
+        // advance below and `claim_back`'s next pass loses it: `restore_parked` rebuilds the run from the state it
+        // was parked in (still `awaiting_playtest`), which matches `parked`'s own unmoved entry, so `claim_back`
+        // never sees a reason to reclaim it again.
+        if self.parked.contains_key(item_id) && !self.leases.contains_key(item_id) {
+            match self.claim_one(item_id, links).await {
+                Claimed::Held => {}
+                Claimed::Gone => return,
+                Claimed::Later => {
+                    self.playtest_pending
+                        .push((item_id.to_string(), passed, notes.map(str::to_string)));
+                    return;
+                }
+            }
+        }
+        let Some(run) = self.runs.get_mut(item_id) else {
+            return;
+        };
         run.playtest_finished(outcome, &self.project);
         let to = state_name(run.state);
         self.tryout_answered(item_id);

@@ -234,18 +234,18 @@ async fn a_problem_found_in_the_tryout_of_a_parked_item_claims_it_back_then_star
 }
 
 #[tokio::test]
-async fn a_pass_on_the_tryout_of_a_parked_item_moves_it_to_the_merge_and_claims_it_back_on_the_next_pass() {
+async fn a_pass_on_the_tryout_of_a_parked_item_claims_it_back_in_the_same_pass_then_moves_it_to_the_merge() {
     let (mut rig, fake, asked) = parked_for_tryout().await;
     answer(&rig, true, "");
     rig.machine.pass().await;
-    assert_eq!(rig.lp(0).runs["a"].state, ItemState::Merging);
-    assert_eq!(rig.lp(0).records["a"].flow.playtest, None);
-    rig.machine.pass().await;
     settle().await;
+    // Claimed back before the state moved: a restart right here finds nothing left in `parked` to rebuild from.
     let calls = super::super::flow::calls(&asked);
     assert!(calls.contains(&"claim".to_string()), "{calls:?}");
     assert!(fake.started.lock().unwrap().is_empty());
     let lp = rig.lp(0);
     assert_eq!(lp.leases.get("a").map(String::as_str), Some("lease-2"));
     assert!(lp.parked.is_empty());
+    assert_eq!(lp.runs["a"].state, ItemState::Merging);
+    assert_eq!(lp.records["a"].flow.playtest, None);
 }
